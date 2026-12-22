@@ -37,6 +37,12 @@ set -euo pipefail
 # `Mp3Extractor` report the untrimmed frame span as the duration (the trim happens at the audio
 # sink) -- so 4049, not 4000, is what BOTH readers say, which is the only property this oracle
 # needs. Do not "fix" these to round numbers: there is no libmp3lame invocation that produces one.
+#
+# THAT SPAN IS COUNTED HERE, NOT TAKEN FROM `format.duration`. ffprobe 6.1 reports the untrimmed
+# span there and ffprobe 8.0 the trimmed one, for the same bytes: 5.041633 and 5.000000 for
+# `01 - Track 1.mp3`. Both count the same 193 packets, and 193 * 1152 / 44100 is 5.041633. Measured
+# 2026-12-22, when GitHub's `ubuntu-latest` became 26.04 and this check went red over fixtures
+# nobody had touched.
 
 cd "$(dirname "$0")/.."
 FIXTURES="ci/fixtures"
@@ -69,6 +75,12 @@ tags = dict(d["streams"][0].get("tags", {}))
 tags.update(d["format"].get("tags", {}))
 
 duration_ms = int(round(float(d["format"]["duration"]) * 1000))
+audio = d["streams"][0]
+if audio["codec_name"] == "mp3":
+    # One packet is one Layer III frame: 1152 samples in MPEG-1, 576 at the lower rates of MPEG-2.
+    rate = int(audio["sample_rate"])
+    samples = 1152 if rate >= 32000 else 576
+    duration_ms = int(round(int(audio["nb_read_packets"]) * samples * 1000 / rate))
 title = tags.get("title", "")
 track = int(str(tags.get("track", "0")).split("/")[0] or 0)
 print("track\t%s\t%d\t%s\t%d" % (rel, duration_ms, title, track))
@@ -85,7 +97,7 @@ emit() {
   printf '# kind\tpath\ta\tb\tc\n'
   find "$FIXTURES" -type f \( -name '*.mp3' -o -name '*.m4b' -o -name '*.opus' \) | LC_ALL=C sort | while read -r f; do
     rel="${f#"$FIXTURES"/}"
-    ffprobe -v quiet -print_format json -show_format -show_streams -show_chapters "$f" \
+    ffprobe -v quiet -count_packets -print_format json -show_format -show_streams -show_chapters "$f" \
       | python3 -c "$ROWS_PY" "$rel"
   done
 }

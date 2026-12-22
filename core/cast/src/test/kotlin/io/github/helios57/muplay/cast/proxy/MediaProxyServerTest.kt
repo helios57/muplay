@@ -355,9 +355,13 @@ class MediaProxyServerTest {
   fun `every request is logged with its method, token, range and status`() {
     // The log is what Task 7's routing proof reads. If it recorded nothing, the router would
     // conclude the renderer never fetched and fall back on every cast.
+    // One at a time: a request is logged after it is answered, so the next one could overtake it.
     get(published.path, "bytes=0-99")
+    awaitLogged(1)
     get("/media/00000000000000000000000000000000.mp3", null)
+    awaitLogged(2)
     request("HEAD", published.path, null)
+    awaitLogged(3)
 
     assertThat(server.requestLog.map { Triple(it.method, it.token, it.status) }).containsExactly(
       Triple("GET", published.token, 206),
@@ -367,6 +371,12 @@ class MediaProxyServerTest {
     // The range, at two values, because one of them is `null` and a field observed only at null is
     // not observed at all.
     assertThat(server.requestLog.map { it.rangeHeader }).containsExactly("bytes=0-99", null, null)
+  }
+
+  /** Returns after two seconds at the latest. What is missing by then is for the assertion to say. */
+  private fun awaitLogged(count: Int) {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+    while (server.requestLog.size < count && System.nanoTime() < deadline) Thread.sleep(5)
   }
 
   @Test
