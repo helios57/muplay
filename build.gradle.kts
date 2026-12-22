@@ -396,6 +396,18 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
   // Two `"CLASS"`-element rules, not one `"BUNDLE"` rule, and the difference is the whole point --
   // see this table's own doc above for what the BUNDLE form was hiding here.
   ":core:model" to listOf(
+    // What a thumb does to the rating, the playlist and the shuffle: 35/35 on the JVM tier, 2026-12-22.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.model.PromotedPlaylist",
+        "io.github.helios57.muplay.model.ShufflePlan",
+        "io.github.helios57.muplay.model.SongRating",
+        "io.github.helios57.muplay.model.SongRating.Companion",
+      ),
+    ),
     // Two classes with branches of their own, each individually held to the floor (a
     // `"CLASS"`-element rule evaluates `minimum` per matched class, never as a blend):
     //
@@ -423,15 +435,15 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //                         (measured -- neither BRANCH nor LINE appears for
     //                         `io/github/helios57/muplay/model/browse/BrowseId` in the report), and every branch
     //                         lives in nested classes the `*` pattern is what reaches. Measured
-    //                         today: `BrowseId$Companion` **60/60** (all of `decode` -- the empty
-    //                         check, the prefix check, `hasPayload`, the eleven-arm `when` over
+    //                         today: `BrowseId$Companion` **70/70** (all of `decode` -- the empty
+    //                         check, the prefix check, `hasPayload`, the thirteen-arm `when` over
     //                         the kind, and `canonicalInt`'s two), `BrowseId$Track` **8/8** (its
     //                         two `require`s -- empty, and the `muplay/` collision the bare-leaf
-    //                         encoding buys) and `BrowseId$Book`/`$Album`/`$Artist` **4/4** each
-    //                         (one `require` apiece). Those last three are the reason
+    //                         encoding buys) and `BrowseId$Book`/`$Album`/`$Artist`/`$Playlist` **4/4** each
+    //                         (one `require` apiece). Those last four are the reason
     //                         `BrowseIdTest` asserts an empty id is refused for *every*
     //                         payload-carrying member rather than for `Track` alone: without
-    //                         those three assertions each of those classes measures 2/4 = 0.50
+    //                         those four assertions each of those classes measures 2/4 = 0.50
     //                         and this floor fails, which is a CLASS-element rule doing exactly
     //                         what a BUNDLE aggregate over this module would have hidden.
     //
@@ -549,6 +561,16 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.model.RememberedRenderers",
         "io.github.helios57.muplay.model.RememberedRenderers*",
         "io.github.helios57.muplay.model.BookSummary",
+        // `SkipLengths.choiceOrDefault`, **6/6**, is the one thing here that decides something. The
+        // three after it are records that ride along.
+        //
+        // FALSIFIED: `@Disabled` on `SkipLengthsTest`'s `a stored length the player does not offer
+        // falls back to the default` -> `SkipLengths.Companion` 0/6 = 0.00.
+        "io.github.helios57.muplay.model.SkipLengths",
+        "io.github.helios57.muplay.model.SkipLengths*",
+        "io.github.helios57.muplay.model.Bookmark",
+        "io.github.helios57.muplay.model.ShelfSort",
+        "io.github.helios57.muplay.model.StopMark",
         // Plan 4 Task 4. `ResumePoint` is a three-field `data class` with no body -- the
         // ride-along shape this list's own paragraph describes, measured with no BRANCH
         // counter at all -- and its only constructor lives in `:core:database`, so its LINE
@@ -1013,12 +1035,37 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
   // LINE 37/37; MuPlayDatabase 1/1, DataModule 10/10, MediaProgressEntity 9/9, LibraryDao 5/5,
   // LibraryEntity 5/5, NotConfiguredException 2/2 LINE; LibraryRepository BRANCH 2/2 and LINE
   // 14/15; SubsonicSourceProvider BRANCH 2/2 and LINE 5/5; the coroutine/`Flow.map` codegen
-  // classes at 0.50-0.67 LINE; MirrorMapper BRANCH 16/16 and LINE 75/75 (grew from 12/12 and
-  // 72/72 in fix round 1's `searchPattern`); ArtistEntity/AlbumEntity/SongEntity LINE 8/8, 11/11,
-  // 15/15; BrowseDao BRANCH 12/12 (new in fix round 1 -- the three `require` preconditions on
-  // `replaceLibraryContents`) and LINE 23/23; MirrorReplacement LINE 7/7; BrowseRepository BRANCH
-  // 4/4 (shrank from 6/6 once the LIKE-pattern logic moved into `MirrorMapper`) and LINE 17/17.
+  // classes at 0.50-0.67 LINE; MirrorMapper BRANCH 22/22 and LINE 85/85 (its
+  // `searchPattern` is gone: see `SearchText` below); ArtistEntity/AlbumEntity/SongEntity LINE
+  // 10/10, 13/13, 22/22; BrowseDao BRANCH 12/12 (new in fix round 1 -- the three `require`
+  // preconditions on `replaceLibraryContents`) and LINE 27/27; MirrorReplacement LINE 7/7; BrowseRepository BRANCH
+  // 18/20 and LINE 20/21, see its own rule.
   ":core:database" to listOf(
+    // Three decisions that need no device: 10/10, 32/32 and 8/8 on the JVM tier, 2026-12-22.
+    // Each floor added that day was seen failing with its class's own test withheld, except
+    // `BookFinish`, which a second test covers as well.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.database.BookFinish",
+        "io.github.helios57.muplay.database.FolderPaths",
+        "io.github.helios57.muplay.database.SyncProgressKt",
+      ),
+    ),
+    // How a library is read, in bulk and album by album: `LibraryReader` 53/55 on the JVM tier, 2026-12-22. LINE,
+    // because a third of its branches are the compiler's, for coroutines started with `async`.
+    CoverageFloor(
+      counter = "LINE",
+      element = "CLASS",
+      minimum = BigDecimal("0.95"),
+      includes = listOf(
+        "io.github.helios57.muplay.database.LibraryReader",
+        "io.github.helios57.muplay.database.LibraryContents",
+        "io.github.helios57.muplay.database.SyncProgress.*",
+      ),
+    ),
     // `CastSettings.Companion` -- `readAllowRendererDirect`, the `?:` that decides whether a
     // speaker may be handed a Navidrome stream URL. **2/2 = 1.0000 BRANCH, 2/2 LINE, from JVM data
     // alone**, measured 2026-09-05 with every connected `.ec` stashed.
@@ -1150,8 +1197,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     ),
     // `MirrorMapper` is the second: a plain `object` with no injected collaborators and no
     // Android/SQLite dependency, so its own JVM `MirrorMapperTest` reaches its branches with no
-    // emulator -- 12/12 as originally submitted, 16/16 after fix round 1 added `searchPattern`
-    // (moved here from `BrowseRepository.search` so its trim/blank/escape logic is JVM-testable).
+    // emulator -- 22/22. (The search half that used to be here, `searchPattern`, is `SearchText`
+    // now, with a rule of its own below.)
     // `MirrorMapper*` (not the bare name) because `artistEntities`'s `sortedBy` call compiles to a
     // nested lambda class (`MirrorMapper$artistEntities$lambda$2$$inlined$sortedBy$1`) that a bare
     // `"io.github.helios57.muplay.database.MirrorMapper"` include would not match at all and `warnUngatedClasses`
@@ -1162,13 +1209,52 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // class could stay JVM-measurable rather than moving to the `requiresInstrumentedData` rule
     // below (confirmed by physically removing the instrumented `.ec` file and re-running
     // `jacocoTestReport`; see task-5-report.md). Fix round 1 repeated that same physical-`.ec`-
-    // removal check for `searchPattern` and for the second, disjoint-fixture forward/reverse
-    // tests it added -- still 0 lines/branches lost with the emulator's data absent.
+    // removal check for the second, disjoint-fixture forward/reverse tests it added -- still 0
+    // lines/branches lost with the emulator's data absent.
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
       minimum = BigDecimal("0.90"),
       includes = listOf("io.github.helios57.muplay.database.MirrorMapper*"),
+    ),
+    // What a search compares and how a playlist answer becomes rows: `SearchText` **18/18** and
+    // `PlaylistMapper` **12/12** BRANCH, from JVM data alone. Everything about the two features
+    // that is a decision rather than a query is in these two objects so that it can be held here.
+    //
+    // Falsified 2026-12-22, run rather than predicted. Withholding `a song the mirror has never seen
+    // comes back whole, in the library being browsed` reads `PlaylistMapper` at **0.75**, and
+    // withholding `a server that stamps nothing has every playlist read every time` at **0.91**.
+    // Withholding `a query with nothing to look for has no words` together with `a dash between
+    // artist and title is not a word the row has to contain` reads `SearchText` at **0.94**. The
+    // folding rules move no branch: withholding `letters no accent rule reaches are spelled out`
+    // leaves this green, and `search/accents-kept` in `ci/mutation-probes.sh` is what holds them.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.database.SearchText",
+        "io.github.helios57.muplay.database.PlaylistMapper",
+        "io.github.helios57.muplay.database.PlaylistMapper*",
+      ),
+    ),
+    // The SQL half of the same two features, which only a device can run: `MirrorSearch` **4/4**,
+    // `PlaylistDao` **4/4** and the fill of the search columns in `MIGRATION_10_11` **4/4** BRANCH.
+    // That last one is what lets an updated phone search the library it already has: with the loop
+    // skipped every column stays empty and every search finds nothing until the next full sync.
+    //
+    // Falsified 2026-12-22 by moving this module's `coverage.ec` aside: `MirrorSearch` reads 0.75
+    // (`:core:media`'s and `:app`'s searches still reach it), the other two 0.00.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.database.MirrorSearch",
+        "io.github.helios57.muplay.database.dao.PlaylistDao",
+        "io.github.helios57.muplay.database.MigrationsKt.MIGRATION_10_11*",
+      ),
+      requiresInstrumentedData = true,
     ),
     // `SyncDecision` is Task 6's own JVM-measurable class: a sealed interface with a pure
     // `companion object` rule and no collaborators, so `SyncDecisionTest` (a plain JVM test)
@@ -1188,9 +1274,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // have no branches of their own (plain `data class`es) but *are* JVM-measurable: `MirrorMapper`
     // constructs all three directly (`albumEntity`, `songEntity`, `artistEntities`), and
     // `MirrorMapperTest` also constructs an `ArtistEntity` by hand to test `MirrorMapper.artist`
-    // field by field. Measured 8/8, 11/11, 15/15 LINE with the instrumented `.ec` file physically
-    // absent -- not inferred from the merged report, which cannot distinguish "reachable from the
-    // JVM" from "reachable only from the emulator".
+    // field by field. Measured 10/10, 13/13, 22/22 LINE (8/8, 11/11, 15/15 before the search
+    // columns) with the instrumented `.ec` file physically absent -- not inferred from the merged
+    // report, which cannot distinguish "reachable from the JVM" from "reachable only from the
+    // emulator".
     CoverageFloor(
       counter = "LINE",
       element = "CLASS",
@@ -1271,16 +1358,13 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       includes = listOf("io.github.helios57.muplay.database.SubsonicSourceProvider"),
       requiresInstrumentedData = true,
     ),
-    // `BrowseRepository`'s branches, post fix-round-1: `search` delegates its LIKE-pattern
-    // construction to `MirrorMapper.searchPattern` now (the blank-query short circuit moved with
-    // it), so what remains here is the `?:` on that call's `null` result. Every method is a
+    // `BrowseRepository`'s branches: `search` alone has three queries that are each absent when
+    // nothing that can be searched for was typed, and `namedOnly` beside them. The rest is
     // straight-line delegation to `BrowseDao`/`SubsonicSourceProvider` through `MirrorMapper` --
-    // proven to actually forward its arguments rather than hardcode them by 13 mutations in the
-    // original submission plus further mutations across fix round 1's rewritten search tests,
-    // none of which this BRANCH rule alone could tell apart from a hardcoded constant (a mutated
-    // `observeArtists(1)` still compiles to the same branch count as `observeArtists(libraryId)`).
-    // See task-5-report.md for the per-mutation proof. Measured 6/6 originally, 4/4 after the
-    // pattern logic moved out.
+    // proven to forward its arguments rather than hardcode them by mutation, which this rule could
+    // not tell apart (`observeArtists(1)` compiles to the same branch count as
+    // `observeArtists(libraryId)`). **18/20 = 0.9000** from this module's own suite; the two missing
+    // are `song`'s, whose only caller is the browse tree that `:core:media`'s suite drives.
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
@@ -1313,7 +1397,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // `watermarkDao.store(watermark!!)` passed every other test in this file) and
     // `aServerThatNeverSendsAShortPageFailsAtTheBoundRatherThanHanging` (the `MAX_PAGES` exit,
     // genuinely reached with `SyncEngine.MAX_PAGES` fake in-memory calls, not asserted on the
-    // constant) were what closed the original two gaps -- now 18/18, `constructingWithAPageSize
+    // constant) were what closed the original two gaps -- now 24/24, `constructingWithAPageSize
     // OutsideTheClientsClampFailsLoudly` exercising the new `require`'s two ends. `SyncEngine*`
     // (not the bare name): the four suspend-body continuation classes it compiles to carry zero
     // counters of any kind here (not the partial 0.50-0.67 the `Flow.map`/suspend families below
@@ -1323,6 +1407,18 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       element = "CLASS",
       minimum = BigDecimal("0.90"),
       includes = listOf("io.github.helios57.muplay.database.SyncEngine*"),
+      excludes = listOf("io.github.helios57.muplay.database.SyncEngine.syncIfStale.2.1"),
+      requiresInstrumentedData = true,
+    ),
+    // `syncIfStale`'s own body, where "is there a sync running already, and is the last one old" is
+    // decided. 5/7 = 0.7143 is all it can reach: the two others are the coroutine's `label` check and
+    // the arm for an `await()` that did not suspend. One of the author's five uncovered is 4/7 and
+    // fails.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("0.70"),
+      includes = listOf("io.github.helios57.muplay.database.SyncEngine.syncIfStale.2.1"),
       requiresInstrumentedData = true,
     ),
     // `ShuffleRepository`'s one author-written branch: `shuffle`'s early `if (returned.isEmpty())`
@@ -1390,6 +1486,16 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.database.dao.LibraryDao",
         "io.github.helios57.muplay.database.dao.BrowseDao",
         "io.github.helios57.muplay.database.dao.MirrorReplacement",
+        // The stored playlists. `PlaylistRepository` 43/45 -- the two are the rethrow of a
+        // cancellation -- and every other one of these whole. It has no BRANCH rule: its decisions
+        // are `PlaylistMapper`'s, and what is left measures 3/4 for want of an arm the compiler
+        // emits and nothing takes. What its ratio cannot see is in `PlaylistRepositoryTest`: that
+        // an answer asked for before a sign-out is not stored after it, and that one playlist which
+        // cannot be read keeps what it had.
+        "io.github.helios57.muplay.database.PlaylistRepository",
+        "io.github.helios57.muplay.database.StoredPlaylists",
+        "io.github.helios57.muplay.database.dao.PlaylistDao",
+        "io.github.helios57.muplay.database.entity.Playlist*",
         "io.github.helios57.muplay.database.dao.SyncWatermarkDao",
         "io.github.helios57.muplay.database.LibraryRepository",
         "io.github.helios57.muplay.database.SubsonicSourceProvider",
@@ -1438,6 +1544,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.database.SubsonicSourceProvider*",
         "io.github.helios57.muplay.database.BrowseRepository*",
         "io.github.helios57.muplay.database.ShuffleRepository*",
+        // `observe`'s two `Flow.map` halves at 1/2 and 2/3, and the coroutines `refresh` starts.
+        "io.github.helios57.muplay.database.PlaylistRepository*",
         // Plan 4 Task 4. `AudiobookRepository`'s two `Flow.map` lambdas -- `observeSettings` and
         // `observeAudiobookItems` -- are the same artefact as `BrowseRepository`'s four above and
         // belong to the same rule. Narrow on purpose: the class itself, its companion and its
@@ -1452,6 +1560,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.database.SubsonicSourceProvider",
         "io.github.helios57.muplay.database.BrowseRepository",
         "io.github.helios57.muplay.database.ShuffleRepository",
+        "io.github.helios57.muplay.database.PlaylistRepository",
       ),
       requiresInstrumentedData = true,
     ),
@@ -1505,15 +1614,14 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       requiresInstrumentedData = true,
     ),
     // ---- Plan 5 Task 4: the browse tree's data layer ------------------------------------------
-    // `BrowseTreeRepository` 82/82, `MirrorBookshelf` 10/10 and `BookProgress` 14/14 = 1.0000
-    // BRANCH, instrumented.
+    // `BrowseTreeRepository` 173/180 = 0.9611 BRANCH, instrumented. The seven missing are a list that
+    // turns out empty between two reads of the mirror, and arms of its suspending bodies.
     //
     // BRANCH and not LINE, and this is the module's most branch-shaped code: `BrowseTreeRepository`
     // is two exhaustive `when`s over a sealed `BrowseId` plus a `?.let` per lookup, and **every one
     // of those null arms is a different answer a car renders differently** -- "this is not a folder"
     // rather than "this folder is empty". A LINE floor over it is satisfied by a tree that answers
-    // every unknown id with an empty list. Eighty-two branches took twelve assertions to reach, and
-    // the last seven were found by reading this report rather than by reasoning: an unknown library,
+    // every unknown id with an empty list. Some of its arms were found by reading this report rather than by reasoning: an unknown library,
     // an unknown album, an unknown artist, an audiobook-only install, a cover-art URL that throws,
     // and the root's own `node` arm. All are now driven by `BrowseTreeBrowserTest`.
     //
@@ -1693,8 +1801,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //
     // Measured over a merged JVM + instrumented report, after a full `:core:database`
     // connected suite (177 tests) and `:core:media`'s browse suite (66):
-    // `AudiobookRepository` BRANCH **19/20 = 0.9500**, LINE **66/66**; `$Companion` BRANCH **4/4**,
-    // LINE 2/2; `dao.AudiobookItemRow` LINE **1/1**.
+    // `AudiobookRepository` BRANCH **35/36 = 0.9722**, LINE **86/86** (re-measured 2026-12-22); `$Companion` BRANCH **4/4**,
+    // LINE 2/2; `dao.AudiobookItemRow` LINE **6/6**.
     //
     // The one missed branch is `setSkipSilence`'s, and it is the coroutine state machine's own
     // `label` check -- measured per method, `setSkipSilence` BRANCH 3/4 while both arms of its
@@ -1704,8 +1812,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // already records.
     //
     // `AudiobookRepository*` reaches `$Companion` (`bookIdOf`'s two `?:`) and would reach
-    // `$bookshelf$1`; that one is excluded and gated by its own rule below, for the reason that rule
-    // gives. Every other `AudiobookRepository$*` class carries no BRANCH counter, which JaCoCo
+    // `$bookshelf$1` and `$booksWithFiles$1`; those are excluded, and the second is gated by its own
+    // rule below, for the reason that rule gives. Every other `AudiobookRepository$*` class carries no BRANCH counter, which JaCoCo
     // scores NaN and reports as no violation.
     CoverageFloor(
       counter = "BRANCH",
@@ -1715,10 +1823,17 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.database.AudiobookRepository",
         "io.github.helios57.muplay.database.AudiobookRepository*",
       ),
-      excludes = listOf("io.github.helios57.muplay.database.AudiobookRepository*bookshelf*"),
+      excludes = listOf(
+        "io.github.helios57.muplay.database.AudiobookRepository*bookshelf*",
+        "io.github.helios57.muplay.database.AudiobookRepository*booksWithFiles*",
+      ),
       requiresInstrumentedData = true,
     ),
-    // `$bookshelf$1` -- the `combine` transform -- measured **5/6 = 0.8333 BRANCH**, 7/7 LINE, and
+    // `$booksWithFiles$1` -- the `combine` transform that groups the files, split out of
+    // `$bookshelf$1` so a progress tick does not regroup the library. What is left in `$bookshelf$1`
+    // is 1/2 BRANCH, the `label` arm alone, so no BRANCH rule names it; the LINE rule below does.
+    //
+    // It measures **5/6 = 0.8333 BRANCH**, 3/3 LINE, and
     // 0.90 is therefore unreachable for it: it is a `suspend` lambda, so one of its six branches is
     // that same unreachable `label` arm. `RendererStore`'s entry above leaves exactly this shape
     // **ungated** on BRANCH; this rule gates it at the number it can actually reach instead, which
@@ -1733,11 +1848,11 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       counter = "BRANCH",
       element = "CLASS",
       minimum = BigDecimal("0.80"),
-      includes = listOf("io.github.helios57.muplay.database.AudiobookRepository*bookshelf*"),
+      includes = listOf("io.github.helios57.muplay.database.AudiobookRepository*booksWithFiles*"),
       requiresInstrumentedData = true,
     ),
-    // The same classes' LINE -- `AudiobookRepository` **66/66**, `$Companion` **2/2**,
-    // `$bookshelf$1` **7/7**, `dao.AudiobookItemRow` **1/1** -- **excluding the `Flow.map`
+    // The same classes' LINE -- `AudiobookRepository` **86/86**, `$Companion` **2/2**,
+    // `$bookshelf$1` **5/5**, `$booksWithFiles$1` **3/3**, `dao.AudiobookItemRow` **6/6** -- **excluding the `Flow.map`
     // artefacts**, which this module already gates at 0.50 in the rule above alongside
     // `BrowseRepository`'s and `LibraryRepository`'s. That exclusion is a measurement, not a
     // preference: `$observeSettings$$inlined$map$1` and `$observeAudiobookItems$$inlined$map$1` both
@@ -1813,6 +1928,48 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
   // class that carries a floor, re-measure the floor's comment in the same task. It is one report
   // read, and it is the only thing standing between this table and a gate nobody can trust.
   ":core:media" to listOf(
+    // 8/8 and 6/6 on the JVM tier, 2026-12-22.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.media.LastCoverUrl",
+        "io.github.helios57.muplay.media.Repeat.Companion",
+      ),
+    ),
+    // What survives a restart (the queue, the place in it, the covers) and the small pieces beside it, on
+    // the JVM tier, 2026-12-22: `SavedQueueCodec` 84/84, `CoverFiles` 20/20, `QueueStore` 19/20 (the line missed is
+    // `saveBlocking`, which `QueueKeeperTest` calls on a device). `QueueKeeper` itself needs a player.
+    CoverageFloor(
+      counter = "LINE",
+      element = "CLASS",
+      minimum = BigDecimal("0.95"),
+      includes = listOf(
+        "io.github.helios57.muplay.media.CoverFiles",
+        "io.github.helios57.muplay.media.LastCoverUrl",
+        "io.github.helios57.muplay.media.LastCoverUrl.Made",
+        "io.github.helios57.muplay.media.PlayingTicksKt",
+        "io.github.helios57.muplay.media.PlayingTicksKt.*",
+        "io.github.helios57.muplay.media.QueueStore",
+        "io.github.helios57.muplay.media.Repeat",
+        "io.github.helios57.muplay.media.SavedPlace",
+        "io.github.helios57.muplay.media.SavedQueue",
+        "io.github.helios57.muplay.media.SavedQueueCodec",
+      ),
+    ),
+    // 5/6, 11/14 and 89/120 on the JVM tier, 2026-12-22. Most of what the codec misses is the absent arm of a field
+    // that is written only when the song has it.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("0.70"),
+      includes = listOf(
+        "io.github.helios57.muplay.media.CoverFiles",
+        "io.github.helios57.muplay.media.QueueStore",
+        "io.github.helios57.muplay.media.SavedQueueCodec",
+      ),
+    ),
     // `QueueEditor` -- the class that actually edits the media session's timeline, and until
     // 2026-09-06 the one part of the play-queue feature no test on any tier reached. Its three
     // neighbours were all floored and all green while this read **0/22 BRANCH and 8/41 LINE**:
@@ -2051,13 +2208,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       minimum = BigDecimal("0.90"),
       includes = listOf("io.github.helios57.muplay.media.PlaybackQueue*Companion"),
     ),
-    // `MediaItems` 2/2 and `QueueRepository` 2/2 = 1.0000 BRANCH, instrumented -- both measure
-    // 0/2 from JVM data alone, because `MediaItem` is built on `android.net.Uri` and there is no
-    // Robolectric here. Two branches each, and both are the same decision seen at two layers: is
-    // there cover art (`song.coverArtId?.let` in the repository, `artworkUri?.toUri()` in the
-    // mapping). Real branches, so this floor is not vacuous -- but two of them over a
-    // seventeen-line field-by-field mapping is a thin gate on its own, which is what the LINE rule
-    // below is for.
+    // `MediaItems` 40/40 and `QueueRepository` 2/2 = 1.0000 BRANCH, instrumented -- both measure 0
+    // from JVM data alone, because `MediaItem` is built on `android.net.Uri` and there is no
+    // Robolectric here. Most of them are one question asked of a field at a time: did the server
+    // send it. The LINE rule below is for the mapping itself.
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
@@ -2065,7 +2219,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       includes = listOf("io.github.helios57.muplay.media.MediaItems", "io.github.helios57.muplay.media.QueueRepository"),
       requiresInstrumentedData = true,
     ),
-    // 18/18 and 10/10 = 1.0000 LINE, instrumented. Both classes ride here *as well as* carrying
+    // 45/45 and 23/23 = 1.0000 LINE, instrumented. Both classes ride here *as well as* carrying
     // the BRANCH rule above -- the same shape `NavidromeLoadErrorHandlingPolicy` already has in
     // this table.
     //
@@ -2077,8 +2231,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // `Limit.check` computes it), so deleting `.setTitle(song.title)` takes the *numerator and the
     // denominator down together*: 18/18 becomes 17/17, still exactly 1.0000, and nothing goes red.
     // A LINE floor can only ever be moved by an **added, untested** line, never by a deleted
-    // covered one. Even that is coarse at this minimum -- one untested line among these eighteen
-    // scores 18/19 = 0.9474 and passes; it takes three (18/21 = 0.8571) to breach 0.90 -- so what
+    // covered one. Even that is coarse at this minimum -- it takes six untested lines among these
+    // forty-five (45/51 = 0.8824) to breach 0.90 -- so what
     // this rule really gates is a class drifting into a substantially untested block, which is a
     // real thing to gate and worth keeping. `MediaItems.setDurationMs` was added under exactly
     // this rule and had to arrive with the test that covers it.
@@ -2138,7 +2292,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       includes = listOf("io.github.helios57.muplay.media.NeverResume", "io.github.helios57.muplay.media.ResumeTarget"),
     ),
     // ---- Plan 3 Task 8b: the seam that applies the decision, and the writer -------------------
-    // `MuPlayer` **83/83 = 1.0000 LINE**, instrumented.
+    // `MuPlayer` **100/106 = 0.9434 LINE**, instrumented, from `MuPlayerTest` and
+    // `TranscodeSeekPlaybackTest` alone; other suites add to it.
     //
     // It was 11/11, and this comment said LINE rather than BRANCH "because the class has zero
     // BRANCH counters: six overrides and one funnel, not a conditional among them". **That stopped
@@ -2175,7 +2330,11 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       ),
       requiresInstrumentedData = true,
     ),
-    // Plan 3 Task 12. `MuPlayer` **27/28 = 0.9643 BRANCH**, instrumented -- the counters this class
+    // `MuPlayer` **53/56 = 0.9464 BRANCH**, instrumented, from the two suites named above. What follows
+    // is about the 28 it had after Plan 3 Task 12 (27/28); the rest are Play on a finished queue,
+    // the rewind after a pause and the book skip lengths.
+    //
+    // Plan 3 Task 12: the counters this class
     // did not have until it gained the transcoded-seek decision. They are the three-armed `when`
     // over `SeekMethod` in `seekCurrentTo`, the current-vs-other-index split in
     // `seekTo(index, position)`, the "nothing is loaded" arm, `withOffsetBase`'s `C.TIME_UNSET`
@@ -2439,20 +2598,17 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       ),
       requiresInstrumentedData = true,
     ),
-    // `UpnpPlayer` BRANCH 23/25 = 0.9200, instrumented. BRANCH and not LINE because this class is
+    // `UpnpPlayer` BRANCH 38/40 = 0.9500, instrumented. BRANCH and not LINE because this class is
     // four `when`s and a handful of sentinel checks, and covering either side of any of them
     // satisfies a LINE floor: `if (startPositionMs == C.TIME_UNSET) 0L else startPositionMs` with
     // only the else arm driven is a wrapper that asks a speaker to seek to `-9223372036854775807`,
     // and it is a line that runs.
     //
-    // The two branches still missing are `playbackState`'s BUFFERING and ENDED arms. Both are real
-    // and neither is reachable deterministically from this tier: BUFFERING is the window between
-    // `setQueue` and the renderer's first `GetTransportInfo`, and ENDED needs a fixture to play to
-    // its own end through a fake renderer whose clock only moves when a test moves it. What
-    // `CastPlayback`'s four states *mean* is gated in `:core:cast` on the fast tier, against a real
-    // renderer, with every arm reachable -- which is the whole reason those decisions live there.
+    // One of the two still missing is `playbackState`'s ENDED arm, which needs a queue to play to its
+    // end. What `CastPlayback`'s four states *mean* is gated in `:core:cast` on the fast tier, against
+    // a real renderer, with every arm reachable -- which is the reason those decisions live there.
     //
-    // 0.90 leaves those two and no more: one further uncovered branch is 22/25 = 0.88 and fails.
+    // 0.90 leaves room for two more: 36/40 passes and 35/40 = 0.8750 fails.
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
@@ -2728,22 +2884,18 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       ),
     ),
     // `BookSpeedController` -- the half of that split that *applies* the decision, and the one that
-    // was gated by nothing at all until 2026-09-05. **13/14 = 0.9286 BRANCH, 18/18 LINE**,
-    // instrumented (`BookSpeedControllerTest`, twelve tests against a real `ExoPlayer`); 0/14 and
-    // 0/18 from JVM data alone, measured with the connected `.ec` moved aside, which is what
-    // `requiresInstrumentedData` claims here.
+    // was gated by nothing at all until 2026-09-05. **20/20 = 1.0000 BRANCH, 28/29 LINE**,
+    // instrumented (`BookSpeedControllerTest`, against a real `ExoPlayer`).
     //
-    // **0.90 and not 1.00, because 13/14 is this class's ceiling rather than a missing test.** The
-    // one uncovered branch is line 123's `player.currentMediaItem?.mediaId ?: return`: `mediaId` is
-    // non-null in Media3, so the `?.` emits a second decision no run can take. That is the same
-    // arithmetic this file's own header records for `:feature:library`'s `CoverArtCacheKeyKt` and
-    // `:feature:setup`'s `SetupFailureReasonKt` -- check for a null-safe chain on a non-null
-    // property before reading a floor a branch short as a gap. The class documents that exact
-    // reasoning about `onMediaItemTransition` and writes it the other way there; the remaining one
-    // is worth folding when this module is next opened, at which point this becomes 13/13 and the
-    // minimum can go to 1.00.
+    // 1.00 since the null-safe chain on Media3's non-null `mediaId` was folded away: it emitted a
+    // decision no run could take, and that was the one branch this class was ever short.
     //
-    // Falsified 2026-09-05 by withholding the covering data rather than by raising the minimum:
+    // FALSIFIED 2026-12-22 by the code that remembers a pick until it is stored. With no test for a
+    // pick that outlives its book, for a second pick during the first one's write and for a re-read
+    // with nothing loaded, the class read 19/24 and `jacocoTestCoverageVerification` failed with
+    // `branches covered ratio is 0.79, but expected minimum is 0.90`.
+    //
+    // And on 2026-09-05 by withholding the covering data rather than by raising the minimum:
     // with the instrumented `.ec` files stashed this reads **0/14** and
     // `jacocoTestCoverageVerification` fails with `branches covered ratio is 0.00, but expected
     // minimum is 0.90`. What it gates is worth naming: the speed and silence flag being re-applied
@@ -2753,7 +2905,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
-      minimum = BigDecimal("0.90"),
+      minimum = BigDecimal("1.00"),
       includes = listOf("io.github.helios57.muplay.media.BookSpeedController"),
       requiresInstrumentedData = true,
     ),
@@ -2852,9 +3004,9 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       includes = listOf("io.github.helios57.muplay.media.browse.MuPlayLibraryCallback"),
       requiresInstrumentedData = true,
     ),
-    // 1.0000 LINE on everything this task adds that a device can reach: `PlaybackConnection` 51/51
-    // and its compiled lambdas (`controller$2` 7/7, `controller$2$1` 1/1, `listener$1` 2/2,
-    // `connect$connected$1$1` 2/2, `startTicker$1` 3/3), `MuPlayerFactory` 11/11, and the service's
+    // 1.0000 LINE on everything this task adds that a device can reach: `PlaybackConnection` 103/103
+    // and its compiled lambdas (`controller$2` 7/7, `controller$2$1` 1/1, `listener$1` 5/5,
+    // `connect$connected$1$1` 2/2, `startTicker$1` 1/1), `MuPlayerFactory` 27/27, and the service's
     // `Companion` 1/1 (`sessionToken`). Its sibling `LibraryCallback` rode here at 6/6 until Plan 5
     // Task 4 replaced it; see the note at the include list below.
     //
@@ -2866,24 +3018,21 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // rule matches on every run. It is what caught both of these, by name, with their measured
     // ratios. Read its output after any change that moves a lambda.
     //
-    // `MuPlayerFactory` has **zero BRANCH counters**, so LINE is the only counter that can gate it
-    // at all -- the vacuous-floor shape this table's own doc describes, checked rather than assumed.
-    // That matters more than eleven lines suggest: those eleven lines are the only place in this
+    // `MuPlayerFactory` has two branches in twenty-seven lines, so LINE is the counter that says
+    // something about it. That matters more than the size suggests: those lines are the only place in this
     // project an `ExoPlayer` is built, and the one of them that attaches the 429 retry policy is
     // silent when it is missing. LINE is what notices a deleted builder call;
     // `PlayerConstructionTest` (JVM) is what notices a second builder appearing somewhere else.
     //
-    // 11/11 and not 10/10 since Plan 3 Task 7b, and the eleventh line is worth naming because it
-    // looks like it should have brought a branch with it and did not. `create` grew a
+    // One of them looks like it should have brought a branch with it and did not. `create` grew a
     // `renderersFactory` parameter with a production default (see its own note: Media3 offers no
     // way to reach the audio processor chain after construction, so `GaplessTest` needs the seam
     // there rather than a player of its own), and Kotlin compiles that into a synthetic
     // `create$default` holding the default-value expression. JaCoCo's `KotlinDefaultArgumentsFilter`
-    // removes the argument-mask branches from that method, so the class still reports **zero**
-    // BRANCH counters -- read off the merged report, which is why the sentence above is still true.
+    // removes the argument-mask branches from that method.
     // The line itself is covered because production calls `create()` and the instrumented gapless
     // suite calls `create(renderersFactory)`; note that this floor would NOT notice the first of
-    // those disappearing (10/11 = 0.9091 still clears 0.90), so it is `MuPlayDataSourceFactoryTest`
+    // those disappearing (26/27 clears 0.90), so it is `MuPlayDataSourceFactoryTest`
     // and `MuPlaybackServiceTest` calling the no-argument form, not this rule, that keeps the
     // production shape exercised.
     //
@@ -2935,56 +3084,24 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       ),
       requiresInstrumentedData = true,
     ),
-    // `MuPlaybackService` itself: **63/69 = 0.9130 LINE**, instrumented.
+    // `MuPlaybackService` itself: **100/105 = 0.9524 LINE**, instrumented, measured 2026-12-22. It was
+    // 27/31, 39/43 and 63/69 before that: the class takes something on with every plan, so read the
+    // report rather than this line.
     //
-    // **Re-measured by Plan 8's design pass, which changed this class**, per CLAUDE.md's rule that
-    // a recorded floor measurement is a measurement with a timestamp. The history of this number
-    // is the whole argument for re-measuring rather than trusting it: 27/31 = 0.8710 when the entry
-    // was written, 39/43 = 0.9070 after Plan 5 Task 4 added the browse callback, and 63/69 now --
-    // the class has taken on the output switch, the cast session manager, the speed controller, the
-    // sleep timer and now the shake sensor, and the denominator moved by 26 lines between the two
-    // most recent readings alone. A reader trusting "43" would have been wrong about what one
-    // uncovered line costs by a factor of one and a half.
+    // The five lines that never run: `onTaskRemoved`'s four, which only the system calls, when a user
+    // swipes the app away -- its *rule* is `TaskRemovalPolicy`, gated at 1.0000 by the fast tier
+    // above -- and the lazy message of the `checkNotNull` over the launcher activity, which an
+    // installed application always has. Without that check the notification would silently do
+    // nothing when tapped.
     //
-    // What this pass added: `@Inject lateinit var shakeSensor`, the collector that starts and stops
-    // it from the sleep timer's own state, and `shakeSensor.stop()` in `onDestroy`. All of it runs
-    // in `onCreate`/`onDestroy`, so all of it is covered by `MuPlaybackServiceTest`.
-    //
-    // The four uncoverable lines below are unchanged.
-    //
-    // Four lines cannot be covered by any test this project can run, and they are all of the miss:
-    //
-    //   L96-L98  `onTaskRemoved`, called by the system when a user swipes the app out of recents
-    //            and by nothing else. There is no instrumentation API that delivers it. The *rule*
-    //            it applies was hoisted into `TaskRemovalPolicy` for exactly this reason and is
-    //            gated at 1.0000 by the fast tier above; what is left here is the adapter that
-    //            reads two properties off a nullable player.
-    //   L76      the lazy message of `checkNotNull(packageManager.getLaunchIntentForPackage(..))`.
-    //            An installed application always has a launcher activity, so the failure arm is
-    //            unreachable -- but the check is not decoration: without it the session activity is
-    //            null and the notification silently does nothing when tapped, which is a defect a
-    //            user reports and a developer cannot reproduce from a log.
-    //
-    // **What 0.85 now catches, corrected twice.** This entry used to say "one genuinely-uncovered
-    // line takes this to 26/31 = 0.8387 and fails", then "it takes three at 43 lines". At 69 lines
-    // it takes **five**: 63/74 = 0.8514 still passes and 63/75 = 0.8400 fires. That is the
-    // stale-falsification shape CLAUDE.md describes, drifting a second time in the same entry, and
-    // it is a real loosening -- the same minimum admits more uncovered code every time this class
-    // grows. The minimum is left where its author put it rather than tightened by a passing lane,
-    // but somebody should decide whether 0.85 is still the number they meant.
-    //
-    // Watched failing at a minimum of 0.92 -- "Rule violated for class
-    // io.github.helios57.muplay.media.MuPlaybackService: lines covered ratio is 0.90, but expected minimum is
-    // 0.92", BUILD FAILED -- which is the falsification a fractional floor admits, and then
-    // restored.
+    // At this size 0.85 lets ten more uncovered lines through (100/117 = 0.8547 passes, 100/118
+    // fails). It is where its author put it; somebody should decide whether it is still the number
+    // they meant.
     //
     // No BRANCH rule, and that is the honest reading rather than an omission: the class measures
-    // 4/16 = 0.2500 (was 2/12 before Task 4's two `lateinit` reads, each of which the compiler
-    // emits an unreachable uninitialized-property arm for), because most of its branches are the
-    // null-safe reads inside `onTaskRemoved` and the unreachable arm of the `checkNotNull` above. A
-    // BRANCH floor at 0.25 would permit anything and is the vacuous shape this table exists to
-    // refuse; `warnUngatedClasses` is satisfied by the LINE rule, because a class matched by any
-    // rule is gated.
+    // 16/40, because most of its branches are null-safe reads of things `onCreate` has always set and
+    // the state machines of its launches. `warnUngatedClasses` is satisfied by the LINE rule, because
+    // a class matched by any rule is gated.
     CoverageFloor(
       counter = "LINE",
       element = "CLASS",
@@ -3037,6 +3154,18 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       element = "CLASS",
       minimum = BigDecimal("0.90"),
       includes = listOf("io.github.helios57.muplay.media.PlaybackLauncherKt"),
+    ),
+    // Often-played songs: what counts as a play (`PlayCountPolicy`) and what is kept, fetched and let
+    // go of (`OftenPlayedPolicy`). JVM data alone. A wrong answer here is silent on a phone: it only
+    // shows as mobile data spent, or as a favourite that does not play on the train.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("0.90"),
+      includes = listOf(
+        "io.github.helios57.muplay.media.PlayCountPolicy",
+        "io.github.helios57.muplay.media.OftenPlayedPolicy",
+      ),
     ),
     // ---- Plan 3 Task 6: audio focus, becoming-noisy, wake mode, and the content-type switch ----
     // `PlaybackAudioAttributes` 2/2 = 1.0000 BRANCH from **JVM data alone**
@@ -3332,9 +3461,9 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       includes = listOf("io.github.helios57.muplay.media.browse.MuPlayLibraryCallback*future*1"),
       requiresInstrumentedData = true,
     ),
-    // 1.0000 LINE, instrumented, on everything this task added to this module: `BrowseItems` 45/45,
-    // and `MuPlayLibraryCallback` 22/22 with its three compiled lambdas (`onGetChildren$1` 7/7,
-    // `onGetItem$1` 7/7, `future$1` 5/5).
+    // 1.0000 LINE, instrumented, on everything this task added to this module: `BrowseItems` 47/47,
+    // and `MuPlayLibraryCallback` 60/60 with its compiled lambdas (`onGetChildren$1` 7/7,
+    // `onGetItem$1` 7/7, `future$1` 3/3).
     //
     // `DefaultSurfaceResolver` is deliberately **not** listed here: Plan 3 Task 10's ungated-class
     // sweep gave it a rule of its own, above, and Task 4 dropped its own duplicate rather than
@@ -3540,6 +3669,29 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       element = "CLASS",
       minimum = BigDecimal("1.00"),
       includes = listOf("io.github.helios57.muplay.media.SmartRewind"),
+    ),
+    // The decisions `MuPlayer`, `ProgressWriter` and `SleepTimerController` ask for, kept out of
+    // those classes so that this tier can hold them: `PauseRewind` 8/8, `ProgressGate` 2/2,
+    // `ChapterStopKt` 4/4 and `FinishedFlag` 6/6 BRANCH, from JVM data alone.
+    //
+    // FALSIFIED, `@Disabled` on the named tests, in two runs:
+    //   - `PauseRewindTest`'s `music never rewinds` -> 7/8 = 0.87.
+    //   - both `ProgressGateTest` tests -> 0/2.
+    //   - `ChapterStopTest`'s `no end ahead, another file, or nothing loaded has no stop` alone left
+    //     `ChapterStopKt` at 4/4: the two other cases walk past ends that are behind and in other
+    //     files on their way. All three -> 0/4.
+    // `FinishedFlag` was not withheld. It was mutated instead (the tolerance made one-sided), and
+    // `listening on from a place that was marked finished by hand clears it` went red.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.media.PauseRewind",
+        "io.github.helios57.muplay.media.ProgressGate",
+        "io.github.helios57.muplay.media.ChapterStopKt",
+        "io.github.helios57.muplay.media.FinishedFlag",
+      ),
     ),
     // Plan 4 Task 8, the sleep timer's two Android-free halves. **8/8 and 14/14 = 1.0000 BRANCH
     // from JVM data alone** -- `SleepTimerFadeTest` (7 tests) and `ShakeDetectorTest` (12), no
@@ -3993,9 +4145,19 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
   // at commit-time; see this table's own doc above for the two arguments the review overturned and
   // for what is still, genuinely, Task 10's.
   ":feature:library" to listOf(
-    // 18/18 -- libraryContent's own branches: the empty-libraries early return, the
-    // firstOrNull-elvis-firstOrNull selection repair, and the searching ? searchAlbums : albums
-    // branch -- all covered by LibraryUiStateTest's own cases.
+    // The sentence about a playlist kept on the phone: 24/24 on the JVM tier, 2026-12-22.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.library.OfflineStatusKt",
+      ),
+    ),
+    // 76/76 -- libraryContent's own branches: the empty-libraries early return, the
+    // firstOrNull-elvis-firstOrNull selection repair, which of the library, a search's albums or an
+    // opened artist's is listed, which found song is a book's, and the five empties -- all covered
+    // by LibraryUiStateTest's own cases.
     //
     // LibraryUiState* rides along for the same reason SetupUiState did in :feature:setup's own
     // rule above: Content/Loading/NoLibraries carry 0 branches of their own (a sealed interface
@@ -4010,6 +4172,9 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.LibraryUiStateKt",
         "io.github.helios57.muplay.library.LibraryUiState",
         "io.github.helios57.muplay.library.LibraryUiState*",
+        "io.github.helios57.muplay.library.FoundRows",
+        "io.github.helios57.muplay.library.SearchAnswer",
+        "io.github.helios57.muplay.library.ArtistAlbums",
         // AlbumUiState rides along on exactly the same reasoning -- Loading/NotFound/Content carry
         // no BRANCH counter at all (measured: branch n/a, line 1/1 for Content) -- rather than
         // being left to warn forever about three types with nothing a floor could gate. It has no
@@ -4025,7 +4190,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // nested ones to go on warning, which is what warnUngatedClasses is for. Precedent for exact
     // names beside wildcards in this same table: "io.github.helios57.muplay.setup.SetupViewModel".
     //
-    // Measured: LibraryViewModel 4/4 BRANCH (36/39 LINE, hence no LINE rule -- the three are the
+    // Measured: LibraryViewModel 42/42 BRANCH (62/65 LINE, hence no LINE rule -- the three are the
     // @Inject secondary constructor's own body, reachable only through Hilt), AlbumViewModel 2/2
     // BRANCH (the double-load guard, both ways, since review round 1 covered it; it was 1/2 and
     // therefore genuinely ungateable before that).
@@ -4174,42 +4339,30 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // device, and a rule about what the user sees, sitting in an ungateable file, is a rule no test
     // reads back.
     //
-    // Measured 2026-09-08: **20/20 BRANCH, 22/22 LINE**. No LINE rule of its own -- every line is
-    // covered, and a second counter over the same twelve statements adds nothing the BRANCH rule
-    // does not already hold.
+    // **60/60 BRANCH, 46/46 LINE**, from the JVM alone, since the stored copy became what is shown:
+    // it also decides what a failed refresh does to a list that is already there -- nothing, beside
+    // one line that says so -- and when "loading" is true at all. No LINE rule of its own: a second
+    // counter over the same statements adds nothing the BRANCH rule does not already hold.
     //
-    // The riders carry no BRANCH counter at all (measured: `PlaylistsUiState.Content` line 4/4,
-    // `PlaylistsFetch.Loaded` 3/3, `PlaylistsEmptyReason` 2/2, the three `data object`s neither
-    // counter) and so cannot move this ratio. `LibraryFilterState` is **not** a rider: it carries
-    // 2/2 BRANCH of its own -- `offersChoice`'s `libraries.size > 1`, which is what decides whether
-    // any of the three browse tabs draws a chip row at all.
+    // The riders carry no BRANCH counter at all and so cannot move this ratio. `LibraryFilterState`
+    // is **not** a rider: it carries 2/2 BRANCH of its own -- `offersChoice`'s `libraries.size > 1`,
+    // which is what decides whether any of the three browse tabs draws a chip row at all.
     //
     // What this gates is the rule that a **derived** scope must not become a filter that deletes
     // playlists. Subsonic answers nothing about which library a playlist belongs to -- `getPlaylists`
     // accepts `musicFolderId` and ignores it, measured twice against the CI Navidrome -- so the scope
-    // comes from `PlaylistRepository.librariesOf`, and an empty answer means "could not place it".
+    // comes from the stored songs joined with the mirror (`StoredPlaylists.libraries`), and no entry
+    // means "could not place it".
     //
-    // Falsified, measured not predicted -- and the first attempt was wrong, which is the useful
-    // half. Withholding `a playlist whose scope is unknown is shown everywhere rather than hidden
-    // everywhere` **alone leaves this at 20/20 and green**: the test beside it, `a playlist the
-    // derivation never mentioned is unplaced, not excluded`, executes the same `scope.isEmpty()`
-    // arm. Two tests, one branch -- the second-caller shape CLAUDE.md records at length, arriving
-    // inside a single test class this time. Withheld **together** they read **18/20 = 0.9000**,
-    // which fires.
+    // What no ratio here holds is the wording and the scoping, and both are held by mutation in
+    // `ci/mutation-probes.sh`: `playlists/refreshing-hides-the-stored-list` (2 red) and
+    // `playlists/out-of-date-not-said` (3 red) leave every branch of this file executed.
     //
-    // A single withholding that does fire: `two libraries with none of them chosen yet filters
-    // nothing` reads **19/20 = 0.9500**. Its branch is reachable only through that test, because
-    // `before any library is known nothing is filtered` short-circuits on `!offersChoice` and never
-    // evaluates the null check.
-    //
-    // What no number here holds is `the other library shows the other playlist, so the filter is
-    // not a constant`, which is the one that stops a `filter { true }` passing -- withhold it and
-    // the ratio does not move, because its neighbour executes the same arms on the same fixture.
-    // It is held by mutation instead: drop the filter entirely, returning `fetch.playlists`, and
-    // **four** tests go red together (that one, `only the playlists whose tracks live in the
-    // chosen library are shown`, `a playlist the derivation never mentioned is unplaced, not
-    // excluded`, and `playlists that all belong to the other library is a different sentence`).
-    // Run rather than predicted; the first draft of this line claimed one.
+    // Falsified 2026-12-22, run rather than predicted: withholding the single test `two libraries
+    // with none of them chosen yet filters nothing` reads **0.98**, which fires, because `before any
+    // library is known nothing is filtered` short-circuits on `!offersChoice` and never evaluates
+    // the null check. Withholding the whole of `PlaylistsContentTest` reads **0.75**: the view
+    // models' own tests cover the rest, so this rule holds the paths and not that class.
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
@@ -4221,8 +4374,12 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.LibraryFilterSource",
         "io.github.helios57.muplay.library.PlaylistsUiState",
         "io.github.helios57.muplay.library.PlaylistsUiState.*",
-        "io.github.helios57.muplay.library.PlaylistsFetch",
-        "io.github.helios57.muplay.library.PlaylistsFetch.*",
+        "io.github.helios57.muplay.library.PlaylistsRefresh",
+        "io.github.helios57.muplay.library.PlaylistsRefresh.*",
+        "io.github.helios57.muplay.library.PlaylistRefresh",
+        "io.github.helios57.muplay.library.PlaylistRefresh.*",
+        "io.github.helios57.muplay.library.PlaylistUiState",
+        "io.github.helios57.muplay.library.PlaylistUiState.*",
         "io.github.helios57.muplay.library.PlaylistsEmptyReason",
       ),
     ),
@@ -4233,9 +4390,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //
     // Measured 2026-09-05: `FolderViewModel` **12/12** BRANCH (21/24 LINE -- the three are the
     // `@Inject` secondary constructor's body, reachable only through Hilt, exactly as
-    // `LibraryViewModel`'s own note records), `PlaylistViewModel` **22/22** BRANCH (18/19 LINE,
-    // same reason). `PlaylistsViewModel` carries **no BRANCH counter** (10/11 LINE) and rides
-    // along so it is gated by name rather than left warning.
+    // `LibraryViewModel`'s own note records). Since the stored copy: `PlaylistViewModel` **58/58**
+    // and `PlaylistsViewModel` **6/6** BRANCH (44/54 and 24/33 LINE, same reason).
     //
     // Every branch here is a guard against starting playback of something that is not there, and
     // each was falsified by mutation rather than predicted:
@@ -4248,8 +4404,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //   `LaunchedEffect` has run queries the whole library at the null path;
     // - delete its `selectedLibraryId.first() ?: return@launch` and the same shuffle runs against
     //   a library that does not exist;
-    // - delete `PlaylistViewModel.open`'s `openedId == playlistId` guard and every rotation
-    //   re-fetches the playlist *and* blinks the list away to Loading while it does;
+    // - delete the comparison with the playlist already open in `PlaylistViewModel.open` and every
+    //   rotation blinks the list away to Loading while the server is asked again;
     // - delete `shuffle`'s `songs.isEmpty()` guard and an emptied playlist puts the player on
     //   screen with nothing in it.
     //
@@ -4258,9 +4414,12 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // pair in `PlaylistViewModel.play`. A null state and an out-of-range index are one behaviour,
     // so the second guard was a branch nothing could ever hold. Both are now `orEmpty()`.
     //
-    // Falsified as a floor as well as by mutation: withhold the single test
-    // `reopening the playlist already on screen does not read it again` and `PlaylistViewModel`
-    // reads **21/22 = 0.9500**, which fires.
+    // Falsified as a floor as well, 2026-12-22: withholding `trying again with no playlist open reads
+    // nothing` alone reads `PlaylistViewModel` at **0.98**, and the two `... before the playlist has
+    // loaded touches nothing` queue tests together at **0.87**. Two withholdings leave it green and
+    // are held by mutation only: `shuffling an empty playlist starts nothing`, and `reopening the
+    // playlist on screen asks again without taking it away`, which is the one test that goes red
+    // when `open`'s comparison is deleted.
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
@@ -4291,13 +4450,24 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //   AlbumScreenKt      88/90  = 0.9778 LINE
     //   LibraryChipsKt     26/26  = 1.0000 LINE
     //
+    // Re-measured 2026-12-22 with `LibraryScreenKt`'s search rows and the playlists tab in it, from
+    // this module's three classes and five of `:app`'s:
+    //   LibraryScreenKt   274/276 = 0.9928 LINE   (this module alone: 233/276)
+    //   PlaylistScreensKt 185/191 = 0.9686 LINE   (this module alone: 184/191, `:app` alone: 46/191)
+    //
+    // `PlaylistScreensKt` had a rule of its own at 0.20 until its two screens were split into a
+    // stateful and a stateless half. The shared Navidrome is seeded with **no playlists**, so no
+    // journey can ever draw a row of that tab or open one; `PlaylistScreenTest` composes the
+    // stateless halves from states built by hand. With this module's `coverage.ec` moved aside it
+    // reads **0.24** and this rule fires, so here it is that one class which holds the floor.
+    //
     // `FolderScreenKt` joins this rule at 0.90 rather than keeping its own 0.65 entry, which is
     // what the module's own tier bought: the reason it sat at 0.7087 was never a missing test but
     // a fixture -- `BrowseFilterJourneyTest` walks both libraries' trees and never opens a row's
     // overflow menu, and the deepest seeded folder holds two files where the A-Z rail needs twenty.
     //
     // The two lines `LibraryScreenKt` still misses, and the three `FolderScreenKt` does, are the
-    // stateless overloads' own declaration lines and `ShuffledRow`'s -- the declaration-line
+    // stateless overloads' own declaration lines and `SongRow`'s -- the declaration-line
     // artifact `SetupScreenKt` carries, documented on that floor above. Everything else on both
     // screens now executes somewhere, including the four empty states, the `NoLibraries` sentence
     // and the out-of-scope shuffle warning, none of which any `:app` journey can render.
@@ -4328,46 +4498,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.LibraryScreenKt",
         "io.github.helios57.muplay.library.FolderScreenKt",
         "io.github.helios57.muplay.library.AlbumScreenKt",
+        "io.github.helios57.muplay.library.PlaylistScreensKt",
         "io.github.helios57.muplay.library.LibraryChipsKt",
         "io.github.helios57.muplay.library.LibrarySelectionFilter",
       ),
-      requiresInstrumentedData = true,
-    ),
-    // The playlists tab, which `BrowseFilterJourneyTest` is the first thing in `:app` ever to open
-    // -- it read **0/126 LINE** before that journey existed, measured, which is why it had no floor.
-    //
-    // Measured 2026-09-09: `PlaylistScreensKt` 32/126 = 0.2540 LINE.
-    //
-    // **It is low for a reason that is about the fixtures, not the tests.** The shared CI Navidrome
-    // is seeded with **no playlists**, and creating one would mutate a container every other lane
-    // is using -- so the journey can prove the tab loads, that the chip row is drawn on it and that
-    // it is not in its failure state, and nothing below that: no row, no playlist detail screen, no
-    // queue action. Raising this above the low twenties against `:app` alone would buy a
-    // permanently red gate rather than a test, which is how a gate gets switched off. What 0.20
-    // still catches is the regression that matters here: if the tab stops being composed at all --
-    // a broken route, a crash on entry, the journey deleted -- it goes to 0.
-    //
-    // ### The way up is a refactor, and it is deliberately not taken here
-    //
-    // `LibraryScreen` and `FolderScreen` were raised to 0.90 above by composing their **stateless**
-    // overloads in this module's own device tier against a state built by hand -- which is the only
-    // thing that can reach a control the seeded corpus cannot produce. These two screens have no
-    // such overload: `PlaylistsScreen` and `PlaylistScreen` take a `PlaylistsViewModel`/
-    // `PlaylistViewModel` and call methods on it directly, so there is nothing a test can compose
-    // without either building the Hilt graph or splitting them the way every other screen in this
-    // codebase is already split (`LibraryScreen`, `FolderScreen`, `QueueScreen`, `PlayerScreen`).
-    //
-    // Splitting them is the right change and it is a change to shipping screens, not to a gate, so
-    // it does not belong in the commit that repaired this table. Recorded in `docs/AUDIT-BACKLOG.md`
-    // with the ten nested classes it would close, every one of them at 0.00 today:
-    // `PlaylistScreen$2$1$3$1$1`/`$2$1`/`$3$1` (a row's play/play-next/add-to-queue),
-    // `PlaylistsScreen$2$3$1$1` (the A-Z rail's jump), `PlaylistsScreen$2$1$1$4$1$1` (a row's tap)
-    // and the `items`/`itemsIndexed` adapters behind them.
-    CoverageFloor(
-      counter = "LINE",
-      element = "CLASS",
-      minimum = BigDecimal("0.20"),
-      includes = listOf("io.github.helios57.muplay.library.PlaylistScreensKt"),
       requiresInstrumentedData = true,
     ),
     // `CoverArtKt` -- what is left in `CoverArt.kt` once `coverArtCacheKey` moved out: the
@@ -4450,10 +4584,9 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // folders tab carried the identical three callbacks plus its own rail at 0.00, ungated, found
     // by reading this report rather than by anything failing. `FolderScreenTest` closes them.
     //
-    // **`PlaylistScreensKt*` is deliberately still absent, and its ten nested classes are still
-    // 0.00.** Including them would make this rule red today. Those two screens have no stateless
-    // overload to compose -- see the note at the `PlaylistScreensKt` floor above, and
-    // `docs/AUDIT-BACKLOG.md`.
+    // `PlaylistScreensKt*` joined them when those two screens were split the same way and
+    // `PlaylistScreenTest` was written: its row callbacks and list adapters were at 0.00 until then,
+    // and go back there when this module's `coverage.ec` is moved aside (measured 2026-12-22).
     //
     // **Falsified 2026-09-09 by removing this module's `coverage.ec` and re-running the report on
     // the identical tree**: all three original classes returned to 0.00 and the rule fired with
@@ -4466,6 +4599,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       includes = listOf(
         "io.github.helios57.muplay.library.LibraryScreenKt*",
         "io.github.helios57.muplay.library.FolderScreenKt*",
+        "io.github.helios57.muplay.library.PlaylistScreensKt*",
         "io.github.helios57.muplay.library.AlbumScreenKt*",
         "io.github.helios57.muplay.library.CoverArtKt*",
       ),
@@ -4473,6 +4607,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.LibraryScreenKt",
         "io.github.helios57.muplay.library.FolderScreenKt",
         "io.github.helios57.muplay.library.AlbumScreenKt",
+        "io.github.helios57.muplay.library.PlaylistScreensKt",
         "io.github.helios57.muplay.library.CoverArtKt",
       ),
       requiresInstrumentedData = true,
@@ -4488,9 +4623,9 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //
     // LINE, for the same reason `:core:database`'s equivalent rule is LINE: what is worth knowing
     // about compiler-generated continuation machinery is whether it ran, not which of its
-    // state-machine arms the compiler emitted. Measured: `LibraryViewModel$1` 7/8 = 0.8750 (the
-    // Hilt-only `LibrarySource` adapter -- its eighth line is `allIds`, which the journeys never
-    // reach because a library is always selected by then); every other class here 1/1 to 10/10 at
+    // state-machine arms the compiler emitted. Measured: `LibraryViewModel$1` 19/21 = 0.9048 (the
+    // Hilt-only `LibrarySource` adapter -- its two others are `allIds`, which the journeys never
+    // reach because a library is always selected by then, and an artist's albums); every other class here 1/1 to 10/10 at
     // 1.0000, and `$currentLibraryId$1`/`$Companion` at 0/0, JaCoCo's isNaN pass. Floored at 0.85.
     //
     // `AlbumViewModel*Fetch*` is excluded rather than left to ride along: Task 9's BRANCH rule
@@ -4505,7 +4640,18 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.LibraryViewModel",
         "io.github.helios57.muplay.library.AlbumViewModel",
         "io.github.helios57.muplay.library.AlbumViewModel*Fetch*",
+        "io.github.helios57.muplay.library.LibraryViewModel.1.special..inlined.map*",
       ),
+      requiresInstrumentedData = true,
+    ),
+    // The `Flow.map`s inside the Hilt-only source. 2/3 each with every collector driven: the third
+    // line is the one after a `collect` that never returns. `:core:database` has the same family at
+    // the same minimum.
+    CoverageFloor(
+      counter = "LINE",
+      element = "CLASS",
+      minimum = BigDecimal("0.50"),
+      includes = listOf("io.github.helios57.muplay.library.LibraryViewModel.1.special..inlined.map*"),
       requiresInstrumentedData = true,
     ),
   ),
@@ -4531,52 +4677,39 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
   // decision in that file a listener notices immediately when it is wrong, and it is a top-level
   // function precisely so that it can be: `startIndexFor`, in `BookPlaybackLauncherKt`.
   ":feature:book" to listOf(
-    // Three classes, each individually at 1.0000 (a `"CLASS"`-element rule evaluates `minimum`
-    // per matched class, never as a blend):
+    // Re-measured on 2026-12-22, when the shelf learnt to sort and filter. Each class is at 1.0000 (a
+    // `"CLASS"`-element rule evaluates `minimum` per matched class, never as a blend):
     //
-    //   `BookPlaybackLauncherKt`    2/2 -- and read what those two ARE before trusting this
-    //                               number, because it is not what the file looks like it should
-    //                               measure. Both branches are on ONE line: `resumeAt?.mediaId`'s
-    //                               own null check in the `ResumePoint?` overload. The
-    //                               `mediaId: String` overload contributes nothing (no nullable
-    //                               receiver), and neither `coerceAtLeast` does either -- it
-    //                               compiles to `Math.max` and JaCoCo records no branch on it.
-    //                               So the -1-to-0 fold this function exists FOR is invisible to
-    //                               any BRANCH floor; `StartIndexTest`'s three missing-id cases
-    //                               are the only thing holding it, and no number in this table
-    //                               would move if they were deleted. Recorded because the
-    //                               opposite was assumed here first and measured false.
-    //   `BookshelfUiStateKt`        4/4 -- `bookshelfUiState`'s `null` (not loaded) and `isEmpty`
-    //                               (no books) arms, which exist to be different screens.
-    //   `BookshelfUiState$Content`  8/8 -- `hasStarted && !isFinished`, twice: once in
-    //                               `continueListening` and once in `rest`'s `filterNot` over the
-    //                               same predicate.
+    //   `BookPlaybackLauncherKt`    4/4 -- and read what those four ARE before trusting this
+    //                               number. Two are `resumeAt?.mediaId`'s own null check in
+    //                               `startIndexFor`'s `ResumePoint?` overload, two are the "is it
+    //                               the item being played" test in `queueIndexOf`. Neither
+    //                               `coerceAtLeast` is there: it compiles to `Math.max` and JaCoCo
+    //                               records no branch on it. So the -1-to-0 fold `startIndexFor`
+    //                               exists FOR is invisible to any BRANCH floor, and
+    //                               `StartIndexTest`'s missing-id cases are the only thing holding
+    //                               it. Recorded because the opposite was assumed here first and
+    //                               measured false.
+    //   `BookshelfUiStateKt`        31/31 -- not loaded, no books, the three filters, the three
+    //                               orders, and which book is in which group.
     //
-    // `BookshelfUiState`, `$Loading` and `$Empty` ride along, for the reason `LibraryUiState*`
-    // rides along in `:feature:library`'s rule above: a sealed interface and two `data object`s
-    // carry no BRANCH counter at all, so they cannot move any ratio, and naming them is what keeps
-    // `warnUngatedClasses` from reporting three types with nothing a floor could gate.
+    // `BookshelfUiState` and everything nested in it ride along with no BRANCH counter, for the
+    // reason `LibraryUiState*` rides along in `:feature:library`'s rule above: they cannot move any
+    // ratio, and naming them keeps `warnUngatedClasses` from reporting types with nothing a floor
+    // could gate. (`$Content` had 8 branches until the grouping moved out of it.)
     //
-    // FALSIFIED in two runs -- `@Disabled` on the named tests, report regenerated, number read
-    // back off the XML:
-    //   - `BookshelfUiStateTest`'s `nothing loaded yet is loading, and no books is empty`
-    //     -> `BookshelfUiStateKt` 2/4 = 0.5000.
-    //   - `BookshelfUiStateTest`'s `a book heard to the end leaves the continue-listening group
-    //     without leaving the shelf` AND `the two groups always partition the shelf` -- BOTH, and
-    //     that is the finding worth keeping: withholding only the first left this class at 8/8,
-    //     because the partition test's own fixture contains a finished book. -> 6/8 = 0.7500.
-    //   - `StartIndexTest`'s `a book nobody has opened starts on its first file` -- on its own,
-    //     measured separately -- is the whole of this class's falsification:
-    //     `BookPlaybackLauncherKt` 1/2 = 0.5000. It is the only case that passes a null
-    //     `ResumePoint`, and per the note above that null check is the only branch here.
-    // The first run withheld all seven at once: `jacocoJvmCoverageVerification` reported all
-    // three violations and the build FAILED. The second withheld only `a book nobody has opened`
-    // and confirmed the number attributed to it above.
+    // FALSIFIED, `@Disabled` on the named tests, report regenerated, number read off the XML:
+    //   - `BookshelfUiStateTest`'s `each filter shows its own books, in one list` and `a filter
+    //     nothing passes is an empty list on a shelf with books, not an empty shelf`
+    //     -> `BookshelfUiStateKt` 25/31 = 0.80.
+    //   - `StartIndexTest`'s `a book nobody has opened starts on its first file`
+    //     -> `BookPlaybackLauncherKt` 3/4 = 0.75. The only case that passes a null `ResumePoint`.
+    //   - `StartIndexTest`'s two `queueIndexOf` cases of a file queued elsewhere or twice
+    //     -> 3/4 = 0.75.
     //
-    // Also measured, and the reason the note on `BookPlaybackLauncherKt` above is stated so
-    // flatly: withholding the three missing-id cases WITHOUT `a book nobody has opened` left that
-    // class at 2/2. The tests that prove `startIndexFor` folds -1 to 0 move no number in this
-    // table at all.
+    // **One falsification recorded here died.** It used to read: `nothing loaded yet is loading, and
+    // no books is empty` -> `BookshelfUiStateKt` 2/4. Withheld again it leaves 31/31, because
+    // `BookshelfViewModelTest` runs the real function through its own loading and empty shelves.
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
@@ -4589,36 +4722,35 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       ),
     ),
     // `BookPlayerUiStateKt` -- `bookPlayerUiState`, `formatClock` and `formatRemaining` -- measured
-    // 19/20 = 0.9500 BRANCH, 34/34 LINE, from JVM data alone.
+    // 23/24 = 0.9583 BRANCH, 53/53 LINE, from JVM data alone.
     //
-    // 0.95, not 1.00, and 0.95 is the honest ceiling rather than a rounded-down number: the
-    // twentieth branch is Kotlin's unreachable "the property was null" arm of
+    // 0.95, not 1.00, and it is the honest ceiling rather than a rounded-down number: the
+    // twenty-fourth branch is Kotlin's unreachable "the property was null" arm of
     // `chapter?.title ?: book.title`, where `BookChapter.title` is a non-null `String`, so the
     // safe call's own null check can never be true. Exactly the shape, and exactly the reason,
     // that `:feature:library`'s `CoverArtCacheKeyKt` sits at 0.75 and `:feature:setup`'s
     // `SetupFailureReasonKt` at 0.85.
     //
-    // Note what 0.95 costs, which is nothing: 20 branches with one unreachable means 19 is the
-    // maximum, and 0.95 * 20 = 19, so losing ANY single reachable branch takes this to 18/20 =
-    // 0.9000 and fails. This floor is exactly as strict as 1.00 would be over the reachable set.
+    // Note what 0.95 costs, which is nothing: losing ANY single reachable branch takes this to
+    // 22/24 = 0.9167 and fails. This floor is exactly as strict as 1.00 would be over the reachable set.
     //
     // `BookPlayerUiState` and `$NothingPlaying` ride along with no BRANCH counters, as above.
     // `BookPlayerUiState$Content` rides along too and is the one rider that is not branchless-
-    // and-tiny: it measures LINE 17/17 (a sixteen-property `data class`), so naming it here is
+    // and-tiny: it measures LINE 24/25 (a `data class` of two dozen properties), so naming it here is
     // what keeps `warnUngatedClasses` quiet about generated `component`/`copy`/`equals` lines
     // that no BRANCH rule can reach and that no LINE rule should be measuring.
     //
     // FALSIFIED: withhold `BookPlayerUiStateTest`'s `a book whose chapters have not loaded yet
     // still shows the transport` and `with no chapters the chapter length falls back to the
-    // playing item's own duration` -- the only two cases with an empty timeline, hence the only
-    // two that take the `chapter == null` arm of the four null-safe chains in the middle of
-    // `bookPlayerUiState` -- and this drops to 15/20 = 0.7500, reported and failed by
-    // `jacocoJvmCoverageVerification`.
+    // playing item's own duration`, AND the whole of `BookPlayerViewModelTest`, and this drops to
+    // 19/24 = 0.79, reported and failed by `jacocoJvmCoverageVerification`. The two tests alone used
+    // to be enough (15/20). They no longer are, measured: the view model's tests now play a book
+    // before its chapters are read, through this same function.
     //
     // A withholding that did NOT move it is worth recording, because it looked like the obvious
     // falsification and would have been written down as one: withhold `a position past the
     // declared duration has nothing remaining rather than less than nothing` and this class stays
-    // at 19/20. That test guards a `coerceAtLeast`, and `coerceAtLeast` on a `Long` compiles to
+    // at its full count. That test guards a `coerceAtLeast`, and `coerceAtLeast` on a `Long` compiles to
     // `Math.max` -- the per-line report records no branch on any of the four clamped expressions
     // in `bookPlayerUiState`, so `a position before the first chapter's own start reports zero
     // rather than a negative` is invisible here for the same reason. Both gate real behaviour and
@@ -4633,17 +4765,14 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.book.BookPlayerUiState*",
       ),
     ),
-    // Plan 4 Task 9, piece 3. `BookUiStateKt` -- `bookUiState`, the lookup that turns the shelf
-    // plus a book id into one book screen's state -- measured BRANCH 2/2 = 1.0000, LINE 4/4, from
-    // JVM data alone.
+    // Plan 4 Task 9, piece 3. `BookUiStateKt` -- `bookUiState`, which turns the shelf plus a book id
+    // into one book screen's state -- measured BRANCH 8/8 = 1.0000, LINE 13/13, from JVM data alone.
     //
-    // **Two branches, not four, and that is worth reading before trusting the number.** The only
-    // BRANCH counter in this file is the `when (val book = ...) null ->` arm. `firstOrNull`'s
-    // predicate compiles to a `String.equals` call and an `ireturn` with no jump of its own, so
-    // JaCoCo records no branch on it -- the same shape `BookPlaybackLauncherKt`'s entry above
-    // records for `coerceAtLeast`. So `a book on the shelf is the book that is shown`, which is
-    // the test that proves the lookup uses its own `bookId` argument, moves no number here; it is
-    // gated by being asserted, not by being counted.
+    // `firstOrNull`'s predicate is not among the eight: it compiles to a `String.equals` call and
+    // an `ireturn` with no jump of its own, so JaCoCo records no branch on it -- the same shape
+    // `BookPlaybackLauncherKt`'s entry above records for `coerceAtLeast`. So `a book on the shelf is
+    // the book that is shown`, which is the test that proves the lookup uses its own `bookId`
+    // argument, moves no number here; it is gated by being asserted, not by being counted.
     //
     // The previous piece removed this type rather than ship an unfireable floor: it was measured
     // then at LINE 0/4 with nothing on any tier able to reach it, because it existed only as a
@@ -4651,13 +4780,15 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // what made the `NotFound`-vs-`Content` decision gateable at all.
     //
     // `BookUiState`, `$Loading`, `$NotFound` and `$Content` ride along: the first three carry no
-    // counters of either kind, and `$Content` carries LINE 4/4 and no BRANCH, so none of them can
+    // counters of either kind, and `$Content` carries LINE 7/7 and no BRANCH, so none of them can
     // move this ratio. They are named so `warnUngatedClasses` has nothing to say about them.
     //
     // FALSIFIED: `@Disabled` on `BookUiStateTest`'s `a book that is not on the shelf is not found
-    // rather than a crash` AND `an empty shelf finds nothing` -- both, because either alone leaves
-    // the `null` arm covered -- drops `BookUiStateKt` to 1/2 = 0.5000, and
-    // `jacocoJvmCoverageVerification` reports it and fails the build.
+    // rather than a crash`, `an empty shelf finds nothing` and `an undo is offered only while there
+    // is something to put back`, AND on `BookViewModelTest`'s `a book the shelf does not have is not
+    // found` and `a bookmark deleted here is off the list, and undo puts it back` -> 6/8 = 0.75. The
+    // first two alone, which this comment used to name, leave it at 8/8 now: the view model's tests
+    // reach the same arms.
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
@@ -4666,6 +4797,42 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.book.BookUiStateKt",
         "io.github.helios57.muplay.book.BookUiState",
         "io.github.helios57.muplay.book.BookUiState*",
+      ),
+    ),
+    // What the two book screens decide about bookmarks, scrubbing and their own layout, in files
+    // without a composable so that this tier reaches them: `BookmarkRowsKt` 14/14,
+    // `BookmarkEditor` 6/6, `BookActionsKt` 6/6, `ScrubbingKt` 2/2, `PlayerLayoutKt` 2/2 BRANCH.
+    // The rest ride along with no BRANCH counter.
+    //
+    // FALSIFIED, `@Disabled` on the named tests:
+    //   - `BookmarkEditorTest`'s `a second press of save stores nothing more` and `a discarded
+    //     bookmark is not stored` -> 5/6 = 0.83.
+    //   - `BookmarkRowsTest`'s two tests of a file the server no longer has -> 12/14 = 0.85.
+    //   - `ScrubbingTest`'s chapter nobody has measured -> 1/2.
+    //   - `BookActionsTest`'s `a finished book says it is finished rather than how little is left`
+    //     -> 4/6 = 0.66.
+    //   - `PlayerLayoutTest`: `chapterItemIndex`'s case alone left it at 2/2, because `coerceAtLeast`
+    //     is no branch. The two header tests -> 0/2.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.book.BookmarkRowsKt",
+        "io.github.helios57.muplay.book.BookmarkRow",
+        "io.github.helios57.muplay.book.BookmarkEditor",
+        "io.github.helios57.muplay.book.BookmarkEdits",
+        "io.github.helios57.muplay.book.BookmarkDraft",
+        "io.github.helios57.muplay.book.BookActions",
+        "io.github.helios57.muplay.book.BookActionsKt",
+        "io.github.helios57.muplay.book.FinishToggle",
+        "io.github.helios57.muplay.book.BookPrimary",
+        "io.github.helios57.muplay.book.ScrubbingKt",
+        "io.github.helios57.muplay.book.ChapterDrag",
+        "io.github.helios57.muplay.book.PlayerLayoutKt",
+        "io.github.helios57.muplay.book.ShelfRow",
+        "io.github.helios57.muplay.book.ShelfFilter",
+        "io.github.helios57.muplay.book.LoadedBook",
       ),
     ),
     // ---- Plan 4 Task 9, piece 4: the three view models. ----
@@ -4677,13 +4844,13 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // `:feature:player`'s `PlaybackControls`. Every number below is MEASURED from
     // `./gradlew :feature:book:test :feature:book:jacocoTestReport` on this tree.
     //
-    // `BookViewModel` 6/6 BRANCH (21/24 LINE) and `BookPlayerViewModel` 4/4 BRANCH (47/51 LINE).
+    // `BookViewModel` 8/8 BRANCH (44/47 LINE) and `BookPlayerViewModel` 14/14 BRANCH (81/87 LINE).
     // No LINE rule over either, for the reason `:feature:library` gives for its own two: the
     // missed lines are the `@Inject` secondary constructor's own body, which only Hilt reaches.
     //
     // FALSIFIED, both, and each number was read back off the XML rather than predicted:
     //   - `BookViewModel`: `@Disabled` on `loading the same book twice never reads its chapters a
-    //     second time` -> 5/6 = 0.8333.
+    //     second time` -> 7/8 = 0.87.
     //
     //     **The second falsification recorded here died, and this is what killed it.** It used to
     //     read: `@Disabled` on `an action before a book is loaded touches nothing rather than
@@ -4695,14 +4862,9 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //     Recorded rather than quietly rewritten, because it is this table's own warned-about
     //     failure: a comment that predicts a red, left standing after a second caller appeared,
     //     teaches the next reader nothing when they withhold the test and see green.
-    //   - `BookPlayerViewModel`: `@Disabled` on the ELEVEN tests that publish a playing book ->
-    //     3/4 = 0.7500 (LINE 43/51). **No single test moves it**, measured: withholding `a playing
-    //     book resolves its own summary, chapters and settings` alone left 4/4. That is worth
-    //     recording rather than hiding -- this class's two conditionals are `mediaId?.let` and
-    //     `if (bookId == null)`, and the `init` block's very first emission (`NOTHING_PLAYING`,
-    //     mediaId `null`) takes both null arms before any test does anything. So what this floor
-    //     actually holds is that *something* still plays a book through this class, which is the
-    //     honest description of it.
+    //   - `BookPlayerViewModel`: `@Disabled` on `the scrubber and skip silence with nothing loaded
+    //     touch the player not at all` -> 12/14 = 0.85. One test is enough since the actions here
+    //     began to ask whether a book is loaded. Before that no single test moved this class.
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
@@ -4718,11 +4880,11 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // reason is written down here because "it rides along on the BRANCH rule above" is exactly the
     // silent hole this table's own doc warns about.
     //
-    // Measured LINE 11/14 = 0.7857. The three missed lines are the `@Inject` secondary
-    // constructor's body, as above. Floored at 0.75.
+    // Measured LINE 18/22 = 0.8182. The missed lines are the `@Inject` secondary constructor's
+    // body, as above. Floored at 0.75.
     //
     // FALSIFIED: `@Disabled` on `BookshelfViewModelTest`'s `resuming names the book it was asked
-    // for` -> 9/14 = 0.6429, reported and failed. (One test, two lines: `resume`'s
+    // for` -> 16/22 = 0.7273, reported and failed. (One test, two lines: `resume`'s
     // `viewModelScope.launch` and its body.)
     CoverageFloor(
       counter = "LINE",
@@ -4780,24 +4942,28 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     ),
     // ---- Plan 4 Task 9, piece 5: the screens. ----
     //
-    // `BookLabelsKt` -- `formatSpeed` and `chapterRowLabel` -- LINE 2/2 = 1.0000, BRANCH n/a
-    // (neither has a conditional, so a BRANCH rule over this class could not fail at any minimum).
+    // `BookLabelsKt` -- `formatSpeed`, `chapterRowLabel` and the other words these screens put
+    // together -- LINE 23/23 = 1.0000 (BRANCH 7/7). `ListeningTimeKt`, one line, is the sum behind
+    // every "left" and has no branch at all.
     //
-    // **These two functions are in their own file so that they can be gated at all**, which is
+    // **These functions are in their own files so that they can be gated at all**, which is
     // this module's most load-bearing convention and the one `CoverArtCacheKey.kt` was split out
     // of `CoverArt.kt` to obey: every top-level declaration in a Kotlin file compiles into one
     // file-class, and the three `@Composable` file-classes beside them measure LINE **0**. Folding
-    // either function into a screen would silently delete this gate.
+    // one of them into a screen would silently delete this gate.
     //
     // FALSIFIED: `@Disabled` on `BookLabelsTest`'s three `formatSpeed` cases (`the speed reads as
     // one decimal place with an x`, `a speed arrived at by stepping still reads as one decimal
-    // place`, `the speed's decimal separator is a dot under any default locale`) -> 1/2 = 0.5000,
+    // place`, `the speed's decimal separator is a dot under any default locale`) -> 22/23 = 0.95,
     // reported and failed.
     CoverageFloor(
       counter = "LINE",
       element = "CLASS",
       minimum = BigDecimal("1.00"),
-      includes = listOf("io.github.helios57.muplay.book.BookLabelsKt"),
+      includes = listOf(
+        "io.github.helios57.muplay.book.BookLabelsKt",
+        "io.github.helios57.muplay.book.ListeningTimeKt",
+      ),
     ),
     // WHAT THIS MODULE DELIBERATELY DOES NOT GATE, and why it is a list rather than a rule.
     //
@@ -5056,7 +5222,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       includes = listOf("io.github.helios57.muplay.player.PlayerViewModel.special..inlined.map.1"),
     ),
     // `PlayerViewModel$1`, the anonymous `PlaybackControls` adapter the `@Inject` constructor
-    // builds: **15/15 LINE = 1.0000**, measured 2026-09-05. It is excluded from the rule above and
+    // builds: **22/22 LINE = 1.0000**, measured 2026-12-22. It is excluded from the rule above and
     // gated here instead because it is the one class in this module that no JVM test can reach --
     // this module's own device suite composes over a hand-built `PlaybackControls` on purpose, so
     // the adapter that binds the real `PlaybackConnection` is reachable only through Hilt's graph,
@@ -5368,6 +5534,24 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
   // Plan 6 Task 12 contributes the renderer-direct section into this module; Plan 6 Task 10 owns
   // the module itself (the device list, the cast button, the volume control).
   ":feature:castpicker" to listOf(
+    // What the speaker list says, names included: 60/60 on the JVM tier, 2026-12-22.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.castpicker.CastUiStateKt",
+      ),
+    ),
+    // 49/49 on the JVM tier, 2026-12-22.
+    CoverageFloor(
+      counter = "LINE",
+      element = "CLASS",
+      minimum = BigDecimal("0.95"),
+      includes = listOf(
+        "io.github.helios57.muplay.castpicker.CastViewModel",
+      ),
+    ),
     // **NOT YET MEASURED -- see this task's report**, same reason as the `:feature:settings`
     // entries above.
     //
@@ -5421,6 +5605,16 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
   // Re-measure BOTH numbers when this module grows again, and re-run the withholding -- a recorded
   // falsification is a measurement with a timestamp, not a property.
   ":app" to listOf(
+    // Two of this module's decisions that need no activity: 14/14 and 10/10 on the JVM tier, 2026-12-22.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.ImagesOnly",
+        "io.github.helios57.muplay.ui.navigation.PlayerOnStackKt",
+      ),
+    ),
     CoverageFloor(counter = "LINE", minimum = BigDecimal("0.90"), requiresInstrumentedData = true),
     // **The predicate that decides which screen the app opens on, and that once bricked it.**
     //
@@ -5592,6 +5786,18 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     ),
   ),
   ":core:cast" to listOf(
+    // Four holders without a branch of their own, on the JVM tier, 2026-12-22.
+    CoverageFloor(
+      counter = "LINE",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.cast.proxy.PublishedArtwork",
+        "io.github.helios57.muplay.cast.proxy.UpstreamBody",
+        "io.github.helios57.muplay.cast.route.ProxiedArtwork",
+        "io.github.helios57.muplay.cast.session.CastRepeat",
+      ),
+    ),
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
@@ -5686,9 +5892,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //   `DescriptionFetcher`    10/10 -- 200 against 404, a non-local URL, an `https` URL and a
     //                           URL with no host, each of which must be `null` rather than an
     //                           exception escaping a whole discovery pass.
-    //   `RendererDirectory`     30/30 -- deduplication, the three fallback layers, the UDN check
+    //   `RendererDirectory`     34/36 -- deduplication, the three fallback layers, the UDN check
     //                           that stops a recycled DHCP lease being mistaken for a speaker,
     //                           and the local-network guard on the unicast search. Was 23/30.
+    //                           The two missing are arms of its suspending bodies.
     //
     // `SsdpResponse`, `DiscoveryResult`, `UpnpDevice`, `UpnpService` and
     // `MalformedDescriptionException` ride along at zero branches each, the same way `:core:model`
@@ -5981,20 +6188,22 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //                                each of the seven unparseable spellings, both overflow ends,
     //                                and on the way out the clamp, the suffix clamp, the `>=`
     //                                boundary from both sides, `bytes=-0`, and the empty entity.
-    //   `MediaProxyServer`           BRANCH 34/34 -- the eleven-row range table, `HEAD` against
+    //   `MediaProxyServer`           BRANCH 46/46 -- the eleven-row range table, `HEAD` against
     //                                `GET`, 404/405/400/416/502/503, the truncated relay's
     //                                early exit, and the accept loop's refusal arm.
     //   `ProxyRetry`                 BRANCH  8/8  -- not-a-429, out of attempts, the header
     //                                honoured, the header absent, and both clamps.
-    //   `OkHttpProxyUpstream`        BRANCH  8/8  -- a length present and absent, a 429 retried
+    //   `OkHttpProxyUpstream`        BRANCH 27/28 -- a length present and absent, a 429 retried
     //                                and a 429 given up on, with and without `Retry-After`.
     //   `UpstreamThrottledException` BRANCH  2/2  -- the message with a delay and without one.
     //
-    // 100 BRANCH counters across the five, all covered. The floor is 0.90 and not the measured
-    // 1.0000 for this table's usual reason: JaCoCo validates a minimum is inside 0.0..1.0 before it
+    // 132 BRANCH counters across the five, 131 covered. The floor is 0.90 and not the measured
+    // ratio for this table's usual reason: JaCoCo validates a minimum is inside 0.0..1.0 before it
     // reads a ratio, so a floor at the measurement can only ever be falsified by withholding tests
     // -- which is how these were falsified. Every number below was read off a run; the near-misses
-    // are the interesting part, and the second one is the most interesting thing in this entry:
+    // are the interesting part, and the second one is the most interesting thing in this entry. They
+    // were read when `MediaProxyServer` had 34 branches and `OkHttpProxyUpstream` 8; both have grown
+    // since, so take the lesson and not the numbers:
     //
     //   * `RangeHeader`: withholding `everything unparseable is Ignored...` **alone leaves it at
     //     46/48 = 0.9583 and this floor green**. Adding `a number too large to hold is ignored...`
@@ -6332,27 +6541,24 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // MEASURED, per class, from `core/cast/build/reports/jacoco/test/jacocoTestReport.xml` after a
     // plain `--no-build-cache :core:cast:test :core:cast:jacocoTestReport`, at this commit:
     //
-    //   CastSession            BRANCH 100/105 = 0.9524   LINE 228/229 = 0.9956
-    //   CastPlayback           BRANCH   4/4   = 1.0000   LINE  29/29  = 1.0000
-    //   CastItems              BRANCH   2/2   = 1.0000   LINE  11/11  = 1.0000
-    //   CastSession$seekTo$2$1             BRANCH 2/2    CastSession$setPlayWhenReady$2$1 BRANCH 4/4
+    //   CastSession            BRANCH 264/281 = 0.9395   LINE 445/447 = 0.9955
+    //   CastPlayback           BRANCH   4/4   = 1.0000   LINE  31/31  = 1.0000
+    //   CastItems              BRANCH   6/6   = 1.0000   LINE  11/11  = 1.0000
+    //   CastSession$seekTo$2$1             BRANCH 8/8    CastSession$setPlayWhenReady$2$1 BRANCH 9/10
     //
-    // `CastSession`'s five uncovered branches are each unreachable, and each for a different reason
-    // that is written at the line rather than only here:
+    // What `CastSession` misses falls into three kinds, and only the last one is about a test:
     //
-    //   * `load`'s `is CastRoute.RendererDirect -> candidate.url` (1). `CastRouter.candidate` mints
-    //     a `Proxied` route or an `Unroutable` one and never a direct one -- that is only ever
-    //     `confirm`'s fallback -- but `CastRoute` is a three-member sealed type and a `when` over it
-    //     owes a third arm. Both *reachable* arms are driven.
-    //   * `proveRoute`'s `is CastRoute.Proxied -> Unit` (1) is the last instanceof in an exhaustive
-    //     sealed `when`; its false side is a compiler artifact with no source to reach it. All three
-    //     arms of that `when` are driven -- proxied, the renderer-direct fallback, and unroutable.
-    //   * `reportFailure`'s `else` (3, counting the `is UpnpErrorException` false side that leads to
-    //     it). Every `IOException` this class can meet is one of the four named arms, because
-    //     `SoapClient.invoke` wraps even a `NonLocalAddressException` into a `SoapTransportException`
-    //     before it escapes -- verified by reading `SoapClient`, not assumed. It is kept because
-    //     deleting it would not remove the branch but move it: an unexpected `IOException` would
-    //     escape into the poll's coroutine and stop the session polling with nothing reported.
+    //   * Arms no source reaches. `load`'s `is CastRoute.RendererDirect`: `CastRouter.candidate`
+    //     never mints a direct route, but a `when` over a sealed type owes the arm. `proveRoute`'s
+    //     last `is`, whose false side is the compiler's. `reportFailure`'s `else`: `SoapClient.invoke`
+    //     wraps even a `NonLocalAddressException`, so every `IOException` that arrives is a named
+    //     one. It is kept because deleting it would move the branch and not remove it: the exception
+    //     would escape into the poll's coroutine and stop it with nothing reported.
+    //   * The state machines of its suspending calls -- an arm for "did not suspend", one for a label
+    //     that cannot occur. Most of them.
+    //   * `if (leaving) return` between two requests, which is a session being left in the
+    //     milliseconds between them. One such place is driven on purpose (`a session that is left
+    //     while its route is unproved ...`); the others are the same line.
     //
     // FALSIFIED by withholding tests rather than by raising the minimum, and the margins are the
     // point -- see the comment on the LINE floor below for the numbers, which were measured for
@@ -6384,7 +6590,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // interval, the released check, the three arms of `confirm`'s answer -- are gated on
     // `CastSession` itself, where they are written.
     //
-    // MEASURED: CastSession LINE 228/229 = 0.9956, CastSource 13/13, CastSession$startPolling$1
+    // MEASURED: CastSession LINE 445/447 = 0.9955, CastSource 13/13, CastSession$startPolling$1
     // 5/5, and eleven declaration-only ride-alongs at 1/1 or 4/4 (`CastFailure`, `CastFailureKind`,
     // `CastPlaybackState`, `CastPlayback$Companion`, `CastSession$LoadedItem`, the four
     // `CastSessionState` members that carry a line, and the four command lambdas that are one line
@@ -6398,7 +6604,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // credential-bearing upstream url` is what holds it.
     //
     // FALSIFICATION, measured by withholding whole test classes and re-running (the numbers, not the
-    // conclusions -- and re-run them if you touch this floor rather than copying them forward):
+    // conclusions -- and re-run them if you touch this floor rather than copying them forward). Read
+    // when `CastSession` had 105 branches and `CastItems` 2:
     //
     //   * withhold `CastPlaybackTest` -> CastPlayback BRANCH **3/4 = 0.7500**, the BRANCH floor
     //     fires. Predicted 0/4 before running it, and that was wrong in the way this project keeps

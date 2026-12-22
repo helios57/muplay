@@ -147,7 +147,7 @@ private fun MiniPlayerBar(
   onPlayPause: () -> Unit,
 ) {
   val (primary, secondary) = miniPlayerLines(content.playback)
-  val spoken = nowPlayingDescription(primary, secondary)
+  val spoken = miniPlayerSpeech(content.playback)
 
   Surface(
     modifier = Modifier.fillMaxWidth(),
@@ -284,15 +284,19 @@ private fun MiniPlayerBar(
 
 /**
  * What the bar tells a screen reader it is carrying, or `null` when the session has named neither
- * the track nor who made it.
+ * the track nor who made it and nothing went wrong.
  *
- * Spoken only. It is not drawn anywhere, and no journey asserts it — the two visible strings are
- * still the title and the artist in their own `Text`s, which is what `onNodeWithText` finds.
+ * Spoken only: the visible strings are in their own `Text`s. "by" is for a song; the lines of a
+ * book are the book and its part. A failure is said as well as drawn, or the button beside it is a
+ * "Try again" for something nobody heard of.
  */
-private fun nowPlayingDescription(title: String?, artist: String?): String? =
-  listOfNotNull(title?.takeIf(String::isNotBlank), artist?.takeIf(String::isNotBlank))
+internal fun miniPlayerSpeech(playback: PlaybackState): String? {
+  val lines = miniPlayerLines(playback).toList().filter(String::isNotBlank)
+    .joinToString(if (playback.isAudiobook) BOOK_SEPARATOR else SONG_SEPARATOR)
+  return listOfNotNull(lines.takeIf(String::isNotBlank), playback.failure?.message())
     .takeIf { it.isNotEmpty() }
-    ?.joinToString(SPOKEN_SEPARATOR)
+    ?.joinToString(". ")
+}
 
 /**
  * The bar's two lines: the track and its artist for music; for a book, the book and the part
@@ -311,7 +315,8 @@ internal fun miniPlayerLines(playback: PlaybackState): Pair<String, String> {
 internal const val MINI_PLAYER_LABEL = "Now playing"
 
 /** Reads as "Now playing. Fixture Title by Fixture Artist." */
-private const val SPOKEN_SEPARATOR = " by "
+private const val SONG_SEPARATOR = " by "
+private const val BOOK_SEPARATOR = ", "
 
 private const val THUMBNAIL_DP = 48
 private const val GLYPH_DP = 22

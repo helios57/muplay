@@ -3,6 +3,7 @@ package io.github.helios57.muplay
 import android.Manifest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -100,6 +101,24 @@ class BrowseJourneyTest {
     composeRule.onNodeWithTextOutsideMiniPlayer("Track 3").assertIsDisplayed()
   }
 
+  /** Reported as "we can't search titles": the songs were found, and then not shown. */
+  @Test
+  fun aSongIsFoundByItsTitleAndPlaysFromThere() {
+    composeRule.reachLibraryScreen()
+
+    composeRule.onNodeWithText(SEARCH_LABEL).performTextInput("artist track 2")
+    composeRule.waitUntil(TIMEOUT_MILLIS) {
+      composeRule.onAllNodesWithText("Track 2").notTheMiniPlayer().fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithTextOutsideMiniPlayer("Track 2").performClick()
+
+    // The player, on that song: Pause is only there while something is playing.
+    composeRule.waitUntil(TIMEOUT_MILLIS) {
+      composeRule.onAllNodesWithContentDescription("Pause").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithText("Track 2").assertIsDisplayed()
+  }
+
   @Test
   fun searchNarrowsTheListAndClearingItRestoresTheList() {
     composeRule.reachLibraryScreen()
@@ -114,7 +133,7 @@ class BrowseJourneyTest {
     // Not "Nothing here yet." -- that sentence used to cover a search with no match, a sync still
     // running, a failed sync and a genuinely empty library all at once, so a typo'd server URL was
     // indistinguishable from a working app with no music. See `LibraryEmptyReason`.
-    composeRule.onNodeWithText("No albums match \u201CNothing Matches This\u201D.").assertIsDisplayed()
+    composeRule.onNodeWithText("Nothing matches \u201CNothing Matches This\u201D.").assertIsDisplayed()
 
     composeRule.onNodeWithText(SEARCH_LABEL).performTextClearance()
     composeRule.waitUntil(TIMEOUT_MILLIS) {

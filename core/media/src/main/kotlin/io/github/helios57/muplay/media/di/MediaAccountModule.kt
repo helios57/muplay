@@ -8,15 +8,20 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.IntoSet
 import io.github.helios57.muplay.database.AccountScopedData
+import io.github.helios57.muplay.media.AndroidPhoneConditions
+import io.github.helios57.muplay.media.CoverFiles
 import io.github.helios57.muplay.media.OfflineDownloads
+import io.github.helios57.muplay.media.PhoneConditions
 import io.github.helios57.muplay.media.PlaybackConnection
 import io.github.helios57.muplay.media.QueueStore
 import java.io.File
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * What the media layer keeps on behalf of one account: the saved play queue and the audio of
- * playlists kept for offline listening, and how sign-out forgets both.
+ * What the media layer keeps on behalf of one account: the saved play queue and the audio
+ * kept for offline listening, and how sign-out forgets both.
  *
  * Its own module rather than more of [MediaModule], for a coverage reason: every line here is
  * executed only by Hilt's graph on a device, and `MediaModule`'s CLASS floor is evaluated on the
@@ -35,7 +40,19 @@ object MediaAccountModule {
   fun provideQueueStore(@ApplicationContext context: Context): QueueStore =
     QueueStore(File(context.filesDir, QueueStore.FILE_NAME))
 
-  /** Saved playlists' audio goes with the account that saved it. */
+  @Provides
+  fun provideCoverFiles(@ApplicationContext context: Context): CoverFiles =
+    CoverFiles(File(context.cacheDir, CoverFiles.DIRECTORY))
+
+  @Provides
+  @IntoSet
+  fun provideCoverSignOut(covers: CoverFiles): AccountScopedData =
+    AccountScopedData { withContext(Dispatchers.IO) { covers.clear() } }
+
+  @Provides
+  fun providePhoneConditions(conditions: AndroidPhoneConditions): PhoneConditions = conditions
+
+  /** The audio of saved playlists and often-played songs goes with the account it was fetched with. */
   @Provides
   @IntoSet
   fun provideOfflineAudioSignOut(downloads: OfflineDownloads): AccountScopedData =

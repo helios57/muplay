@@ -34,10 +34,12 @@ import okhttp3.Request
  *
  * ### What it does not do, deliberately
  *
- * **No caching, no size limiting, and no `Bitmap` recycling.** `MediaSession.BuilderBase` wraps
- * whatever loader it is given in `SizeLimitedBitmapLoader` and then in `CacheBitmapLoader` (and, on
- * API 29 only, in `SizeAvoidingBitmapLoader`) -- verified in the same bytecode. Re-implementing any
- * of that here would be a second policy competing with Media3's own.
+ * **No size limiting, no `Bitmap` recycling, and no pictures held in memory.**
+ * `MediaSession.BuilderBase` wraps whatever loader it is given in `SizeLimitedBitmapLoader` and then
+ * in `CacheBitmapLoader` (and, on API 29 only, in `SizeAvoidingBitmapLoader`) -- verified in the
+ * same bytecode. Re-implementing any of that here would be a second policy competing with Media3's
+ * own. What Media3 does not do is keep more than the last picture, or any across a restart: that is
+ * [CoverFiles].
  *
  * **Nothing is logged, including on failure.** The URL this fetches carries the user's `u`, `t` and
  * `s`, and `MuPlaybackService`'s own KDoc records that the reflex when an image will not load is to
@@ -57,6 +59,7 @@ import okhttp3.Request
 class MuPlayBitmapLoader(
   private val artworkUrls: ArtworkUrls,
   private val callFactory: Call.Factory,
+  private val covers: CoverFiles,
   private val delegate: BitmapLoader,
   private val scope: CoroutineScope,
 ) : BitmapLoader {
@@ -68,7 +71,7 @@ class MuPlayBitmapLoader(
   override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
     // Not ours: an item this app did not build, or a browse item's own URL. Handed on untouched
     // rather than guessed at -- see `ArtworkUri.coverArtIdOf` for why `null` has to mean this.
-    if (ArtworkUri.coverArtIdOf(uri.toString()) == null) return delegate.loadBitmap(uri)
+    val coverArtId = ArtworkUri.coverArtIdOf(uri.toString()) ?: return delegate.loadBitmap(uri)
 
     val future = SettableFuture.create<Bitmap>()
     // **`Dispatchers.IO`, and not by preference.** The scope this is given is
@@ -78,6 +81,10 @@ class MuPlayBitmapLoader(
     // `ArtworkUrls.urlFor` has no business on it either. Named here rather than left to the caller
     // because the caller's scope is main-confined for a reason that has nothing to do with this.
     scope.launch(Dispatchers.IO) {
+      covers.read(coverArtId)?.let(::decode)?.let {
+        future.set(it)
+        return@launch
+      }
       val url = artworkUrls.urlFor(uri.toString())
       if (url == null) {
         // Signed out, or a URI whose id is gone. `setException`, not `set(null)`: Media3 treats a
@@ -85,7 +92,7 @@ class MuPlayBitmapLoader(
         future.setException(IOException("no artwork source for this item"))
         return@launch
       }
-      runCatching { fetch(url) }
+      runCatching { fetch(url).let { bytes -> decode(bytes)?.also { covers.write(coverArtId, bytes) } } }
         .onSuccess { bitmap ->
           if (bitmap == null) future.setException(IOException("the artwork bytes did not decode"))
           else future.set(bitmap)
@@ -96,7 +103,7 @@ class MuPlayBitmapLoader(
   }
 
   /**
-   * The bytes, decoded.
+   * The bytes.
    *
    * `bytes()` rather than a stream into `decodeStream`, because a `BitmapFactory` decode that fails
    * partway through a network stream returns `null` with no way to tell a short read from a
@@ -106,10 +113,12 @@ class MuPlayBitmapLoader(
    * No `require`, no `check`, and no message that names [url]: it carries the user's credentials,
    * and an exception message is the one string in this project that reliably reaches a bug report.
    */
-  private fun fetch(url: String): Bitmap? =
+  private fun fetch(url: String): ByteArray =
     callFactory.newCall(Request.Builder().url(url).build()).execute().use { response ->
       if (!response.isSuccessful) throw IOException("the artwork request was refused")
-      val bytes = response.body.bytes()
-      BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+      response.body.bytes()
     }
+
+  /** `null` for an error document, which Subsonic sends as a success -- and which is not kept. */
+  private fun decode(bytes: ByteArray): Bitmap? = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
 }

@@ -114,6 +114,8 @@ internal fun ready(
   searching: Boolean = false,
   results: List<RequestCandidate> = emptyList(),
   error: String? = null,
+  asking: Set<String> = emptySet(),
+  refusals: Map<String, String> = emptyMap(),
 ): RequestsUiState.Ready = RequestsUiState.Ready(
   services = services,
   requests = requests,
@@ -121,4 +123,6 @@ internal fun ready(
   searching = searching,
   results = results,
   error = error,
+  asking = asking,
+  refusals = refusals,
 )

@@ -12,8 +12,12 @@ import io.github.helios57.muplay.model.SongRating
 import io.github.helios57.muplay.model.SubsonicCredentials
 import io.github.helios57.muplay.network.SubsonicSourceFactory
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
@@ -40,6 +44,7 @@ class RatingRepositoryTest {
   private lateinit var credentialStore: CredentialStore
   private lateinit var source: FakeSubsonicSource
   private lateinit var repository: RatingRepository
+  private lateinit var playlists: PlaylistRepository
 
   @Before
   fun setUp() = runTest {
@@ -58,10 +63,13 @@ class RatingRepositoryTest {
       songs = listOf(songEntity("song-1", "Track 1"), songEntity("song-2", "Track 2")),
     )
 
+    val sourceProvider = SubsonicSourceProvider(credentialStore, SubsonicSourceFactory { source })
+    playlists = PlaylistRepository(db.playlistDao(), sourceProvider)
     repository = RatingRepository(
       browseDao = db.browseDao(),
       credentialStore = credentialStore,
-      sourceProvider = SubsonicSourceProvider(credentialStore, SubsonicSourceFactory { source }),
+      sourceProvider = sourceProvider,
+      playlistRepository = playlists,
     )
   }
 
@@ -180,6 +188,35 @@ class RatingRepositoryTest {
   }
 
   @Test
+  fun everyEditOfThePromotedPlaylistIsInTheStoredCopyAtOnce() = runTest {
+    // The playlist screens draw the stored copy, so an edit that only reached the server would
+    // leave the song missing there until something else refreshed it.
+    repository.rate("song-1", SongRating.Promoted)
+    assertThat(storedPromoted()).containsExactly("song-1")
+
+    repository.rate("song-2", SongRating.Promoted)
+    assertThat(storedPromoted()).containsExactly("song-1", "song-2")
+
+    repository.rate("song-1", SongRating.Demoted)
+    assertThat(storedPromoted()).containsExactly("song-2")
+  }
+
+  @Test
+  fun aThumbIsNotReportedAsFailedBecauseTheStoredCopyCouldNotBeRead() = runTest {
+    // The rating and the playlist are both on the server by the time the copy is read back.
+    var edited = false
+    source.beforeCall = { call ->
+      if (edited && call.startsWith("getPlaylist(")) throw java.io.IOException("dropped")
+      if (call.startsWith("createPlaylist")) edited = true
+    }
+
+    assertThat(repository.rate("song-1", SongRating.Promoted)).isEqualTo(SongRating.Promoted)
+  }
+
+  private suspend fun storedPromoted(): List<String>? =
+    playlists.observe("created-1", fallbackLibraryId = 1).first()?.songs?.map { it.id }
+
+  @Test
   fun aRefusedServerWriteLeavesTheMirrorUntouched() = runTest {
     // The order that matters. A repository that lit the thumb first would leave the listener
     // looking at a rating the server never took, and the next reconcile would silently undo it.
@@ -228,4 +265,23 @@ class RatingRepositoryTest {
     durationSeconds = 10,
     sortName = "album 1",
   )
+
+  @Test
+  fun twoQuickTapsAreATapAndItsUndo() = runTest {
+    // The server is slow with the first one, which is when a second tap comes. It used to read the
+    // rating from before the first and promote again: twice in the playlist, or two playlists.
+    source.beforeCall = { call -> if (call.startsWith("setRating")) Thread.sleep(SLOW_SERVER_MILLIS) }
+
+    val ratings = withContext(Dispatchers.IO) {
+      List(2) { async { repository.rate("song-1", SongRating.Promoted) } }.awaitAll()
+    }
+
+    assertThat(ratings).containsExactlyInAnyOrder(SongRating.Promoted, SongRating.Neutral)
+    assertThat(repository.ratingOf("song-1").first()).isEqualTo(SongRating.Neutral)
+    assertThat(source.playlists.values.single().songs).isEmpty()
+  }
+
+  private companion object {
+    const val SLOW_SERVER_MILLIS = 300L
+  }
 }

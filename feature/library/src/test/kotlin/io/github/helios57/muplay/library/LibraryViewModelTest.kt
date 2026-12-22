@@ -6,6 +6,7 @@ import io.github.helios57.muplay.database.SyncProgress
 import io.github.helios57.muplay.database.SyncState
 import io.github.helios57.muplay.database.dao.MirrorReplacement
 import io.github.helios57.muplay.model.Album
+import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
 import io.github.helios57.muplay.model.SearchResults
@@ -15,6 +16,7 @@ import io.github.helios57.muplay.network.SubsonicErrorException
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -73,10 +75,22 @@ class LibraryViewModelTest {
      *  search is in flight, which is where a stale result from the previous library shows up. */
     var searchGate: CompletableDeferred<Unit>? = null
 
+    /** One answer per query, each released on its own, for the order two answers arrive in. */
+    val searchAnswers = mutableMapOf<String, CompletableDeferred<SearchResults>>()
+
     override suspend fun search(libraryId: Int, query: String, limit: Int): SearchResults {
       searchCalls += Triple(libraryId, query, limit)
       searchGate?.await()
-      return searchResult
+      return searchAnswers[query]?.await() ?: searchResult
+    }
+
+    val artistCalls = mutableListOf<Pair<Int, String>>()
+    var artistAlbums: List<Album> = emptyList()
+    var artistGate: CompletableDeferred<Unit>? = null
+    override suspend fun albumsByArtist(libraryId: Int, artistId: String): List<Album> {
+      artistCalls += libraryId to artistId
+      artistGate?.await()
+      return artistAlbums
     }
 
     val shuffleCalls = mutableListOf<Pair<Int, Int>>()
@@ -91,6 +105,13 @@ class LibraryViewModelTest {
     override suspend fun syncIfStale(): SyncState {
       syncCallCount++
       return syncAnswer()
+    }
+
+    var playlistRefreshes = 0
+    var playlistsAnswer: suspend () -> Unit = {}
+    override suspend fun refreshPlaylists() {
+      playlistRefreshes++
+      playlistsAnswer()
     }
 
     /** Emitted to by a test standing in for "a different account just signed in". */
@@ -276,6 +297,83 @@ class LibraryViewModelTest {
     }
 
   @Test
+  fun `a library chosen on another tab clears what was found in the one before`() =
+    runTest(dispatcher) {
+      val fake = FakeLibrarySource(listOf(music, books))
+      fake.setAlbums(2, listOf(album("a2", "Book Album", 2)))
+      fake.searchResult = SearchResults(emptyList(), listOf(album("a9", "Found It", 1)), emptyList())
+      fake.shuffleAnswer = { ShuffleResult(listOf(song("s1", "Shuffled Track", 1)), discardedOutOfScope = 0) }
+      val vm = warm(fake)
+      dispatcher.scheduler.advanceUntilIdle()
+      vm.search("found")
+      vm.shuffle()
+      dispatcher.scheduler.advanceUntilIdle()
+      assertThat(content(vm).albums.map { it.name }).containsExactly("Found It")
+
+      // The folders tab, say. The selection is shared, and this view model is not told.
+      fake.selectLibrary(2)
+      dispatcher.scheduler.advanceUntilIdle()
+
+      assertThat(content(vm).query).isEmpty()
+      assertThat(content(vm).shuffled).isEmpty()
+      assertThat(content(vm).albums.map { it.name }).containsExactly("Book Album")
+    }
+
+  @Test
+  fun `what was typed before there was a library is searched for in the first one`() =
+    runTest(dispatcher) {
+      val fake = FakeLibrarySource()
+      val vm = warm(fake)
+      dispatcher.scheduler.advanceUntilIdle()
+      vm.search("abba")
+      dispatcher.scheduler.advanceUntilIdle()
+      assertThat(fake.searchCalls).isEmpty()
+
+      fake.libraries.value = listOf(music)
+      dispatcher.scheduler.advanceUntilIdle()
+
+      assertThat(content(vm).query).isEqualTo("abba")
+      assertThat(fake.searchCalls).containsExactly(Triple(1, "abba", 50))
+    }
+
+  @Test
+  fun `a search made while the library was still coming in is answered again once it is in`() =
+    runTest(dispatcher) {
+      val fake = FakeLibrarySource(listOf(music))
+      val synced = CompletableDeferred<SyncState>()
+      fake.syncAnswer = { synced.await() }
+      val vm = warm(fake)
+      dispatcher.scheduler.advanceUntilIdle()
+      vm.search("abba")
+      dispatcher.scheduler.advanceUntilIdle()
+      assertThat(content(vm).albums).isEmpty()
+
+      fake.searchResult = SearchResults(emptyList(), listOf(album("a1", "Arrival", 1)), emptyList())
+      synced.complete(SyncState.Synced(mapOf(1 to MirrorReplacement(0, 1, 0, 1, 0, 1)), refused = emptyMap()))
+      dispatcher.scheduler.advanceUntilIdle()
+
+      assertThat(content(vm).albums.map { it.name }).containsExactly("Arrival")
+      assertThat(content(vm).query).isEqualTo("abba")
+    }
+
+  @Test
+  fun `a sync that ends does not close the artist that was opened from the results`() =
+    runTest(dispatcher) {
+      val source = FakeLibrarySource(listOf(music))
+      source.artistAlbums = listOf(album("a7", "Arrival", 1))
+      val vm = searched(source)
+      vm.openArtist(content(vm).found!!.artists[1])
+      advanceUntilIdle()
+
+      source.syncAnswer = { SyncState.Synced(mapOf(1 to MirrorReplacement(0, 1, 0, 1, 0, 1)), refused = emptyMap()) }
+      vm.refresh()
+      advanceUntilIdle()
+
+      assertThat(content(vm).found!!.artist!!.name).isEqualTo("Two Artist")
+      assertThat(content(vm).albums.map { it.name }).containsExactly("Arrival")
+    }
+
+  @Test
   fun `the library selector shows every library the mirror holds, exactly, in the mirror's order`() =
     runTest(dispatcher) {
       // N-2, at the layer above LibraryUiStateTest's own version of this: a mutation applied in
@@ -334,14 +432,13 @@ class LibraryViewModelTest {
   @Test
   fun `a library switch drops the previous library's search results before the new search returns`() =
     runTest(dispatcher) {
-      // N-5. `selectLibrary` clears `searchAlbums` as well as `query`, and the co-located
-      // `query.value = ""` hides the clear from every settled-state assertion: with the query
-      // blank, `libraryContent` shows the browse list either way, so deleting
-      // `searchAlbums.value = emptyList()` left all 34 tests green.
+      // N-5. `selectLibrary` drops the last answer as well as the query, and the blank query hides
+      // the first of those from every settled-state assertion: `libraryContent` shows the browse
+      // list either way.
       //
       // It is not cosmetic. `search()` sets the query synchronously and the results
       // asynchronously, so the first frame after switching library and typing renders whatever
-      // `searchAlbums` still holds -- library 1's hits, under library 2's chip. Observed here by
+      // answer is still held -- library 1's hits, under library 2's chip. Observed here by
       // parking the second search inside the fake.
       val fake = FakeLibrarySource(listOf(music, books))
       fake.setAlbums(1, listOf(album("a1", "Music Album", 1)))
@@ -369,7 +466,7 @@ class LibraryViewModelTest {
 
       // The search for library 2 is issued and parked. Nothing from library 1 may be on screen.
       assertThat(fake.searchCalls.last()).isEqualTo(Triple(2, "hit", 50))
-      assertThat(content(vm).albums).isEmpty()
+      assertThat(content(vm).albums.map { it.name }).containsExactly("Book Album")
 
       gate.complete(Unit)
       dispatcher.scheduler.advanceUntilIdle()
@@ -394,6 +491,197 @@ class LibraryViewModelTest {
       // A second, different call: proves the query is read fresh each time, not cached or
       // ignored after the first search.
       assertThat(fake.searchCalls.last()).isEqualTo(Triple(2, "xyz", 50))
+    }
+
+  @Test
+  fun `a slow answer to an older query cannot replace the answer to a newer one`() =
+    runTest(dispatcher) {
+      val fake = FakeLibrarySource(listOf(music))
+      val slow = CompletableDeferred<SearchResults>()
+      fake.searchAnswers["yes"] = slow
+      fake.searchAnswers["yesterday"] =
+        CompletableDeferred(SearchResults(emptyList(), listOf(album("new", "Yesterday", 1)), emptyList()))
+      val vm = warm(fake)
+      dispatcher.scheduler.advanceUntilIdle()
+
+      vm.search("yes")
+      dispatcher.scheduler.advanceUntilIdle()
+      vm.search("yesterday")
+      dispatcher.scheduler.advanceUntilIdle()
+      slow.complete(SearchResults(emptyList(), listOf(album("old", "Yes", 1)), emptyList()))
+      dispatcher.scheduler.advanceUntilIdle()
+
+      assertThat(fake.searchCalls.map { it.second }).containsExactly("yes", "yesterday")
+      assertThat(content(vm).albums.map { it.name }).containsExactly("Yesterday")
+    }
+
+  @Test
+  fun `typing a word searches once, for the word`() = runTest(dispatcher) {
+    val fake = FakeLibrarySource(listOf(music))
+    val vm = warm(fake)
+    dispatcher.scheduler.advanceUntilIdle()
+
+    for (typed in listOf("a", "ab", "abb", "abba")) {
+      vm.search(typed)
+      dispatcher.scheduler.advanceTimeBy(50)
+    }
+    dispatcher.scheduler.runCurrent()
+    // The letters are on the screen at once; it is only the searching that waits.
+    assertThat(content(vm).query).isEqualTo("abba")
+    assertThat(fake.searchCalls).isEmpty()
+
+    dispatcher.scheduler.advanceUntilIdle()
+    assertThat(fake.searchCalls.map { it.second }).containsExactly("abba")
+  }
+
+  @Test
+  fun `clearing the search box while its search is running brings the library back for good`() =
+    runTest(dispatcher) {
+      val fake = FakeLibrarySource(listOf(music))
+      fake.setAlbums(1, listOf(album("a1", "Music Album", 1)))
+      val slow = CompletableDeferred<SearchResults>()
+      fake.searchAnswers["abc"] = slow
+      val vm = warm(fake)
+      dispatcher.scheduler.advanceUntilIdle()
+      vm.search("abc")
+      dispatcher.scheduler.advanceUntilIdle()
+
+      vm.search("")
+      slow.complete(SearchResults(emptyList(), listOf(album("a9", "Late", 1)), emptyList()))
+      dispatcher.scheduler.advanceUntilIdle()
+      // And nothing of it is waiting for the next letter either.
+      vm.search("n")
+      dispatcher.scheduler.runCurrent()
+
+      assertThat(content(vm).albums.map { it.name }).containsExactly("Music Album")
+    }
+
+  // ---- What a search found, played --------------------------------------------------------------
+
+  private fun TestScope.searched(source: FakeLibrarySource): LibraryViewModel {
+    source.searchResult = SearchResults(
+      artists = listOf(artist("ar1", "One Artist"), artist("ar2", "Two Artist")),
+      albums = listOf(album("a9", "Found Album", 1)),
+      songs = listOf(song("s1", "One", 1), song("s2", "Two", 1), song("s3", "Three", 1)),
+    )
+    val vm = warm(source)
+    advanceUntilIdle()
+    vm.search("o")
+    advanceUntilIdle()
+    return vm
+  }
+
+  private fun artist(id: String, name: String) = Artist(id, 1, name, null, 1)
+
+  @Test
+  fun `a title that was found is on the screen and plays from the row that was tapped`() =
+    runTest(dispatcher) {
+      val source = FakeLibrarySource(listOf(music))
+      val vm = searched(source)
+      assertThat(content(vm).found!!.songs.map { it.title }).containsExactly("One", "Two", "Three")
+
+      vm.playFound(2)
+      vm.playFound(0)
+      advanceUntilIdle()
+
+      assertThat(source.playCalls)
+        .containsExactly(listOf("s1", "s2", "s3") to 2, listOf("s1", "s2", "s3") to 0)
+    }
+
+  @Test
+  fun `queueing a found song queues that one song and starts nothing`() = runTest(dispatcher) {
+    val source = FakeLibrarySource(listOf(music))
+    val vm = searched(source)
+
+    vm.enqueueFound(1)
+    vm.playFoundNext(2)
+    advanceUntilIdle()
+
+    assertThat(source.enqueueCalls).containsExactly(listOf("s2"))
+    assertThat(source.playNextCalls).containsExactly(listOf("s3"))
+    assertThat(source.playCalls).isEmpty()
+  }
+
+  @Test
+  fun `a tap on a row a newer search no longer has does nothing`() = runTest(dispatcher) {
+    val source = FakeLibrarySource(listOf(music))
+    val vm = searched(source)
+    // Not one of the three rows, at either end.
+    for (index in listOf(-1, 3)) {
+      vm.playFound(index)
+      vm.enqueueFound(index)
+      vm.playFoundNext(index)
+    }
+    vm.search("")
+    advanceUntilIdle()
+
+    vm.playFound(0)
+    vm.enqueueFound(0)
+    vm.playFoundNext(0)
+    advanceUntilIdle()
+    // And with no library on the screen at all.
+    LibraryViewModel(source).playFound(0)
+    advanceUntilIdle()
+
+    assertThat(source.playCalls).isEmpty()
+    assertThat(source.enqueueCalls + source.playNextCalls).isEmpty()
+  }
+
+  @Test
+  fun `opening a found artist shows their albums, and closing it brings the results back`() =
+    runTest(dispatcher) {
+      val source = FakeLibrarySource(listOf(music))
+      source.artistAlbums = listOf(album("a7", "Arrival", 1))
+      val vm = searched(source)
+
+      vm.openArtist(content(vm).found!!.artists[1])
+      advanceUntilIdle()
+      assertThat(source.artistCalls).containsExactly(1 to "ar2")
+      assertThat(content(vm).albums.map { it.name }).containsExactly("Arrival")
+      assertThat(content(vm).found!!.artist!!.name).isEqualTo("Two Artist")
+
+      vm.closeArtist()
+      advanceUntilIdle()
+      assertThat(content(vm).albums.map { it.name }).containsExactly("Found Album")
+      assertThat(content(vm).found!!.songs).hasSize(3)
+      // One search for all of that: going back is not asking again.
+      assertThat(source.searchCalls).hasSize(1)
+    }
+
+  @Test
+  fun `an artist whose albums arrive after a newer search does not replace its results`() =
+    runTest(dispatcher) {
+      val source = FakeLibrarySource(listOf(music))
+      source.artistAlbums = listOf(album("a7", "Arrival", 1))
+      val gate = CompletableDeferred<Unit>()
+      source.artistGate = gate
+      val vm = searched(source)
+      vm.openArtist(content(vm).found!!.artists[1])
+      advanceUntilIdle()
+
+      vm.search("something else")
+      advanceUntilIdle()
+      gate.complete(Unit)
+      advanceUntilIdle()
+
+      assertThat(content(vm).found!!.artist).isNull()
+      assertThat(content(vm).albums.map { it.name }).containsExactly("Found Album")
+    }
+
+  @Test
+  fun `closing an artist after the search was cleared does not bring the search back`() =
+    runTest(dispatcher) {
+      val source = FakeLibrarySource(listOf(music))
+      val vm = searched(source)
+      val artist = content(vm).found!!.artists[0]
+      vm.search("")
+
+      vm.closeArtist()
+      vm.openArtist(artist)
+      advanceUntilIdle()
+
+      assertThat(content(vm).found).isNull()
+      assertThat(source.artistCalls).isEmpty()
     }
 
   @Test
@@ -492,6 +780,30 @@ class LibraryViewModelTest {
     }
 
   @Test
+  fun `another account does not find the search and the shuffle of the one before it`() =
+    runTest(dispatcher) {
+      val fake = FakeLibrarySource(listOf(music)).apply {
+        searchResult = SearchResults(emptyList(), emptyList(), listOf(song("s1", "One", 1)))
+        shuffleAnswer = { ShuffleResult(listOf(song("s2", "Two", 1)), discardedOutOfScope = 0) }
+      }
+      val vm = warm(fake)
+      dispatcher.scheduler.advanceUntilIdle()
+      vm.shuffle()
+      vm.search("abba")
+      dispatcher.scheduler.advanceUntilIdle()
+      assertThat(content(vm).query).isEqualTo("abba")
+      assertThat(content(vm).found).isNotNull
+      assertThat(content(vm).shuffled).isNotEmpty
+
+      fake.signIns.emit(Unit)
+      dispatcher.scheduler.advanceUntilIdle()
+
+      assertThat(content(vm).query).isEmpty()
+      assertThat(content(vm).found).isNull()
+      assertThat(content(vm).shuffled).isEmpty()
+    }
+
+  @Test
   fun `a library the server would not let this account read is named, not silently empty`() =
     runTest(dispatcher) {
       val fake = FakeLibrarySource(listOf(music)).apply {
@@ -511,7 +823,7 @@ class LibraryViewModelTest {
   @Test
   fun `a completed reconcile leaves no message`() = runTest(dispatcher) {
     val fake = FakeLibrarySource(listOf(music)).apply {
-      syncAnswer = { SyncState.Synced(mapOf(1 to MirrorReplacement(0, 1, 0, 1, 0, 1))) }
+      syncAnswer = { SyncState.Synced(mapOf(1 to MirrorReplacement(0, 1, 0, 1, 0, 1)), refused = emptyMap()) }
     }
     val vm = warm(fake)
     dispatcher.scheduler.advanceUntilIdle()
@@ -610,6 +922,42 @@ class LibraryViewModelTest {
     dispatcher.scheduler.advanceUntilIdle()
 
     assertThat(content(vm).syncMessage).isNull()
+  }
+
+  @Test
+  fun `the playlists are brought up to date after a sync, whether or not it found anything`() =
+    runTest(dispatcher) {
+      // So that their tab opens on what is current. Not only after a changed library: editing a
+      // playlist is not a scan, and the sync has nothing to report about it.
+      val source = FakeLibrarySource(listOf(music))
+      warm(source)
+      advanceUntilIdle()
+
+      assertThat(source.playlistRefreshes).isEqualTo(1)
+    }
+
+  @Test
+  fun `the sync is over when it is over, not when the playlists are in`() = runTest(dispatcher) {
+    val source = FakeLibrarySource(listOf(music))
+    source.playlistsAnswer = { awaitCancellation() }
+    val vm = warm(source)
+    advanceUntilIdle()
+    assertThat(content(vm).syncMessage).isNull()
+
+    source.playlistsAnswer = { throw IOException("gone") }
+    vm.refresh()
+    advanceUntilIdle()
+    assertThat(content(vm).syncMessage).isNull()
+  }
+
+  @Test
+  fun `a server the sync could not reach is not asked for playlists as well`() = runTest(dispatcher) {
+    val source = FakeLibrarySource(listOf(music))
+    source.syncAnswer = { SyncState.Failed(IOException("gone")) }
+    warm(source)
+    advanceUntilIdle()
+
+    assertThat(source.playlistRefreshes).isZero
   }
 
   @Test

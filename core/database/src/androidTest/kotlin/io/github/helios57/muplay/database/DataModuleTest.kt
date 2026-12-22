@@ -10,6 +10,7 @@ import io.github.helios57.muplay.database.entity.ChapterEntity
 import io.github.helios57.muplay.database.entity.LibraryEntity
 import io.github.helios57.muplay.database.entity.MediaProgressEntity
 import io.github.helios57.muplay.database.entity.SongEntity
+import io.github.helios57.muplay.model.Playlist
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
 import io.github.helios57.muplay.model.RememberedRenderer
@@ -115,6 +116,18 @@ class DataModuleTest {
     assertThat(credentials)
       .describedAs("a remembered speaker must not be in the file sign-out empties")
       .doesNotContain(MARKER_UDN)
+  }
+
+  @Test
+  fun theProvidedListeningDataStoreWritesToItsOwnFile() = runTest {
+    val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    val expected = File(context.filesDir, "listening.preferences_pb")
+
+    ListeningSettings(listeningDataStore)
+      .setSkipLengths(io.github.helios57.muplay.model.SkipLengths(10, 45))
+
+    // Its own, for the reason above: signing out empties the credentials file whole.
+    assertThat(expected).exists()
   }
 
   /**
@@ -353,6 +366,55 @@ class DataModuleTest {
     assertThat(dao.findBookAlbum("dm-record", LibraryRole.AUDIOBOOKS)).isNull()
   }
 
+  @Test
+  fun theProvidedSongPlaysAreForgottenAtSignOut() = runTest {
+    val plays = SongPlayRepository(
+      DataModule.provideSongPlayDao(database),
+      DataModule.provideBrowseDao(database),
+      DataModule.provideClock(),
+    )
+    plays.recordPlay("s1")
+    assertThat(plays.all().map { it.songId }).containsExactly("s1")
+
+    DataModule.provideSongPlaySignOut(plays).clear()
+
+    assertThat(plays.all()).isEmpty()
+  }
+
+  /** Signing out empties the credentials file whole; this choice is about the phone and stays. */
+  @Test
+  fun signingOutDoesNotTurnKeepingSongsBackOn() = runTest {
+    val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    val settings = OftenPlayedSettings(playbackDataStore)
+    settings.setEnabled(false)
+
+    CredentialStore(credentialDataStore).clear()
+
+    assertThat(settings.enabled.first()).isFalse
+    assertThat(File(context.filesDir, "playback.preferences_pb")).exists()
+    settings.setEnabled(true)
+  }
+
+  /**
+   * The playlist store and its place in the sign-out, both from the shipped module: `AccountReset`
+   * clears whatever the multibinding hands it, so a store missing from that set outlives the
+   * account it belongs to and no test of `AccountReset` itself can say so.
+   */
+  @Test
+  fun theProvidedPlaylistDaoWorksAndSigningOutEmptiesIt() = runTest {
+    val dao = DataModule.providePlaylistDao(database)
+    dao.replaceListing(PlaylistMapper.listing(listOf(Playlist("dm-p", "Mine", 1, 60, null, null))))
+    assertThat(dao.observeAll().first().map { it.name }).containsExactly("Mine")
+
+    val repository = PlaylistRepository(
+      dao,
+      SubsonicSourceProvider(CredentialStore(credentialDataStore), SubsonicSourceFactory { FakeSubsonicSource() }),
+    )
+    DataModule.providePlaylistSignOut(repository).clear()
+
+    assertThat(dao.observeAll().first()).isEmpty()
+  }
+
   private fun album(id: String, libraryId: Int, name: String) = AlbumEntity(
     id = id, libraryId = libraryId, artistId = null, name = name, artistName = "Anne Author",
     coverArtId = null, songCount = 1, durationSeconds = 4, sortName = name.lowercase(),
@@ -378,8 +440,16 @@ class DataModuleTest {
       DataModule.provideCredentialDataStore(ApplicationProvider.getApplicationContext())
     }
 
+    private val listeningDataStore by lazy {
+      DataModule.provideListeningDataStore(ApplicationProvider.getApplicationContext())
+    }
+
     private val castDataStore by lazy {
       DataModule.provideCastDataStore(ApplicationProvider.getApplicationContext())
+    }
+
+    private val playbackDataStore by lazy {
+      DataModule.providePlaybackDataStore(ApplicationProvider.getApplicationContext())
     }
 
     /** Distinctive enough that finding it in a file is evidence rather than a coincidence. */

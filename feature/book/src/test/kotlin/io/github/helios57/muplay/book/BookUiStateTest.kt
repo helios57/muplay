@@ -3,6 +3,7 @@ package io.github.helios57.muplay.book
 import io.github.helios57.muplay.media.BookChapter
 import io.github.helios57.muplay.model.BookSettings
 import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.Bookmark
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
@@ -32,7 +33,7 @@ class BookUiStateTest {
     // asked for" and "the only book there is" are the same object, and a lookup that ignored its
     // own `bookId` argument would pass.
     val content =
-      bookUiState(listOf(book("other"), book("wanted")), "wanted", chapters, settings)
+      bookUiState(listOf(book("other"), book("wanted")), "wanted", chapters, settings, BookmarkEdits())
         as BookUiState.Content
 
     assertThat(content.book.bookId).isEqualTo("wanted")
@@ -44,7 +45,7 @@ class BookUiStateTest {
     // The shelf has returned and does not contain it. This is reachable while a screen is open:
     // `bookshelf()` re-emits on every mirror and progress change, so a rescan that drops a book
     // pushes this state into a screen that was showing Content a moment ago.
-    assertThat(bookUiState(listOf(book("other")), "wanted", chapters, settings))
+    assertThat(bookUiState(listOf(book("other")), "wanted", chapters, settings, BookmarkEdits()))
       .isEqualTo(BookUiState.NotFound)
   }
 
@@ -52,7 +53,7 @@ class BookUiStateTest {
   fun `an empty shelf finds nothing`() {
     // The other way into the same arm, and the one a first sync produces: `firstOrNull` over an
     // empty list never evaluates its predicate at all.
-    assertThat(bookUiState(emptyList(), "wanted", chapters, settings))
+    assertThat(bookUiState(emptyList(), "wanted", chapters, settings, BookmarkEdits()))
       .isEqualTo(BookUiState.NotFound)
   }
 
@@ -62,7 +63,7 @@ class BookUiStateTest {
     // row -- and a state that dropped either would render a book with no chapter list or at 1.0x
     // with no test to say so.
     val content =
-      bookUiState(listOf(book("wanted")), "wanted", chapters, settings) as BookUiState.Content
+      bookUiState(listOf(book("wanted")), "wanted", chapters, settings, BookmarkEdits()) as BookUiState.Content
 
     assertThat(content.chapters).isEqualTo(BookUiState.Chapters.Ready(chapterList))
     assertThat(content.settings).isEqualTo(settings)
@@ -77,6 +78,7 @@ class BookUiStateTest {
       "wanted",
       BookUiState.Chapters.Reading,
       settings,
+      BookmarkEdits(),
     ) as BookUiState.Content
 
     assertThat(content.chapters).isEqualTo(BookUiState.Chapters.Reading)
@@ -93,11 +95,47 @@ class BookUiStateTest {
       "wanted",
       BookUiState.Chapters.Unavailable,
       settings,
+      BookmarkEdits(),
     ) as BookUiState.Content
 
     assertThat(content.chapters).isEqualTo(BookUiState.Chapters.Unavailable)
     assertThat(content.book.title).isEqualTo("Title of wanted")
     assertThat(content.settings).isEqualTo(settings)
+  }
+
+  @Test
+  fun `the time left is what it takes to hear, at this book's speed`() {
+    val book = book("wanted").copy(durationMs = 10_000L, positionMs = 2_000L)
+    fun leftAt(speed: Float) = (
+      bookUiState(
+        listOf(book), "wanted", chapters, BookSettings("wanted", speed, false), BookmarkEdits(),
+      ) as BookUiState.Content
+      ).remainingListeningMs
+
+    assertThat(leftAt(1f)).isEqualTo(8_000L)
+    assertThat(leftAt(2f)).isEqualTo(4_000L)
+  }
+
+  @Test
+  fun `a bookmark is named after its chapter once the chapters are read, and is there before`() {
+    val edits = BookmarkEdits(listOf(Bookmark(1, "wanted", "p1", 1_000, "", 0)))
+    fun titles(read: BookUiState.Chapters) =
+      (bookUiState(listOf(book("wanted")), "wanted", read, settings, edits) as BookUiState.Content)
+        .bookmarks.map { it.title }
+
+    assertThat(titles(chapters)).containsExactly("One")
+    assertThat(titles(BookUiState.Chapters.Reading)).containsExactly(UNTITLED_BOOKMARK_LABEL)
+    assertThat(titles(BookUiState.Chapters.Unavailable)).containsExactly(UNTITLED_BOOKMARK_LABEL)
+  }
+
+  @Test
+  fun `an undo is offered only while there is something to put back`() {
+    fun offers(edits: BookmarkEdits) =
+      (bookUiState(listOf(book("wanted")), "wanted", chapters, settings, edits) as BookUiState.Content)
+        .offersBookmarkUndo
+
+    assertThat(offers(BookmarkEdits())).isFalse
+    assertThat(offers(BookmarkEdits(deleted = Bookmark(1, "wanted", "p1", 0, "", 0)))).isTrue
   }
 
   @Test

@@ -10,8 +10,19 @@ import io.github.helios57.muplay.model.RememberedRenderer
 import io.github.helios57.muplay.model.RememberedRenderers
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.SocketException
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
@@ -70,7 +81,7 @@ class RendererDirectoryTest {
       ),
     )
 
-    val result = directory(ssdp.endpoint, serving).discover(mxSeconds = null)
+    val result = directory(ssdp.endpoint, serving).discover(mxSeconds = null).last()
 
     // The exact list, in order. `hasSize(2)` would pass with the NAS in and the Sonos out;
     // `anyMatch` would pass with either one missing; and neither would notice the ordering, which
@@ -89,7 +100,8 @@ class RendererDirectoryTest {
   fun `the order is by name and not by arrival, proved by renaming one device`() = runTest {
     // The same network, one device renamed, and the order flips. Without this, an implementation
     // that simply preserved arrival order would pass the test above whenever the fake happened to
-    // answer in that sequence -- which it usually would.
+    // answer in that sequence -- which it usually would. So the last by name arrives first: nobody
+    // else's description is handed over before "Zebra" has been listed.
     val serving = startDescriptions(
       "/a.xml" to genericDescription("uuid:aaa", "Zebra"),
       "/b.xml" to genericDescription("uuid:bbb", "Aardvark"),
@@ -103,10 +115,18 @@ class RendererDirectoryTest {
       FakeSsdpResponder.Responder(serving.url("/d.xml"), "uuid:ddd", listOf(SsdpSearch.TARGET_MEDIA_RENDERER)),
     )
 
+    val fetch = serving.client()
+    val listed = CountDownLatch(1)
+    val zebraFirst = directory(ssdp.endpoint, serving) { url ->
+      if (url.path != "/a.xml") listed.await(5, TimeUnit.SECONDS)
+      fetch(url)
+    }
+    val results = zebraFirst.discover(mxSeconds = null).onEach { listed.countDown() }.toList()
+
+    assertThat(results.first().devices.map { it.friendlyName }).containsExactly("Zebra")
     // "Basement NAS" would sort first of all four if it were kept, so this also fails on a
     // directory that stopped excluding a MediaServer.
-    assertThat(directory(ssdp.endpoint, serving).discover(mxSeconds = null).devices.map { it.friendlyName })
-      .containsExactly("Aardvark", "Mongoose", "Zebra")
+    assertThat(results.last().devices.map { it.friendlyName }).containsExactly("Aardvark", "Mongoose", "Zebra")
   }
 
   @Test
@@ -128,7 +148,7 @@ class RendererDirectoryTest {
 
     // A case-SENSITIVE sort puts "Amp" before "Bass" before "amp"; this order is only produced by
     // a case-insensitive one with the UDN breaking the "amp"/"Amp" tie.
-    assertThat(directory(ssdp.endpoint, serving).discover(mxSeconds = null).devices.map { it.udn })
+    assertThat(directory(ssdp.endpoint, serving).discover(mxSeconds = null).last().devices.map { it.udn })
       .containsExactly("uuid:aaa", "uuid:zzz", "uuid:mmm")
   }
 
@@ -147,7 +167,7 @@ class RendererDirectoryTest {
       FakeSsdpResponder.Responder(serving.url("/nas.xml"), "uuid:nas", listOf(SsdpSearch.TARGET_MEDIA_RENDERER)),
     )
 
-    assertThat(directory(ssdp.endpoint, serving).discover(mxSeconds = null).devices.map { it.friendlyName })
+    assertThat(directory(ssdp.endpoint, serving).discover(mxSeconds = null).last().devices.map { it.friendlyName })
       .containsExactly("Working")
     // The dead one really was asked for, rather than skipped before the fetch.
     assertThat(serving.requests).contains("/missing.xml")
@@ -168,7 +188,7 @@ class RendererDirectoryTest {
       FakeSsdpResponder.Responder(serving.url("/nas.xml"), "uuid:nas", listOf(SsdpSearch.TARGET_MEDIA_RENDERER)),
     )
 
-    assertThat(directory(ssdp.endpoint, serving).discover(mxSeconds = null).devices.map { it.udn })
+    assertThat(directory(ssdp.endpoint, serving).discover(mxSeconds = null).last().devices.map { it.udn })
       .containsExactly("uuid:ok")
   }
 
@@ -187,7 +207,7 @@ class RendererDirectoryTest {
       ),
     )
 
-    directory(ssdp.endpoint, serving).discover(mxSeconds = null)
+    directory(ssdp.endpoint, serving).discover(mxSeconds = null).last()
 
     // Asserted on the datagrams the responder actually received, not on an argument this test
     // passed in. The exact list, because a directory that searched only ZonePlayer would find no
@@ -220,7 +240,7 @@ class RendererDirectoryTest {
       http = { null },
       remembered = FakeRememberedRenderers(emptyList()),
       listenWindowMs = 1_234L,
-    ).discover(mxSeconds = 7)
+    ).discover(mxSeconds = 7).last()
 
     assertThat(transport.searches).containsExactly(
       RecordingSsdpTransport.Search(wifi, RendererDirectory.SEARCH_TARGETS, 7, 1_234L),
@@ -253,7 +273,7 @@ class RendererDirectoryTest {
       listOf(RememberedRenderer("uuid:over-vpn", "Bedroom", serving.url("/vpn.xml"))),
     )
 
-    val result = directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null)
+    val result = directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null).last()
 
     assertThat(result.devices.map { it.friendlyName }).containsExactly("Bedroom")
     assertThat(result.devices.single().avTransportControlUrl.toString())
@@ -276,7 +296,7 @@ class RendererDirectoryTest {
       ),
     )
 
-    val result = directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null)
+    val result = directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null).last()
 
     assertThat(result.devices).isEmpty()
     // In name order, like the devices list: this is a second section of the same picker, and it
@@ -304,7 +324,7 @@ class RendererDirectoryTest {
       listOf(RememberedRenderer("uuid:dead", "Bedroom", serving.url("/gone.xml"))),
     )
 
-    directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null)
+    directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null).last()
 
     // The device that answered first, then the one that did not: the store is bounded, and it
     // truncates from the end, so a speaker on the air must outrank one that is not.
@@ -330,7 +350,7 @@ class RendererDirectoryTest {
       listOf(RememberedRenderer("uuid:dup", "Kitchen", serving.url("/dup.xml"))),
     )
 
-    val result = directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null)
+    val result = directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null).last()
 
     assertThat(result.devices.map { it.udn }).containsExactly("uuid:dup")
     assertThat(result.unreachable).isEmpty()
@@ -350,7 +370,7 @@ class RendererDirectoryTest {
     )
     val remembered = FakeRememberedRenderers(emptyList())
 
-    directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null)
+    directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null).last()
 
     // The exact remembered list, with its URLs -- the fallback is worth nothing if the URL is not
     // the one that will be fetched next time. The NAS must not be in it either: a store that
@@ -389,7 +409,7 @@ class RendererDirectoryTest {
       http = serving.client(),
       remembered = FakeRememberedRenderers(listOf(RememberedRenderer("uuid:moved", "Bedroom", stale))),
       listenWindowMs = WINDOW_MS,
-    ).discover(mxSeconds = null)
+    ).discover(mxSeconds = null).last()
 
     assertThat(result.devices.map { it.friendlyName }).containsExactly("Bedroom")
     assertThat(result.devices.single().descriptionUrl.toString()).isEqualTo(serving.url("/moved.xml"))
@@ -423,7 +443,7 @@ class RendererDirectoryTest {
         listOf(RememberedRenderer("uuid:mine", "Bedroom", serving.url("/lease.xml"))),
       ),
       listenWindowMs = WINDOW_MS,
-    ).discover(mxSeconds = null)
+    ).discover(mxSeconds = null).last()
 
     assertThat(result.devices).isEmpty()
     assertThat(result.unreachable.map { it.udn }).containsExactly("uuid:mine")
@@ -451,7 +471,7 @@ class RendererDirectoryTest {
         listOf(RememberedRenderer("uuid:poisoned", "Bedroom", "http://93.184.216.34/desc.xml")),
       ),
       listenWindowMs = WINDOW_MS,
-    ).discover(mxSeconds = null)
+    ).discover(mxSeconds = null).last()
 
     assertThat(result.unreachable.map { it.udn }).containsExactly("uuid:poisoned")
     // Exactly one search, and it is the multicast one. A second entry here would be MuPlay
@@ -477,7 +497,7 @@ class RendererDirectoryTest {
         listOf(RememberedRenderer("uuid:broken", "Bedroom", "http://[not-a-uri")),
       ),
       listenWindowMs = WINDOW_MS,
-    ).discover(mxSeconds = null)
+    ).discover(mxSeconds = null).last()
 
     assertThat(result.unreachable.map { it.udn }).containsExactly("uuid:broken")
     assertThat(transport.searches.map { it.destination }).containsExactly(MULTICAST)
@@ -496,7 +516,7 @@ class RendererDirectoryTest {
         listOf(RememberedRenderer("uuid:relative", "Bedroom", "/xml/device_description.xml")),
       ),
       listenWindowMs = WINDOW_MS,
-    ).discover(mxSeconds = null)
+    ).discover(mxSeconds = null).last()
 
     assertThat(result.unreachable.map { it.udn }).containsExactly("uuid:relative")
     assertThat(transport.searches.map { it.destination }).containsExactly(MULTICAST)
@@ -523,7 +543,7 @@ class RendererDirectoryTest {
         listOf(RememberedRenderer("uuid:moved", "Bedroom", "http://127.0.0.1:1400/gone.xml")),
       ),
       listenWindowMs = WINDOW_MS,
-    ).discover(mxSeconds = null)
+    ).discover(mxSeconds = null).last()
 
     assertThat(result.devices).isEmpty()
     assertThat(result.unreachable.map { it.udn }).containsExactly("uuid:moved")
@@ -546,7 +566,7 @@ class RendererDirectoryTest {
         listOf(RememberedRenderer("uuid:moved", "Bedroom", "http://127.0.0.1:1400/gone.xml")),
       ),
       listenWindowMs = WINDOW_MS,
-    ).discover(mxSeconds = null)
+    ).discover(mxSeconds = null).last()
 
     assertThat(result.devices).isEmpty()
     assertThat(result.unreachable.map { it.udn }).containsExactly("uuid:moved")
@@ -577,7 +597,7 @@ class RendererDirectoryTest {
       http = { url -> if (url.path == "/bad.xml") error("this renderer ate the fetcher") else fetch(url) },
       remembered = FakeRememberedRenderers(emptyList()),
       listenWindowMs = WINDOW_MS,
-    ).discover(mxSeconds = null)
+    ).discover(mxSeconds = null).last()
 
     assertThat(result.devices.map { it.friendlyName }).containsExactly("Kitchen")
   }
@@ -601,7 +621,7 @@ class RendererDirectoryTest {
         listOf(RememberedRenderer("uuid:linklocal", "Bedroom", "http://[fe80::1%25zzNoSuchIface]:1400/d.xml")),
       ),
       listenWindowMs = WINDOW_MS,
-    ).discover(mxSeconds = null)
+    ).discover(mxSeconds = null).last()
 
     assertThat(result.unreachable.map { it.udn }).containsExactly("uuid:linklocal")
     assertThat(transport.searches.map { it.destination }).containsExactly(MULTICAST)
@@ -625,7 +645,7 @@ class RendererDirectoryTest {
       destinations = { listOf(MULTICAST) },
       http = { null },
       remembered = FakeRememberedRenderers(emptyList()),
-    ).discover()
+    ).discover().last()
 
     assertThat(transport.searches.single().mxSeconds).isEqualTo(2)
     assertThat(transport.searches.single().listenWindowMs).isEqualTo(3_000L)
@@ -665,7 +685,7 @@ class RendererDirectoryTest {
       ),
     )
 
-    val result = directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null)
+    val result = directory(ssdp.endpoint, serving, remembered).discover(mxSeconds = null).last()
 
     assertThat(result.devices).isEmpty()
     // The assertion that matters: nothing claiming to be the real speaker was written to disk
@@ -677,23 +697,268 @@ class RendererDirectoryTest {
     assertThat(serving.requests).containsExactly("/impostor.xml")
   }
 
+  @Test
+  fun `a renderer announced under its own udn inside another device is found`() = runTest {
+    // What a receiver or a NAS sends: the search asks for a MediaRenderer, the one that answers is
+    // nested in a device with a UDN of its own, and it is the nested UDN that is announced.
+    val serving = startDescriptions("/box.xml" to sonosDescription("uuid:box", "Living room"))
+    val transport = RecordingSsdpTransport(
+      mapOf(MULTICAST to listOf(response("uuid:box_MR", serving.url("/box.xml")))),
+    )
+    val remembered = FakeRememberedRenderers(emptyList())
+
+    val result = RendererDirectory(
+      transport = transport,
+      destinations = { listOf(MULTICAST) },
+      http = serving.client(),
+      remembered = remembered,
+      listenWindowMs = WINDOW_MS,
+    ).discover().last()
+
+    assertThat(result.devices.map { it.friendlyName }).containsExactly("Living room")
+    // One device, one identity, whichever of its parts answered.
+    assertThat(remembered.saved.map { it.udn }).containsExactly("uuid:box")
+  }
+
+  @Test
+  fun `a device that answers for itself is not replaced by one that says it contains it`() = runTest {
+    val serving = startDescriptions(
+      "/real.xml" to sonosDescription("uuid:real", "Kitchen"),
+      "/other.xml" to sonosDescription("uuid:real", "Not the kitchen"),
+    )
+    val answers = listOf(
+      response("uuid:real", serving.url("/real.xml")),
+      response("uuid:real_MR", serving.url("/other.xml")),
+    )
+
+    listOf(answers, answers.reversed()).forEach { order ->
+      val result = directory(RecordingSsdpTransport(mapOf(MULTICAST to order)), serving).discover().last()
+
+      assertThat(result.devices.map { it.friendlyName }).containsExactly("Kitchen")
+    }
+  }
+
+  @Test
+  fun `a moved device is found again when only the renderer inside it answers`() = runTest {
+    val serving = startDescriptions("/moved.xml" to sonosDescription("uuid:moved", "Bedroom"))
+    val unicast = InetSocketAddress(InetAddress.getByName("127.0.0.1"), 1900)
+    val transport = RecordingSsdpTransport(
+      mapOf(unicast to listOf(response("uuid:moved_MR", serving.url("/moved.xml")))),
+    )
+
+    val result = directory(
+      transport,
+      serving,
+      RememberedRenderer("uuid:moved", "Bedroom", serving.url("/gone.xml")),
+    ).discover().last()
+
+    assertThat(result.devices.map { it.friendlyName }).containsExactly("Bedroom")
+    assertThat(result.unreachable).isEmpty()
+  }
+
+  /** A NAS answers a search once for everything it runs, and only so many of those are looked at. */
+  @Test
+  fun `a moved device that answers for itself is asked first, however much else its host announces`() = runTest {
+    val serving = startDescriptions("/moved.xml" to genericDescription("uuid:moved", "Bedroom"))
+    val others = List(5) { response("uuid:service-$it", serving.url("/service-$it.xml")) }
+    val transport = RecordingSsdpTransport(
+      mapOf(UNICAST to others + response("uuid:moved", serving.url("/moved.xml"))),
+    )
+
+    val result = RendererDirectory(
+      transport = transport,
+      destinations = { listOf(MULTICAST) },
+      http = serving.client(),
+      remembered = FakeRememberedRenderers(
+        listOf(RememberedRenderer("uuid:moved", "Bedroom", serving.url("/gone.xml"))),
+      ),
+      listenWindowMs = WINDOW_MS,
+    ).discover(mxSeconds = null).last()
+
+    assertThat(result.devices.map { it.friendlyName }).containsExactly("Bedroom")
+    assertThat(serving.requests).containsExactly("/gone.xml", "/moved.xml")
+  }
+
   private fun startResponder(vararg devices: FakeSsdpResponder.Responder) =
     FakeSsdpResponder(devices.toList()).also { responders += it; it.start() }
 
   private fun startDescriptions(vararg documents: Pair<String, String>) =
     FakeDescriptions(documents.toMap()).also { servers += it; it.start() }
 
+  @Test
+  fun `a speaker met before is listed at once, and not when the listen window closes`() =
+    runTest(timeout = STUCK) {
+      val serving = startDescriptions("/kitchen.xml" to sonosDescription("uuid:kitchen", "Küche"))
+      val location = serving.url("/kitchen.xml")
+      // The window stays open until something has been listed. Waited for, this never ends.
+      val listed = CompletableDeferred<Unit>()
+      val transport = RecordingSsdpTransport(
+        answers = mapOf(MULTICAST to listOf(response("uuid:kitchen", location))),
+        whileOpen = { listed.await() },
+      )
+
+      val results = directory(transport, serving, RememberedRenderer("uuid:kitchen", "Küche", location))
+        .discover().onEach { listed.complete(Unit) }.toList()
+
+      assertThat(results.map { result -> result.devices.map { it.friendlyName } })
+        .allSatisfy { assertThat(it).containsExactly("Küche") }
+      // Announced from where it was remembered, so there was nothing left to ask it.
+      assertThat(serving.requests).containsExactly("/kitchen.xml")
+    }
+
+  @Test
+  fun `speakers that are switched off are waited for together, and hold nobody else up`() =
+    runTest(timeout = STUCK) {
+      // One after another, this was a listen window per speaker before the first name appeared.
+      val serving = startDescriptions("/study.xml" to genericDescription("uuid:study", "Study Amp"))
+      val transport = RecordingSsdpTransport(
+        answers = mapOf(MULTICAST to listOf(response("uuid:study", serving.url("/study.xml")))),
+        whileOpen = { asked.first { it == 1 + 4 } },
+      )
+      val off = (1..4).map { RememberedRenderer("uuid:off-$it", "Off $it", serving.url("/off-$it.xml")) }
+
+      val results = directory(transport, serving, *off.toTypedArray()).discover().toList()
+
+      assertThat(results.last().devices.map { it.friendlyName }).containsExactly("Study Amp")
+      assertThat(results.last().unreachable.map { it.friendlyName })
+        .containsExactly("Off 1", "Off 2", "Off 3", "Off 4")
+      // Nobody is called unreachable before everybody has been asked.
+      assertThat(results.dropLast(1)).allSatisfy { assertThat(it.unreachable).isEmpty() }
+    }
+
+  @Test
+  fun `every interface is listened on at the same time`() = runTest(timeout = STUCK) {
+    val transport = RecordingSsdpTransport(whileOpen = { asked.first { it == 3 } })
+
+    RendererDirectory(
+      transport = transport,
+      destinations = { List(3) { MULTICAST } },
+      http = { null },
+      remembered = FakeRememberedRenderers(emptyList()),
+      listenWindowMs = WINDOW_MS,
+    ).discover().last()
+
+    assertThat(transport.searches).hasSize(3)
+  }
+
+  @Test
+  fun `a speaker announced from a new address is taken from there and not from memory`() =
+    runTest(timeout = STUCK) {
+      val serving = startDescriptions(
+        "/old.xml" to genericDescription("uuid:amp", "Old name"),
+        "/new.xml" to genericDescription("uuid:amp", "New name"),
+      )
+      val listed = CompletableDeferred<Unit>()
+      val transport = RecordingSsdpTransport(
+        answers = mapOf(MULTICAST to listOf(response("uuid:amp", serving.url("/new.xml")))),
+        whileOpen = { listed.await() },
+      )
+
+      val results = directory(transport, serving, RememberedRenderer("uuid:amp", "Old name", serving.url("/old.xml")))
+        .discover().onEach { listed.complete(Unit) }.toList()
+
+      assertThat(results.first().devices.map { it.friendlyName }).containsExactly("Old name")
+      assertThat(results.last().devices.map { it.friendlyName }).containsExactly("New name")
+    }
+
+  /** A NAS has an address per network it is in, and may announce one the phone cannot reach. */
+  @Test
+  fun `a speaker announced at two addresses is found at the one that answers`() = runTest {
+    val serving = startDescriptions("/lan.xml" to genericDescription("uuid:nas", "Music room"))
+    val transport = announcing("uuid:nas" to serving.url("/docker.xml"), "uuid:nas" to serving.url("/lan.xml"))
+
+    val result = directory(transport, serving).discover().last()
+
+    assertThat(result.devices.map { it.descriptionUrl.path }).containsExactly("/lan.xml")
+  }
+
+  @Test
+  fun `a speaker that answers at both of its addresses is listed once, at the first`() = runTest {
+    val serving = startDescriptions(
+      "/first.xml" to genericDescription("uuid:nas", "Music room"),
+      "/second.xml" to genericDescription("uuid:nas", "Music room"),
+    )
+    val transport = announcing("uuid:nas" to serving.url("/first.xml"), "uuid:nas" to serving.url("/second.xml"))
+
+    val result = directory(transport, serving).discover().last()
+
+    assertThat(result.devices.map { it.descriptionUrl.path }).containsExactly("/first.xml")
+  }
+
+  @Test
+  fun `a new speaker is listed while another's address is still being tried`() = runTest(timeout = STUCK) {
+    val serving = startDescriptions("/study.xml" to genericDescription("uuid:study", "Study Amp"))
+    val transport = announcing("uuid:dead" to serving.url("/dead.xml"), "uuid:study" to serving.url("/study.xml"))
+    val fetch = serving.client()
+    val listed = CountDownLatch(1)
+    var listedMeanwhile = false
+
+    RendererDirectory(
+      transport = transport,
+      destinations = { listOf(MULTICAST) },
+      http = { url ->
+        if (url.path != "/dead.xml") return@RendererDirectory fetch(url)
+        listedMeanwhile = listed.await(5, TimeUnit.SECONDS)
+        null
+      },
+      remembered = FakeRememberedRenderers(emptyList()),
+      listenWindowMs = WINDOW_MS,
+    ).discover().onEach { listed.countDown() }.toList()
+
+    assertThat(listedMeanwhile).isTrue()
+  }
+
+  @Test
+  fun `a phone that cannot open a socket finds nothing instead of crashing`() = runTest {
+    val serving = startDescriptions("/kitchen.xml" to sonosDescription("uuid:kitchen", "Küche"))
+    val refusing = object : SsdpTransport {
+      override suspend fun search(
+        destination: InetSocketAddress,
+        targets: List<String>,
+        mxSeconds: Int?,
+        listenWindowMs: Long,
+      ): List<SsdpResponse> = throw SocketException("Operation not permitted")
+    }
+
+    val result = directory(
+      refusing,
+      serving,
+      RememberedRenderer("uuid:kitchen", "Küche", serving.url("/kitchen.xml")),
+      RememberedRenderer("uuid:gone", "Gone", serving.url("/gone.xml")),
+    ).discover().last()
+
+    // And the one speaker it knows the way to is still there.
+    assertThat(result.devices.map { it.friendlyName }).containsExactly("Küche")
+    assertThat(result.unreachable.map { it.friendlyName }).containsExactly("Gone")
+  }
+
+  private fun directory(
+    transport: SsdpTransport,
+    serving: FakeDescriptions,
+    vararg remembered: RememberedRenderer,
+  ) = RendererDirectory(
+    transport = transport,
+    destinations = { listOf(MULTICAST) },
+    http = serving.client(),
+    remembered = FakeRememberedRenderers(remembered.toList()),
+    listenWindowMs = WINDOW_MS,
+  )
+
   private fun directory(
     endpoint: InetSocketAddress,
     serving: FakeDescriptions,
     remembered: RememberedRenderers = FakeRememberedRenderers(emptyList()),
+    http: (URI) -> String? = serving.client(),
   ) = RendererDirectory(
     transport = DatagramSsdpTransport(),
     destinations = { listOf(endpoint) },
-    http = serving.client(),
+    http = http,
     remembered = remembered,
     listenWindowMs = WINDOW_MS,
   )
+
+  private fun announcing(vararg announced: Pair<String, String>) =
+    RecordingSsdpTransport(mapOf(MULTICAST to announced.map { (udn, location) -> response(udn, location) }))
 
   private fun response(udn: String, location: String) = SsdpResponse(
     location = URI(location),
@@ -729,6 +994,8 @@ class RendererDirectoryTest {
    */
   private class RecordingSsdpTransport(
     private val answers: Map<InetSocketAddress, List<SsdpResponse>> = emptyMap(),
+    /** The listen window: each search answers once this returns. */
+    private val whileOpen: suspend RecordingSsdpTransport.() -> Unit = {},
   ) : SsdpTransport {
 
     data class Search(
@@ -741,6 +1008,9 @@ class RendererDirectoryTest {
     private val recorded = CopyOnWriteArrayList<Search>()
     val searches: List<Search> get() = recorded.toList()
 
+    /** How many searches have been started, for a window that closes on it. */
+    val asked = MutableStateFlow(0)
+
     override suspend fun search(
       destination: InetSocketAddress,
       targets: List<String>,
@@ -748,6 +1018,8 @@ class RendererDirectoryTest {
       listenWindowMs: Long,
     ): List<SsdpResponse> {
       recorded += Search(destination, targets, mxSeconds, listenWindowMs)
+      asked.update { it + 1 }
+      whileOpen()
       return answers[destination].orEmpty()
     }
   }
@@ -755,6 +1027,9 @@ class RendererDirectoryTest {
   private companion object {
     /** Long enough for a loopback round trip, short enough that a dozen of these is not a minute. */
     const val WINDOW_MS = 500L
+
+    /** Real time, for the tests whose failure is a search that never ends. */
+    val STUCK = 20.seconds
 
     /** The group a production search goes to, and the SSDP port a unicast recovery goes to. */
     val MULTICAST: InetSocketAddress = InetSocketAddress(InetAddress.getByName("239.255.255.250"), 1900)

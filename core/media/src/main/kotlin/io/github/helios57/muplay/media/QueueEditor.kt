@@ -1,5 +1,6 @@
 package io.github.helios57.muplay.media
 
+import androidx.media3.common.MediaItem
 import io.github.helios57.muplay.model.Song
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,6 +33,13 @@ import kotlinx.coroutines.flow.asSharedFlow
  * time the tap arrives here a track can have ended or a car can have skipped, and Media3 answers an
  * out-of-range index with `IllegalSeekPositionException` rather than by ignoring it. So the guards
  * below read `mediaItemCount` off the live player and a tap that lost its race does nothing.
+ *
+ * ### Audiobooks stay out
+ *
+ * A queue that is *set* asks `ResumePolicy` where to begin; a queue that is edited, or that simply
+ * runs on into the next item, does not. A chapter added here therefore started at its beginning, and
+ * that beginning was then stored as the listener's place in the book. A book also has an order of its
+ * own, and one row of it on the end of an album is in none.
  *
  * ### It says what it did, and only once it has done it
  *
@@ -120,6 +128,10 @@ class QueueEditor @Inject constructor(
    * the index says -- its own header explains why -- and nothing in this class passes an index to
    * the player.
    */
-  private suspend fun mediaItemsFor(songs: List<Song>) =
-    if (songs.isEmpty()) null else queueRepository.mediaItems(PlaybackQueue.of(songs, 0))
+  private suspend fun mediaItemsFor(songs: List<Song>): List<MediaItem>? {
+    if (songs.isEmpty()) return null
+    val music = queueRepository.mediaItems(PlaybackQueue.of(songs, 0)).filterNot(MediaItems::isBookFile)
+    if (music.isEmpty()) _edits.tryEmit(QueueEdit.OnlyBooks)
+    return music.ifEmpty { null }
+  }
 }

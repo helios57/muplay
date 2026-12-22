@@ -14,6 +14,7 @@ import io.github.helios57.muplay.network.SubsonicClient
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatExceptionOfType
@@ -52,11 +54,13 @@ class MuPlayBitmapLoaderTest {
   private val context: Context = ApplicationProvider.getApplicationContext()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private var storeFile: File? = null
+  private val coverDirectory = File(context.cacheDir, "loader-covers-${System.nanoTime()}")
 
   @After
   fun tearDown() {
     scope.cancel()
     storeFile?.delete()
+    coverDirectory.deleteRecursively()
   }
 
   @Test
@@ -121,9 +125,35 @@ class MuPlayBitmapLoaderTest {
       .isThrownBy { future.get(TIMEOUT_S, TimeUnit.SECONDS) }
   }
 
+  @Test
+  fun aCoverShownBeforeIsShownAgainWithoutTheServer(): Unit = runBlocking {
+    // A playlist kept for a journey: every track change asked the server for its cover, and with
+    // no network the lock screen had none.
+    val uri = ArtworkUri.of(RealTrackBytes.musicTracks().first { it.coverArtId != null }.coverArtId)!!.toUri()
+    val online = loader().loadBitmap(uri).get(TIMEOUT_S, TimeUnit.SECONDS)
+
+    val offline = loader(callFactory = { throw IOException("no network") })
+      .loadBitmap(uri).get(TIMEOUT_S, TimeUnit.SECONDS)
+
+    assertThat(offline.sameAs(online)).isTrue()
+  }
+
+  @Test
+  fun anAnswerThatIsNoPictureIsNotKept(): Unit = runBlocking {
+    // Subsonic sends its errors as a success, and one kept would stand for that cover for good.
+    runCatching {
+      loader().loadBitmap(ArtworkUri.of("no-such-cover-at-all")!!.toUri()).get(TIMEOUT_S, TimeUnit.SECONDS)
+    }
+
+    assertThat(coverDirectory.list().orEmpty()).isEmpty()
+  }
+
   // ---- harness -----------------------------------------------------------------------------------
 
-  private fun loader(delegate: BitmapLoader = DataSourceBitmapLoader(context)): MuPlayBitmapLoader {
+  private fun loader(
+    delegate: BitmapLoader = DataSourceBitmapLoader(context),
+    callFactory: Call.Factory = OkHttpClient(),
+  ): MuPlayBitmapLoader {
     val (provider, file) = fixedSubsonicSourceProvider(
       context,
       SubsonicClient(
@@ -138,7 +168,8 @@ class MuPlayBitmapLoaderTest {
     storeFile = file
     return MuPlayBitmapLoader(
       artworkUrls = ArtworkUrls(provider),
-      callFactory = OkHttpClient(),
+      callFactory = callFactory,
+      covers = CoverFiles(coverDirectory),
       delegate = delegate,
       scope = scope,
     )

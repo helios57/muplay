@@ -1,16 +1,24 @@
 package io.github.helios57.muplay.library
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.helios57.muplay.designsystem.component.ADD_TO_QUEUE_LABEL
 import io.github.helios57.muplay.designsystem.component.FAST_SCROLL_BAR_TAG
@@ -19,6 +27,7 @@ import io.github.helios57.muplay.designsystem.component.QUEUE_MENU_LABEL
 import io.github.helios57.muplay.database.SyncFailure
 import io.github.helios57.muplay.database.SyncProgress
 import io.github.helios57.muplay.model.Album
+import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
 import io.github.helios57.muplay.model.Song
@@ -202,6 +211,139 @@ class LibraryScreenTest {
     composeRule.onNodeWithText("4 $OUT_OF_SCOPE_SUFFIX").assertIsDisplayed()
   }
 
+  // ---- A search ---------------------------------------------------------------------------------
+  //
+  // The container cannot fill these sections: its one artist and one album leave nothing to fold.
+
+  /** The reported defect was that a title found nothing. Here it is a row, and the row is itself. */
+  @Test
+  fun aFoundSongPlaysAndQueuesByItsOwnIndex() {
+    showSearch(songs = shuffleOf(3))
+
+    composeRule.onNodeWithText("Shuffled Track 1").performClick()
+    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[2].performClick()
+    composeRule.onNodeWithText(PLAY_NEXT_LABEL).performClick()
+    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[0].performClick()
+    composeRule.onNodeWithText(ADD_TO_QUEUE_LABEL).performClick()
+
+    assertThat(actions).containsExactly("playFound(1)", "playFoundNext(2)", "queueFound(0)")
+  }
+
+  /** Two songs may share a title, so the row has to say which this one is. */
+  @Test
+  fun aFoundSongNamesItsArtistAndItsAlbum() {
+    showSearch(songs = shuffleOf(1))
+
+    composeRule.onNodeWithText("Fixture Artist · A Album").assertIsDisplayed()
+  }
+
+  /** What is being looked for goes directly under the box, not under the whole library's controls. */
+  @Test
+  fun aSearchPutsItsResultsWhereTheLibraryControlsWere() {
+    showSearch(songs = shuffleOf(1), shuffled = shuffleOf(2))
+
+    composeRule.onNodeWithText("Shuffle this library").assertDoesNotExist()
+    composeRule.onNodeWithText("Refresh library").assertDoesNotExist()
+    composeRule.onNodeWithText("Shuffled").assertDoesNotExist()
+    composeRule.onNodeWithText(FOUND_SONGS_HEADING).assertIsDisplayed()
+  }
+
+  /** Fifty songs *by* an artist must not hide the artist; and none of them may be unreachable. */
+  @Test
+  fun manySongsAndArtistsAreFoldedUntilAskedFor() {
+    showSearch(songs = shuffleOf(FOUND_ROWS + 2), artists = artistsOf(FOUND_ROWS + 1), albums = shelfOf(1))
+
+    composeRule.onNodeWithText("Shuffled Track ${FOUND_ROWS - 1}").assertExists()
+    composeRule.onNodeWithText("Shuffled Track $FOUND_ROWS").assertDoesNotExist()
+    composeRule.onNodeWithText(moreSongsLabel(2)).performClick()
+    scrollTo("Shuffled Track ${FOUND_ROWS + 1}")
+    composeRule.onNodeWithText(moreSongsLabel(2)).assertDoesNotExist()
+
+    scrollTo(moreArtistsLabel(1))
+    composeRule.onNodeWithText("Artist $FOUND_ROWS").assertDoesNotExist()
+    composeRule.onNodeWithText(moreArtistsLabel(1)).performClick()
+    scrollTo("Artist $FOUND_ROWS")
+    scrollTo("A Album")
+  }
+
+  /** With nothing below them there is nothing to hide, and a button would only be in the way. */
+  @Test
+  fun theOnlyThingFoundIsNotFolded() {
+    showSearch(songs = shuffleOf(FOUND_ROWS + 1))
+
+    scrollTo("Shuffled Track $FOUND_ROWS")
+    composeRule.onNodeWithText(moreSongsLabel(1)).assertDoesNotExist()
+  }
+
+  @Test
+  fun aFoundArtistOpensAndTheOpenedOneLeadsBack() {
+    var uiState by mutableStateOf(searchFor(artists = artistsOf(2)))
+    composeRule.setContent { screen(uiState) }
+    composeRule.onNodeWithText("Artist 1").performClick()
+    assertThat(actions).containsExactly("artist(artist-1)")
+
+    uiState = searchFor(albums = shelfOf(1), opened = artistsOf(2)[1])
+    composeRule.onNodeWithText("Artist 1").assertIsDisplayed()
+    composeRule.onNodeWithText("Artist 0").assertDoesNotExist()
+    composeRule.onNodeWithText("A Album").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription(BACK_TO_RESULTS_LABEL).performClick()
+    // The system's own back means the same, rather than leaving the screen.
+    Espresso.pressBack()
+    composeRule.waitForIdle()
+
+    assertThat(actions).containsExactly("artist(artist-1)", "artistClosed", "artistClosed")
+  }
+
+  @Test
+  fun anArtistOpenedFromFarDownTheResultsOpensAtTheirName() {
+    val last = artistsOf(SHELF_WITH_A_RAIL).last()
+    var uiState by mutableStateOf(searchFor(artists = artistsOf(SHELF_WITH_A_RAIL)))
+    composeRule.setContent { screen(uiState) }
+    scrollTo(last.name)
+
+    composeRule.onNodeWithText(last.name).performClick()
+    composeRule.waitForIdle()
+    uiState = searchFor(albums = shelfOf(SHELF_WITH_A_RAIL), opened = last)
+
+    composeRule.onNodeWithContentDescription(BACK_TO_RESULTS_LABEL).assertIsDisplayed()
+    composeRule.onNodeWithText("A Album").assertIsDisplayed()
+  }
+
+  /** The rail indexes an alphabetical shelf. Search results are in order of how well they match. */
+  @Test
+  fun searchResultsGetNoRailHoweverManyThereAre() {
+    showSearch(albums = shelfOf(SHELF_WITH_A_RAIL))
+
+    composeRule.onNodeWithText("A Album").assertIsDisplayed()
+    composeRule.onNodeWithTag(FAST_SCROLL_BAR_TAG).assertDoesNotExist()
+  }
+
+  private fun showSearch(
+    songs: List<Song> = emptyList(),
+    artists: List<Artist> = emptyList(),
+    albums: List<Album> = emptyList(),
+    shuffled: List<Song> = emptyList(),
+  ) {
+    composeRule.setContent { screen(searchFor(songs, artists, albums).copy(shuffled = shuffled)) }
+  }
+
+  private fun searchFor(
+    songs: List<Song> = emptyList(),
+    artists: List<Artist> = emptyList(),
+    albums: List<Album> = emptyList(),
+    opened: Artist? = null,
+  ) = content(albums, shuffled = emptyList(), emptyReason = null)
+    .copy(query = "something", found = FoundRows(songs, artists, opened))
+
+  private fun scrollTo(text: String) {
+    composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
+    composeRule.onNodeWithText(text).assertIsDisplayed()
+  }
+
+  private fun artistsOf(count: Int): List<Artist> = List(count) { index ->
+    Artist(id = "artist-$index", libraryId = 1, name = "Artist $index", coverArtId = null, albumCount = index)
+  }
+
   private fun syncing(progress: SyncProgress) = LibraryEmptyReason.Syncing(progress)
 
   private fun openQueueMenuOnShuffledRow(index: Int) {
@@ -245,6 +387,7 @@ class LibraryScreenTest {
     selectedLibraryId = 1,
     query = "",
     albums = albums,
+    found = null,
     shuffled = shuffled,
     discardedOutOfScope = 0,
     syncMessage = null,
@@ -263,6 +406,13 @@ class LibraryScreenTest {
       onShuffledSongClick = { actions += "play($it)" },
       onShuffledPlayNext = { actions += "playNext($it)" },
       onShuffledAddToQueue = { actions += "addToQueue($it)" },
+      foundActions = FoundActions(
+        onSongClick = { actions += "playFound($it)" },
+        onSongPlayNext = { actions += "playFoundNext($it)" },
+        onSongAddToQueue = { actions += "queueFound($it)" },
+        onArtistClick = { actions += "artist(${it.id})" },
+        onArtistClosed = { actions += "artistClosed" },
+      ),
       // Not null, and not a real URL. A null `coverArtId` would take `CoverArtImage`'s placeholder
       // branch, which no server this app talks to can produce -- Navidrome synthesises a cover id
       // for every album -- and would quietly move a floor whose comment records that branch as

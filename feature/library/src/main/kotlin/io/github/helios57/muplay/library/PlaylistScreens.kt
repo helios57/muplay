@@ -46,9 +46,9 @@ import kotlinx.coroutines.launch
 /**
  * The user's server-side playlists.
  *
- * Read live rather than from the mirror -- see `PlaylistRepository` -- which is why this screen has
- * a Refresh of its own and an honest failure state. Every other browse screen in this app works
- * offline; this one does not, and says so rather than showing an empty list.
+ * Drawn from the copy stored on the phone -- see `PlaylistRepository` -- so it is there at once and
+ * without a connection. Each showing asks the server what has changed; when that fails the list
+ * stays, under one line that says so.
  */
 @Composable
 fun PlaylistsScreen(
@@ -58,11 +58,28 @@ fun PlaylistsScreen(
 ) {
   LaunchedEffect(Unit) { viewModel.onShown() }
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  PlaylistsScreen(
+    uiState = uiState,
+    onOpenPlaylist = onOpenPlaylist,
+    onLibrarySelected = viewModel::selectLibrary,
+    onRetry = viewModel::refresh,
+    modifier = modifier,
+  )
+}
+
+/** The list for one state, stateless so that a test can compose it. See [LibraryScreen]'s. */
+@Composable
+internal fun PlaylistsScreen(
+  uiState: PlaylistsUiState,
+  onOpenPlaylist: (String) -> Unit,
+  onLibrarySelected: (Int) -> Unit,
+  onRetry: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
   when (val state = uiState) {
     PlaylistsUiState.Loading -> Message(text = PLAYLISTS_LOADING_LABEL, loading = true, modifier = modifier)
     is PlaylistsUiState.Failed -> Column(modifier = modifier.padding(MuPlaySpacing.gutter)) {
-      Message(text = state.failure.describe(PLAYLISTS_UNKNOWN_FAILURE_LABEL))
-      TextButton(onClick = viewModel::refresh) { Text(RETRY_LABEL) }
+      NoticeWithRetry(state.failure.describe(PLAYLISTS_UNKNOWN_FAILURE_LABEL), onRetry)
     }
     is PlaylistsUiState.Content -> {
       val listState = rememberLazyListState()
@@ -74,20 +91,18 @@ fun PlaylistsScreen(
           contentPadding = PaddingValues(MuPlaySpacing.gutter),
           verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
         ) {
+          // Always an item, if an empty one. The list holds on to its first visible key, so a notice
+          // that arrived as a new row over somebody at the top would arrive out of sight.
+          item(key = "notice") {
+            if (state.showingKeptOnly) NoticeWithRetry(KEPT_ONLY_NOTICE, onRetry)
+            state.outOfDate?.let { NoticeWithRetry(outOfDateNotice(it), onRetry) }
+          }
           // Above the list and inside it, so it scrolls away with the rows rather than pinning a
           // filter over a long list -- the same arrangement the albums tab uses, drawn by the same
           // `LibraryChips`. Behind `offersChoice`: one library is not a filter, it is a row of
           // screen spent saying so.
-          if (state.showingKeptOnly) {
-            item {
-              Column {
-                Message(text = KEPT_ONLY_NOTICE)
-                TextButton(onClick = viewModel::refresh) { Text(RETRY_LABEL) }
-              }
-            }
-          }
           if (state.filter.offersChoice) {
-            item { LibraryChips(state = state.filter, onLibrarySelected = viewModel::selectLibrary) }
+            item { LibraryChips(state = state.filter, onLibrarySelected = onLibrarySelected) }
           }
           state.emptyReason?.let { reason ->
             item { Message(text = reason.toMessage()) }
@@ -133,36 +148,65 @@ fun PlaylistScreen(
   LaunchedEffect(playlistId) { viewModel.open(playlistId) }
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
+  PlaylistScreen(
+    uiState = uiState.onScreenOf(playlistId),
+    onSongClick = { index -> viewModel.play(index); onOpenPlayer() },
+    // No `onOpenPlayer()`: queueing leaves the user in the playlist they are adding from.
+    onSongPlayNext = viewModel::playNext,
+    onSongAddToQueue = viewModel::enqueue,
+    onShuffle = { viewModel.shuffle(); onOpenPlayer() },
+    onPlayAllNext = viewModel::playAllNext,
+    onAddAllToQueue = viewModel::enqueueAll,
+    onKeepOffline = viewModel::keepOffline,
+    onRemoveOffline = viewModel::removeOffline,
+    onRetryDownloads = viewModel::retryDownloads,
+    onRetry = viewModel::retry,
+    modifier = modifier,
+  )
+}
+
+/** The playlist for one state, stateless so that a test can compose it. See [LibraryScreen]'s. */
+@Composable
+internal fun PlaylistScreen(
+  uiState: PlaylistUiState,
+  onSongClick: (Int) -> Unit,
+  onSongPlayNext: (Int) -> Unit,
+  onSongAddToQueue: (Int) -> Unit,
+  onShuffle: () -> Unit,
+  onPlayAllNext: () -> Unit,
+  onAddAllToQueue: () -> Unit,
+  onKeepOffline: () -> Unit,
+  onRemoveOffline: () -> Unit,
+  onRetryDownloads: () -> Unit,
+  onRetry: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
   when (val state = uiState) {
     PlaylistUiState.Loading -> Message(text = PLAYLISTS_LOADING_LABEL, loading = true, modifier = modifier)
-    is PlaylistUiState.Failed ->
-      Message(
-        text = state.failure.describe(PLAYLIST_UNKNOWN_FAILURE_LABEL),
-        modifier = modifier.padding(MuPlaySpacing.gutter),
-      )
+    is PlaylistUiState.Failed -> Column(modifier = modifier.padding(MuPlaySpacing.gutter)) {
+      NoticeWithRetry(state.failure.describe(PLAYLIST_UNKNOWN_FAILURE_LABEL), onRetry)
+    }
     is PlaylistUiState.Content -> LazyColumn(
       modifier = modifier.fillMaxWidth(),
       contentPadding = PaddingValues(MuPlaySpacing.gutter),
       verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
     ) {
-      if (state.fromKept) {
-        item {
-          Column {
-            Message(text = KEPT_COPY_NOTICE)
-            TextButton(onClick = viewModel::retry) { Text(RETRY_LABEL) }
-          }
+      // One item, so that a notice arriving over somebody at the top of the list is seen. See the
+      // list of playlists.
+      item(key = "offline") {
+        Column {
+          if (state.fromKept) NoticeWithRetry(KEPT_COPY_NOTICE, onRetry)
+          state.outOfDate?.let { NoticeWithRetry(outOfDateNotice(it), onRetry) }
+          KeepOfflineRow(
+            status = state.offline,
+            onKeep = onKeepOffline,
+            onRemove = onRemoveOffline,
+            onRetry = onRetryDownloads,
+          )
         }
       }
-      item {
-        KeepOfflineRow(
-          status = state.offline,
-          onKeep = viewModel::keepOffline,
-          onRemove = viewModel::removeOffline,
-          onRetry = viewModel::retryDownloads,
-        )
-      }
       if (state.songs.isNotEmpty()) {
-        item {
+        item(key = "actions") {
           // Shuffle takes over playback; the queue control beside it deliberately does not. Both
           // act on the whole playlist, so they belong on one line -- and the gap between them is
           // `sm` rather than nothing because two 48dp-minimum targets touching is the collision
@@ -171,13 +215,13 @@ fun PlaylistScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
           ) {
-            Button(onClick = { viewModel.shuffle(); onOpenPlayer() }) {
+            Button(onClick = onShuffle) {
               Icon(MuPlayIcons.Shuffle, contentDescription = null, modifier = Modifier.size(MuPlaySpacing.xl))
               Text(text = SHUFFLE_FOLDER_LABEL, modifier = Modifier.padding(start = MuPlaySpacing.sm))
             }
             AddToQueueButton(
-              onPlayNext = viewModel::playAllNext,
-              onAddToQueue = viewModel::enqueueAll,
+              onPlayNext = onPlayAllNext,
+              onAddToQueue = onAddAllToQueue,
               menuLabel = QUEUE_ALL_MENU_LABEL,
               playNextLabel = PLAY_ALL_NEXT_LABEL,
               addToQueueLabel = ADD_ALL_TO_QUEUE_LABEL,
@@ -192,13 +236,21 @@ fun PlaylistScreen(
         // song twice, and a duplicate key crashes `LazyColumn` rather than merely looking wrong.
         PlaylistSongRow(
           song = song,
-          onClick = { viewModel.play(index); onOpenPlayer() },
-          // No `onOpenPlayer()`: queueing leaves the user in the playlist they are adding from.
-          onPlayNext = { viewModel.playNext(index) },
-          onAddToQueue = { viewModel.enqueue(index) },
+          onClick = { onSongClick(index) },
+          onPlayNext = { onSongPlayNext(index) },
+          onAddToQueue = { onSongAddToQueue(index) },
         )
       }
     }
+  }
+}
+
+/** Why this is not what the server says right now, and the way to ask it again. */
+@Composable
+private fun NoticeWithRetry(text: String, onRetry: () -> Unit) {
+  Column {
+    Message(text = text)
+    TextButton(onClick = onRetry) { Text(RETRY_LABEL) }
   }
 }
 
@@ -256,7 +308,7 @@ private fun KeepOfflineRow(
           style = MaterialTheme.typography.bodyMedium,
           modifier = Modifier.weight(1f),
         )
-        if (status is OfflineStatus.Paused) TextButton(onClick = onRetry) { Text(RETRY_LABEL) }
+        if (status.canRetry()) TextButton(onClick = onRetry) { Text(RETRY_LABEL) }
         TextButton(onClick = onRemove) { Text(REMOVE_OFFLINE_LABEL) }
       }
     }

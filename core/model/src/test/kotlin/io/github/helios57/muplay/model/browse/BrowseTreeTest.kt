@@ -5,6 +5,7 @@ import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.BookSummary
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
+import io.github.helios57.muplay.model.Playlist
 import io.github.helios57.muplay.model.Song
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.within
@@ -382,6 +383,51 @@ class BrowseTreeTest {
   }
 
   @Test
+  fun `the albums tab puts the playlists folder between the shuffles and the albums`() {
+    val music = listOf(MusicLibrary(id = 7, name = "Only", role = LibraryRole.MUSIC))
+
+    val nodes = BrowseTree.albumsNodes(music, listOf(ALBUM_A), hasPlaylists = true)
+
+    assertThat(nodes.map { it.id.encode() })
+      .containsExactly("muplay/shuffle/7", "muplay/playlists", "muplay/album/al-a")
+    // A folder to open and nothing to play: which playlist would it be?
+    assertThat(nodes[1].title).isEqualTo("Playlists")
+    assertThat(nodes[1].isBrowsable to nodes[1].isPlayable).isEqualTo(true to false)
+    assertThat(nodes[1].mediaType).isEqualTo(BrowseMediaType.FOLDER_PLAYLISTS)
+  }
+
+  @Test
+  fun `a playlist is played as a whole and never opened`() {
+    // Opened, it would list bare track ids, and tapping one of those plays the track's album.
+    val nodes = BrowseTree.playlistNodes(listOf(PLAYLIST_RUN, PLAYLIST_ONE))
+
+    assertThat(nodes.map { it.id.encode() })
+      .containsExactly("muplay/playlist/pl-run", "muplay/playlist/pl-one")
+    assertThat(nodes.map { it.title }).containsExactly("Running", "Just one")
+    assertThat(nodes.map { it.subtitle }).containsExactly("24 songs", "1 song")
+    assertThat(nodes.map { it.isPlayable }).containsExactly(true, true)
+    assertThat(nodes.map { it.isBrowsable }).containsExactly(false, false)
+    assertThat(nodes.map { it.artworkId }).containsExactly("cov-run", null)
+    assertThat(nodes.map { it.durationMs }).containsExactly(5_400_000L, 180_000L)
+    assertThat(nodes.map { it.mediaType })
+      .containsExactly(BrowseMediaType.PLAYLIST, BrowseMediaType.PLAYLIST)
+  }
+
+  @Test
+  fun `a searched playlist comes after the artists and before the tracks`() {
+    val nodes = BrowseTree.searchNodes(
+      books = listOf(TAIL),
+      albums = listOf(ALBUM_A),
+      artists = listOf(ARTIST_BEATLES),
+      playlists = listOf(PLAYLIST_RUN),
+      songs = listOf(song("tr-1", "Come Together")),
+    )
+
+    assertThat(nodes.map(BrowseNode::title))
+      .containsExactly("Tail Book", "Abbey Road", "The Beatles", "Running", "Come Together")
+  }
+
+  @Test
   fun `an album node carries every field of its album`() {
     val nodes = BrowseTree.albumChildrenOfArtist(listOf(ALBUM_A, ALBUM_B))
 
@@ -565,11 +611,12 @@ class BrowseTreeTest {
         ) +
         BrowseTree.songNodes(listOf(song("tr-1", "Come Together"))) +
         BrowseTree.libraryNodes(libraries) +
-        BrowseTree.libraryChildren(libraries.single(), listOf(ALBUM_A))
+        BrowseTree.libraryChildren(libraries.single(), listOf(ALBUM_A)) +
+        BrowseTree.playlistNodes(listOf(PLAYLIST_RUN))
 
     // Sized first: `allSatisfy` over an empty list is vacuously true, and this list is assembled
-    // from nine builders that could each have returned nothing.
-    assertThat(everyNode).hasSize(29)
+    // from ten builders that could each have returned nothing.
+    assertThat(everyNode).hasSize(30)
 
     val rendered = everyNode.flatMap { listOfNotNull(it.title, it.subtitle, it.artworkId, it.id.encode()) }
     assertThat(rendered).allSatisfy { text ->
@@ -580,7 +627,7 @@ class BrowseTreeTest {
     // the fixtures supplied. A node that resolved an id into anything at all fails here even if
     // whatever it built contained none of the substrings above.
     assertThat(everyNode.mapNotNull { it.artworkId }.toSet())
-      .isSubsetOf(setOf("cov-a", "cov-b", "cov-ar1", "cov-test", "cov-second", "cov-multi", "cov-tail"))
+      .isSubsetOf(setOf("cov-a", "cov-b", "cov-ar1", "cov-test", "cov-second", "cov-multi", "cov-tail", "cov-run"))
   }
 
   // --- search ----------------------------------------------------------------------------------
@@ -684,6 +731,24 @@ class BrowseTreeTest {
   }
 
   private companion object {
+
+    val PLAYLIST_RUN = Playlist(
+      id = "pl-run",
+      name = "Running",
+      songCount = 24,
+      durationSeconds = 5_400,
+      owner = null,
+      coverArtId = "cov-run",
+    )
+
+    val PLAYLIST_ONE = Playlist(
+      id = "pl-one",
+      name = "Just one",
+      songCount = 1,
+      durationSeconds = 180,
+      owner = null,
+      coverArtId = null,
+    )
 
     fun song(id: String, title: String) = Song(
       id = id,

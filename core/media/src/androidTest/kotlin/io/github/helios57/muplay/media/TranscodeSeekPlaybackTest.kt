@@ -1,13 +1,20 @@
 package io.github.helios57.muplay.media
 
 import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.helios57.muplay.database.CredentialStore
+import io.github.helios57.muplay.database.SubsonicSourceProvider
 import io.github.helios57.muplay.model.ServerCapabilities
 import io.github.helios57.muplay.model.Song
 import io.github.helios57.muplay.model.StreamFormat
@@ -15,14 +22,18 @@ import io.github.helios57.muplay.model.SubsonicCredentials
 import io.github.helios57.muplay.network.SubsonicClient
 import io.github.helios57.muplay.network.SubsonicSource
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sqrt
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okio.Buffer
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
@@ -73,7 +84,7 @@ class TranscodeSeekPlaybackTest {
 
   private val players = mutableListOf<Player>()
   private val harnesses = mutableMapOf<Player, PlayerHarness>()
-  private val caches = mutableListOf<androidx.media3.datasource.cache.Cache>()
+  private val caches = mutableListOf<Cache>()
   private val dataStoreFiles = mutableListOf<File>()
 
   /**
@@ -152,6 +163,96 @@ class TranscodeSeekPlaybackTest {
     assertThat(fromTwentyFour)
       .describedAs("first 300 ms after a seek to 24 s -- the loud 1760 Hz region")
       .isBetween(LOUD_RMS_MIN, LOUD_RMS_MAX)
+  }
+
+  // ---- a transcode that is whole on the phone ---------------------------------------------------
+
+  /**
+   * An Opus song that is on the phone seeks inside its own bytes: no server is reachable, and none
+   * ever said it could start a transcode part-way through. Both answers used to come from the server
+   * alone, so a kept song had no seek bar offline.
+   */
+  @Test
+  fun aTranscodeThatIsWholeOnThePhoneSeeksWithNoServer() {
+    val cache = newCache()
+    streamWhole(opus, cache)
+    val capture = CapturingAudioSink()
+    val player = transcodePlayer(
+      serverAdvertisesTheExtension = false,
+      capture = capture,
+      callFactory = noNetwork(),
+      cache = cache,
+    )
+    onMain {
+      player.setMediaItem(itemFor(opus))
+      player.prepare()
+    }
+    harnessFor(player).await("the song to be ready") { player.playbackState == Player.STATE_READY }
+
+    assertThat(onMain { player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) }).isTrue
+    onMain {
+      player.seekTo(24_000L)
+      player.play()
+    }
+
+    assertThat(onMain { player.currentPosition }).isBetween(24_000L, 25_000L)
+    // The start of the song is decoded by now, and must not be what is measured.
+    harnessFor(player).awaitPositionAtLeast(24_000L + 2 * MEASURE_WINDOW_MS)
+    assertThat(audioRmsAfterTheLastDrain(player, capture))
+      .describedAs("first 300 ms after a seek to 24 s -- the loud 1760 Hz region")
+      .isBetween(LOUD_RMS_MIN, LOUD_RMS_MAX)
+  }
+
+  /** The same before anything has been read: dragging the bar of a restored queue, then playing. */
+  @Test
+  fun aWholeTranscodeSeeksWithNoServerBeforeItIsPreparedToo() {
+    val cache = newCache()
+    streamWhole(opus, cache)
+    val player = transcodePlayer(
+      serverAdvertisesTheExtension = false,
+      callFactory = noNetwork(),
+      cache = cache,
+    )
+    onMain {
+      player.setMediaItem(itemFor(opus))
+      player.seekTo(24_000L)
+      player.prepare()
+    }
+    harnessFor(player).await("the song to be ready") { player.playbackState == Player.STATE_READY }
+
+    assertThat(onMain { player.currentPosition }).isBetween(24_000L, 25_000L)
+  }
+
+  /**
+   * Bytes that only became whole while the song was playing do not make *that* stream seekable:
+   * seeking it in place would start the song again. The server is asked, as before.
+   */
+  @Test
+  fun aLiveTranscodeThatBecameWholeWhilePlayingStillAsksTheServer() {
+    val mp3Bytes = http.newCall(Request.Builder().url(itemFor(opus).localConfiguration!!.uri.toString()).build())
+      .execute().use { it.body.bytes() }
+    val live = MockWebServer()
+    live.enqueue(
+      MockResponse.Builder().setHeader("Content-Type", "audio/mpeg")
+        .chunkedBody(Buffer().write(mp3Bytes), 8 * 1024).build(),
+    )
+    live.start()
+    live.use {
+      val cache = newCache()
+      val player = transcodePlayer(cache = cache)
+      onMain {
+        player.setMediaItem(itemFor(opus).buildUpon().setUri(live.url("/stream").toString()).build())
+        player.prepare()
+        player.play()
+      }
+      harnessFor(player).await("the whole stream to be in the cache") {
+        cache.wholeSizeOf(opus.id) != null && player.playbackState == Player.STATE_READY
+      }
+
+      onMain { player.seekTo(12_000L) }
+
+      assertThat(MediaItems.timeOffsetMsOf(onMain { player.currentMediaItem }!!)).isEqualTo(12_000L)
+    }
   }
 
   // ---- the clock the user reads ----------------------------------------------------------------
@@ -240,7 +341,8 @@ class TranscodeSeekPlaybackTest {
     onMain { raw.seekTo(2_000L) }
     val rawPositionAfterSeek = onMain { raw.currentPosition }
 
-    val transcodeUrls = CountingCallFactory(http)
+    // Stopped half-way, because a transcode that has arrived whole is seeked like a file.
+    val transcodeUrls = CountingCallFactory(http.newBuilder().addInterceptor(HalfWayStall()).build())
     val transcode = transcodePlayer(callFactory = transcodeUrls)
     onMain {
       transcode.setMediaItem(itemFor(opus))
@@ -394,6 +496,93 @@ class TranscodeSeekPlaybackTest {
     assertThat(onMain { MediaItems.timeOffsetMsOf(player.getMediaItemAt(2)) }).isEqualTo(0L)
   }
 
+  /** A book in Ogg, or a track handed back by a speaker: neither may begin at zero. */
+  @Test
+  fun aQueueThatResumesInsideATranscodeStartsThere() {
+    val player = transcodePlayer(resumePolicy = { _, index -> ResumeTarget(index, 24_000L) })
+    onMain {
+      player.setMediaItems(mutableListOf(itemFor(mp3), itemFor(opus)), 1, 0L)
+      player.prepare()
+      player.play()
+    }
+
+    // By its URL: a transcode the server has cached can be seeked like a file, and then the
+    // position alone is right without any of this.
+    assertThat(onMain { MediaItems.timeOffsetMsOf(player.currentMediaItem!!) }).isEqualTo(24_000L)
+    assertThat(onMain { player.currentPosition }).isBetween(24_000L, 25_000L)
+    harnessFor(player).await("the transcode to play on from there", timeoutMs = SHORT_WAIT_MS) {
+      player.isPlaying && player.currentPosition > 24_300L
+    }
+    assertThat(onMain { player.currentPosition }).isLessThan(opus.durationSeconds * 1_000L)
+  }
+
+  @Test
+  fun aSeekIntoAnotherTranscodeOfTheQueueLandsWhereItWasAsked() {
+    val player = transcodePlayer()
+    onMain {
+      player.setMediaItems(mutableListOf(itemFor(mp3), itemFor(opus)), 0, 0L)
+      player.prepare()
+      player.seekTo(1, 24_000L)
+      player.play()
+    }
+
+    assertThat(onMain { player.currentMediaItemIndex }).isEqualTo(1)
+    assertThat(onMain { MediaItems.timeOffsetMsOf(player.currentMediaItem!!) }).isEqualTo(24_000L)
+    assertThat(onMain { player.currentPosition }).isBetween(24_000L, 25_000L)
+    harnessFor(player).await("the transcode to play on from there", timeoutMs = SHORT_WAIT_MS) {
+      player.isPlaying && player.currentPosition > 24_300L
+    }
+  }
+
+  @Test
+  fun aTranscodeThatWasSeekedAndLeftIsTheWholeTrackAgain() {
+    val player = transcodePlayer()
+    onMain {
+      player.setMediaItems(mutableListOf(itemFor(opus), itemFor(mp3)), 0, 0L)
+      player.prepare()
+      player.seekTo(24_000L)
+    }
+    check(onMain { MediaItems.timeOffsetMsOf(player.getMediaItemAt(0)) } == 24_000L) { "not re-issued" }
+
+    onMain { player.seekToNextMediaItem() }
+
+    assertThat(onMain { player.currentMediaItemIndex }).isEqualTo(1)
+    val left = onMain { player.getMediaItemAt(0) }
+    assertThat(MediaItems.timeOffsetMsOf(left)).isZero
+    assertThat(left.localConfiguration!!.customCacheKey).isEqualTo(opus.id)
+  }
+
+  @Test
+  fun aRepeatedTranscodeStartsAtItsBeginningAndNotWhereItWasSeekedTo() {
+    val player = transcodePlayer()
+    onMain {
+      player.setMediaItem(itemFor(opus))
+      player.repeatMode = Player.REPEAT_MODE_ONE
+      player.prepare()
+      player.seekTo(opus.durationSeconds * 1_000L - 3_000L)
+      player.play()
+    }
+
+    harnessFor(player).await("the track to come round to its beginning", timeoutMs = LOOP_WAIT_MS) {
+      player.isPlaying && player.currentPosition in 1L..10_000L
+    }
+    assertThat(onMain { MediaItems.timeOffsetMsOf(player.currentMediaItem!!) }).isZero
+  }
+
+  @Test
+  fun previousInASeekedTranscodeGoesToTheBeginningOfTheTrack() {
+    val player = transcodePlayer()
+    onMain {
+      player.setMediaItems(mutableListOf(itemFor(mp3), itemFor(opus)), 1, 0L)
+      player.prepare()
+      player.seekTo(24_000L)
+      player.seekToPrevious()
+    }
+
+    assertThat(onMain { player.currentMediaItemIndex }).isEqualTo(1)
+    assertThat(onMain { player.currentPosition }).isLessThan(MASKED_POSITION_SLACK_MS)
+  }
+
   /**
    * The re-issued item is filed in the media cache under its **own** key, not the track's.
    *
@@ -528,6 +717,7 @@ class TranscodeSeekPlaybackTest {
     val item = itemFor(opus)
     assertThat(TranscodeSeekSupport.None.methodFor(item, 12_000L)).isEqualTo(SeekMethod.InPlace)
     assertThat(TranscodeSeekSupport.None.reissue(item, 12)).isSameAs(item)
+    assertThat(TranscodeSeekSupport.None.isWholeOnPhone(item)).isFalse()
   }
 
   /**
@@ -554,7 +744,7 @@ class TranscodeSeekPlaybackTest {
       RealTrackBytes.NAVIDROME_URL,
     )
     dataStoreFiles += file
-    val support = TranscodeOffsetSupport(provider)
+    val support = TranscodeOffsetSupport(provider, emptyDataSources())
 
     runBlocking { support.refresh() }
 
@@ -565,11 +755,48 @@ class TranscodeSeekPlaybackTest {
     val negotiated = TranscodeOffsetSupport(
       fixedSubsonicSourceProvider(context, client, RealTrackBytes.NAVIDROME_URL)
         .also { dataStoreFiles += it.second }.first,
+      emptyDataSources(),
     )
     runBlocking { negotiated.refresh() }
     assertThat(negotiated.isSupported).isTrue
     assertThat(negotiated.methodFor(itemFor(opus), 12_000L))
       .isEqualTo(SeekMethod.ReissueWithOffset(12))
+  }
+
+  /** Signing in somewhere else must not leave the last server's answer, or its login, in charge. */
+  @Test
+  fun anotherSignInIsAskedAgainAndTheSameOneIsNot() {
+    val file = File(context.filesDir, "media-test-${System.nanoTime()}.preferences_pb")
+    dataStoreFiles += file
+    val store = CredentialStore(PreferenceDataStoreFactory.create { file })
+    val asked = mutableListOf<String>()
+    val support = TranscodeOffsetSupport(
+      SubsonicSourceProvider(store) { credentials ->
+        val real = if (credentials.baseUrl.startsWith(OTHER_SERVER)) WithoutExtensions(client) else client
+        object : SubsonicSource by real {
+          override suspend fun capabilities(): ServerCapabilities {
+            asked += credentials.baseUrl
+            return real.capabilities()
+          }
+        }
+      },
+      emptyDataSources(),
+    )
+
+    runBlocking {
+      store.save(SubsonicCredentials(RealTrackBytes.NAVIDROME_URL, "admin", "testpass"))
+      support.refreshIfUnknown()
+      support.refreshIfUnknown()
+    }
+    assertThat(asked).hasSize(1)
+    assertThat(support.isSupported).isTrue
+
+    runBlocking {
+      store.save(SubsonicCredentials(OTHER_SERVER, "admin", "testpass"))
+      support.refreshIfUnknown()
+    }
+    assertThat(asked).hasSize(2)
+    assertThat(support.isSupported).isFalse
   }
 
   /**
@@ -585,8 +812,9 @@ class TranscodeSeekPlaybackTest {
   fun reissuingSomethingThisAppDidNotBuildChangesNothing() {
     val (provider, file) = fixedSubsonicSourceProvider(context, client, RealTrackBytes.NAVIDROME_URL)
     dataStoreFiles += file
-    val negotiated = TranscodeOffsetSupport(provider).also { runBlocking { it.refresh() } }
-    val neverNegotiated = TranscodeOffsetSupport(provider)
+    val dataSources = emptyDataSources()
+    val negotiated = TranscodeOffsetSupport(provider, dataSources).also { runBlocking { it.refresh() } }
+    val neverNegotiated = TranscodeOffsetSupport(provider, dataSources)
 
     val foreign = MediaItem.Builder().setMediaId("not-ours").build()
     // Extras, but not *these* extras -- the shape a `MediaItem` from another Media3 component
@@ -755,6 +983,28 @@ class TranscodeSeekPlaybackTest {
   }
 
   /**
+   * Play on a track that was seeked and has ended starts the *track* again.
+   *
+   * The re-issued stream's own zero is 27 s, so "the default position of the item" is not the start.
+   */
+  @Test
+  fun playAfterASeekedTranscodeHasEndedStartsTheTrackAgain() {
+    val player = transcodePlayer()
+    onMain {
+      player.setMediaItem(itemFor(opus))
+      player.prepare()
+      player.seekTo(27_000L)
+      player.play()
+    }
+    harnessFor(player).awaitEnded()
+
+    onMain { player.seekToDefaultPosition() }
+
+    assertThat(onMain { MediaItems.timeOffsetMsOf(player.currentMediaItemAt(0)) }).isEqualTo(0L)
+    assertThat(onMain { player.currentPosition }).isBetween(0L, MASKED_POSITION_SLACK_MS)
+  }
+
+  /**
    * A seek with nothing loaded reaches the wrapped player unchanged, and does not throw.
    *
    * There is no current item to ask about, so there is no format, no decision and nothing to
@@ -813,6 +1063,10 @@ class TranscodeSeekPlaybackTest {
       player.play()
     }
 
+    return audioRmsAfterTheLastDrain(player, capture)
+  }
+
+  private fun audioRmsAfterTheLastDrain(player: MuPlayer, capture: CapturingAudioSink): Float {
     val harness = harnessFor(player)
     // The window is the **expected** byte count, not one derived from `capture`. Derived, it is
     // zero until the sink has announced a format, and `size - 0 >= 0` is true of an empty capture:
@@ -853,6 +1107,15 @@ class TranscodeSeekPlaybackTest {
     return sqrt(sum / count).toFloat()
   }
 
+  /** Every byte of [song]'s stream, through the shipping chain and into [cache]. */
+  private fun streamWhole(song: Song, cache: Cache) {
+    val item = itemFor(song).localConfiguration!!
+    val spec = DataSpec.Builder().setUri(item.uri).setKey(item.customCacheKey).build()
+    val source = MuPlayDataSourceFactory(http, cache).create().createDataSource() as CacheDataSource
+    CacheWriter(source, spec, null, null).cache()
+    checkNotNull(cache.wholeSizeOf(song.id)) { "the stream did not end up whole in the cache" }
+  }
+
   /**
    * A production `MediaItem`, from `MediaItems.of` and the real `StreamFormat.forSuffix` -- nothing
    * hand-built, because the extras this feature reads back are the ones that function stamps.
@@ -885,11 +1148,14 @@ class TranscodeSeekPlaybackTest {
     serverAdvertisesTheExtension: Boolean = true,
     capture: CapturingAudioSink? = null,
     callFactory: Call.Factory = http,
+    cache: Cache = newCache(),
+    resumePolicy: ResumePolicy = NeverResume,
   ): MuPlayer {
     val source: SubsonicSource = if (serverAdvertisesTheExtension) client else WithoutExtensions(client)
     val (provider, file) = fixedSubsonicSourceProvider(context, source, RealTrackBytes.NAVIDROME_URL)
     dataStoreFiles += file
-    val support = TranscodeOffsetSupport(provider)
+    val dataSources = MuPlayDataSourceFactory(callFactory, cache)
+    val support = TranscodeOffsetSupport(provider, dataSources)
     runBlocking { support.refresh() }
     check(support.isSupported == serverAdvertisesTheExtension) {
       "the capability negotiation reported ${support.isSupported}; the container may be down"
@@ -899,7 +1165,7 @@ class TranscodeSeekPlaybackTest {
       val gainProcessor = GainAudioProcessor()
       val exo: ExoPlayer = MuPlayerFactory(
         context = context,
-        dataSourceFactory = MuPlayDataSourceFactory(callFactory, newCache()),
+        dataSourceFactory = dataSources,
         loadErrorPolicy = NavidromeLoadErrorHandlingPolicy(),
         resumePolicy = NeverResume,
         transcodeSeek = support,
@@ -908,7 +1174,7 @@ class TranscodeSeekPlaybackTest {
         renderersFactory = if (capture == null) MuPlayRenderersFactory(context, gainProcessor)
         else tappedShippingRenderers(context, gainProcessor, capture),
       )
-      MuPlayer(exo, NeverResume, support).also { players += it }
+      MuPlayer(exo, resumePolicy, support).also { players += it }
     }
   }
 
@@ -942,14 +1208,14 @@ class TranscodeSeekPlaybackTest {
     val (provider, file) =
       fixedSubsonicSourceProvider(context, WithoutExtensions(client), RealTrackBytes.NAVIDROME_URL)
     dataStoreFiles += file
-    return TranscodeOffsetSupport(provider).also { runBlocking { it.refresh() } }
+    return TranscodeOffsetSupport(provider, emptyDataSources()).also { runBlocking { it.refresh() } }
   }
 
   /** A negotiated `TranscodeOffsetSupport` against the real container, over its own DataStore file. */
   private fun negotiatedSupport(): TranscodeOffsetSupport {
     val (provider, file) = fixedSubsonicSourceProvider(context, client, RealTrackBytes.NAVIDROME_URL)
     dataStoreFiles += file
-    return TranscodeOffsetSupport(provider).also { runBlocking { it.refresh() } }
+    return TranscodeOffsetSupport(provider, emptyDataSources()).also { runBlocking { it.refresh() } }
   }
 
   /** The shipping `ExoPlayer`, unwrapped -- what `MuPlayer` forwards to. */
@@ -963,8 +1229,14 @@ class TranscodeSeekPlaybackTest {
   }
 
   /** A fresh `SimpleCache` per player: one shared between two runs lets the first answer the second. */
-  private fun newCache(): androidx.media3.datasource.cache.Cache =
+  private fun newCache(): Cache =
     MediaCache.create(context, File(cacheDir, "cache-${System.nanoTime()}")).also { caches += it }
+
+  private fun noNetwork(): Call.Factory =
+    OkHttpClient.Builder().addInterceptor { throw IOException("no network") }.build()
+
+  /** Nothing of any song is on this phone: what most seeks here are about. */
+  private fun emptyDataSources(): MuPlayDataSourceFactory = MuPlayDataSourceFactory(http, newCache())
 
   private fun harnessFor(player: Player): PlayerHarness =
     harnesses.getOrPut(player) { PlayerHarness(player) }
@@ -1009,7 +1281,7 @@ class TranscodeSeekPlaybackTest {
    */
   private class UnreachableCapabilities(delegate: SubsonicSource) : SubsonicSource by delegate {
     override suspend fun capabilities(): ServerCapabilities =
-      throw java.io.IOException("the server is unreachable")
+      throw IOException("the server is unreachable")
   }
 
   /** Records the targets `MuPlayer` asked about, and re-issues nothing. */
@@ -1022,6 +1294,8 @@ class TranscodeSeekPlaybackTest {
     }
 
     override fun reissue(mediaItem: MediaItem, timeOffsetSeconds: Int): MediaItem = mediaItem
+
+    override fun isWholeOnPhone(mediaItem: MediaItem): Boolean = false
 
     override suspend fun refreshIfUnknown() = Unit
   }
@@ -1047,6 +1321,8 @@ class TranscodeSeekPlaybackTest {
   }
 
   private companion object {
+    const val OTHER_SERVER = "http://other.example"
+
     const val USERNAME = "admin"
     const val PASSWORD = "testpass"
 
@@ -1077,6 +1353,9 @@ class TranscodeSeekPlaybackTest {
      * way that works: a wait that a defect cannot outlast.
      */
     const val SHORT_WAIT_MS = 8_000L
+
+    /** Two loads of a live transcode and the three seconds between them. */
+    const val LOOP_WAIT_MS = 20_000L
 
     /**
      * How far past a masked seek the position may already have moved when it is read back with no

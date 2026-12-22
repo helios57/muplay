@@ -1,9 +1,12 @@
 package io.github.helios57.muplay.integrations.requests.di
 
+import dagger.multibindings.IntoSet
+import io.github.helios57.muplay.database.AccountScopedData
 import io.github.helios57.muplay.database.BrowseRepository
 import io.github.helios57.muplay.database.LibraryRepository
 import io.github.helios57.muplay.database.SyncEngine
 import io.github.helios57.muplay.integrations.IntegrationCredentialStore
+import io.github.helios57.muplay.integrations.MediaRequestRepository
 import io.github.helios57.muplay.integrations.requests.AlbumSearch
 import io.github.helios57.muplay.integrations.requests.ConfiguredServices
 import io.github.helios57.muplay.integrations.requests.LibraryRoles
@@ -22,7 +25,8 @@ import javax.inject.Singleton
  * forward here would be logic that only the production graph ever runs.
  *
  * The three mirror bindings are **read-only** by construction — `syncIfStale`, `search` and
- * `idsWithRole` are the only three methods of Plan 2's data layer this plan can reach at all.
+ * `idsWithRole` are the only three methods of Plan 2's data layer this plan calls. Sign-out calls
+ * the other way.
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -46,4 +50,10 @@ object RequestsModule {
   @Singleton
   fun provideConfiguredServices(store: IntegrationCredentialStore): ConfiguredServices =
     ConfiguredServices { store.configured }
+
+  /** Which album a request arrived as is the signed-in server's to say; the requests stay. */
+  @Provides
+  @IntoSet
+  fun provideArrivalSignOut(requests: MediaRequestRepository): AccountScopedData =
+    AccountScopedData { requests.forgetArrivals() }
 }

@@ -1,6 +1,7 @@
 package io.github.helios57.muplay.media
 
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 
 /**
  * Everything the UI needs to know about playback, as one immutable value.
@@ -21,6 +22,7 @@ import androidx.media3.common.MediaMetadata
  * leak a stream URL is not to carry it to a layer whose job is to display things.
  */
 data class PlaybackState(
+  /** Sounding, or about to; see [isPlayingOf]. */
   val isPlaying: Boolean,
   val isBuffering: Boolean,
   val mediaId: String?,
@@ -56,7 +58,7 @@ data class PlaybackState(
   /**
    * Why playback stopped, or `null` when nothing has gone wrong.
    *
-   * **Defaulted, and this is the one field in this class that is.** Every production publisher
+   * **Defaulted, as only this field and [repeat] are.** Every production publisher
    * (`PlaybackConnection.publish`) passes it; the default exists for the dozens of hand-built
    * fixtures across `:feature:player`, `:feature:book` and `:core:media`, for which "no error" is
    * the uninteresting case and spelling it out at each one would bury the field that the fixture
@@ -66,6 +68,8 @@ data class PlaybackState(
    * and can carry a URL, and in this app a stream URL carries the auth token. See that enum.
    */
   val failure: PlaybackFailure? = null,
+  /** `null` where nothing can be repeated: see [Repeat.of]. Defaulted for the same fixtures. */
+  val repeat: Repeat? = null,
 ) {
 
   /**
@@ -94,7 +98,7 @@ data class PlaybackState(
       "title=$title, artist=$artist, albumTitle=$albumTitle, " +
       "artworkUri=${if (artworkUri == null) "null" else "<redacted>"}, " +
       "positionMs=$positionMs, durationMs=$durationMs, hasNext=$hasNext, " +
-      "hasPrevious=$hasPrevious, mediaType=$mediaType, speed=$speed, failure=$failure)"
+      "hasPrevious=$hasPrevious, mediaType=$mediaType, speed=$speed, failure=$failure, repeat=$repeat)"
 
 
   /**
@@ -170,5 +174,23 @@ data class PlaybackState(
      */
     fun durationMsOf(playerDurationMs: Long?, metadataDurationMs: Long?): Long =
       (playerDurationMs ?: metadataDurationMs ?: 0L).coerceAtLeast(0L)
+
+    /**
+     * Whether something is playing as a listener means it: it sounds, or it will as soon as it has
+     * loaded, and a pause button is the useful one to show.
+     *
+     * Not `Player.isPlaying`, which is false while a track buffers. A track held back by a phone
+     * call is not playing here either: play is what brings it back.
+     *
+     * Constants of `Player` in, a Boolean out, so the fast tier can hold it.
+     */
+    fun isPlayingOf(playWhenReady: Boolean, playbackState: Int, suppressionReason: Int): Boolean =
+      playWhenReady &&
+        (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING) &&
+        suppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
   }
 }
+
+/** [PlaybackState.isPlayingOf] this player, now. */
+fun Player.isPlayingOrLoading(): Boolean =
+  PlaybackState.isPlayingOf(playWhenReady, playbackState, playbackSuppressionReason)

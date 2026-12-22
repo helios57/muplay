@@ -1,5 +1,7 @@
 package io.github.helios57.muplay.book
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -43,6 +45,14 @@ import org.assertj.core.api.Assertions.assertThat
  * The empty-sweep guard is not decoration either: a screen that failed to compose, or a state that
  * rendered no control, would otherwise pass this silently.
  *
+ * ### Where a list ends
+ *
+ * A row cut off by the edge of its list still has its touch bounds grown to 48dp, and on this
+ * player that reaches into the transport pinned below. Measured, on the unscrolled screen: `1. The
+ * Opening and Pause: 15.62dp`. A list takes no touch outside itself before what is drawn there, so
+ * for the overlap half each rectangle ends where its list does. A small control *outside* a list
+ * still grows into it, and is still reported.
+ *
  * ### Falsified here
  *
  * Deleting `ChapterRow`'s `heightIn(min = MuPlaySpacing.minTouchTarget)` -- the one line that KDoc
@@ -73,7 +83,11 @@ internal fun ComposeContentTestRule.assertEveryTapTargetIsBigEnough() {
     .targetContext.resources.displayMetrics.density
   val minimumPx = MuPlaySpacing.minTouchTarget.value * density
 
+  // A list keeps a row it has scrolled away for a while, and that one answers with nothing at all or
+  // with the place it used to have: five skip chips were reported on top of a chapter row that had
+  // since moved there. What is not placed is not on the screen, however small it is drawn.
   val tappable = onAllNodes(hasClickAction(), useUnmergedTree = true).fetchSemanticsNodes()
+    .filter { it.layoutInfo.isAttached && it.layoutInfo.isPlaced && !it.touchBoundsInRoot.isEmpty }
   assertThat(tappable).describedAs("nodes with a click action on this screen").isNotEmpty()
 
   val tooSmall = tappable.mapNotNull { node ->
@@ -96,6 +110,9 @@ internal fun ComposeContentTestRule.assertEveryTapTargetIsBigEnough() {
     )
     .isEmpty()
 
+  // The same half a pixel: a 40dp button centred in a 48dp row is drawn on a whole pixel, so its
+  // 48dp stand 0.19dp outside the row.
+  val slackPx = 0.5f
   val crowded = tappable.flatMapIndexed { index: Int, node: SemanticsNode ->
     tappable.drop(index + 1)
       // Same window only. A dialog composes into a root of its own and its bounds are measured
@@ -107,12 +124,12 @@ internal fun ComposeContentTestRule.assertEveryTapTargetIsBigEnough() {
       // hard to hit.
       .filter { other -> other.root === node.root }
       .filterNot { other -> node.contains(other) || other.contains(node) }
-      .filter { other -> node.touchBoundsInRoot.overlaps(other.touchBoundsInRoot) }
+      .filter { other -> node.touchBoundsInItsList().sharesMoreThan(slackPx, other) }
       .map { other ->
         "%s and %s: %.2fdp of their touch bounds is the same place".format(
           describe(node),
           describe(other),
-          node.touchBoundsInRoot.intersect(other.touchBoundsInRoot).let {
+          node.touchBoundsInItsList().intersect(other.touchBoundsInItsList()).let {
             minOf(it.width, it.height)
           } / density,
         )
@@ -126,6 +143,19 @@ internal fun ComposeContentTestRule.assertEveryTapTargetIsBigEnough() {
         "the neighbour, so the 48dp each one reports is partly its neighbour's",
     )
     .isEmpty()
+}
+
+/** The touch bounds, no further than the edge of the innermost thing around the node that scrolls. */
+private fun SemanticsNode.touchBoundsInItsList(): Rect {
+  val list = generateSequence(parent) { it.parent }
+    .firstOrNull { SemanticsActions.ScrollBy in it.config }
+    ?: return touchBoundsInRoot
+  return touchBoundsInRoot.intersect(list.boundsInRoot)
+}
+
+private fun Rect.sharesMoreThan(slackPx: Float, other: SemanticsNode): Boolean {
+  val shared = intersect(other.touchBoundsInItsList())
+  return shared.width > slackPx && shared.height > slackPx
 }
 
 /** Whether [other] is this node or sits under it, i.e. the one overlap that is deliberate. */

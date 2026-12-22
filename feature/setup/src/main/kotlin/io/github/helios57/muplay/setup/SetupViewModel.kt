@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -76,8 +77,20 @@ class SetupViewModel(
           serverInfo = null
           _uiState.value = SetupUiState.Idle
         }
+        if (stored && current is SetupUiState.Idle) askForMissingTags()
       }
     }
+  }
+
+  /**
+   * Signed in already, and the server has a library without a tag -- one that was added there since.
+   * The question is that one library, not the address, the name and the password all over again.
+   */
+  private suspend fun askForMissingTags() {
+    if (libraries.current().none { it.role == LibraryRole.UNASSIGNED }) return
+    val question = tagging(null)
+    // Only over the empty form: the user may have pressed Connect while this was being read.
+    _uiState.update { if (it is SetupUiState.Idle) question else it }
   }
 
   /**
@@ -100,7 +113,8 @@ class SetupViewModel(
 
     _uiState.value = SetupUiState.Connecting
     viewModelScope.launch {
-      val entered = SubsonicCredentials(trimmedUrl, username, password)
+      // The name too: a keyboard adds a space after a word it completed. The password is as typed.
+      val entered = SubsonicCredentials(trimmedUrl, username.trim(), password)
       _uiState.value = try {
         val info = createSource(entered).ping()
         serverInfo = info
@@ -133,7 +147,7 @@ class SetupViewModel(
   fun setRole(musicFolderId: Int, role: LibraryRole) {
     viewModelScope.launch {
       libraries.setRole(musicFolderId, role)
-      serverInfo?.let { _uiState.value = tagging(it) }
+      if (_uiState.value is SetupUiState.Tagging) _uiState.value = tagging(serverInfo)
     }
   }
 
@@ -156,7 +170,7 @@ class SetupViewModel(
     }
   }
 
-  private suspend fun tagging(info: io.github.helios57.muplay.model.ServerInfo): SetupUiState.Tagging {
+  private suspend fun tagging(info: io.github.helios57.muplay.model.ServerInfo?): SetupUiState.Tagging {
     val current = libraries.current()
     return SetupUiState.Tagging(
       serverInfo = info,

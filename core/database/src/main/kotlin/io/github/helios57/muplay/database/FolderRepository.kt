@@ -5,8 +5,11 @@ import io.github.helios57.muplay.model.FolderListing
 import io.github.helios57.muplay.model.Song
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 /**
  * Browsing and shuffling the library by folder, read entirely from the local mirror.
@@ -41,7 +44,8 @@ class FolderRepository @Inject constructor(
         folders = FolderPaths.children(path, songs.mapNotNull { it.path }),
         tracks = songs.filter { song -> song.path?.let { FolderPaths.isDirectlyIn(path, it) } == true },
       )
-    }
+      // The collector is a screen, and at the root this is every song of the library.
+    }.flowOn(Dispatchers.Default)
 
   /**
    * Every song beneath [path] at any depth, in path order — what "shuffle this folder" draws from.
@@ -55,7 +59,9 @@ class FolderRepository @Inject constructor(
    * query.
    */
   suspend fun songsUnder(libraryId: Int, path: String): List<Song> =
-    browseDao.songsUnder(libraryId, FolderPaths.likePatternFor(path)).map(MirrorMapper::song)
+    withContext(Dispatchers.Default) {
+      browseDao.songsUnder(libraryId, FolderPaths.likePatternFor(path)).map(MirrorMapper::song)
+    }
 
   /**
    * How many songs in this library know their path.

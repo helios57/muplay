@@ -71,13 +71,36 @@ class ProxyUpstreamTest {
   }
 
   @Test
-  fun `an origin that declares no content-range has no length, which is not an error`() {
-    // Exactly what a live Navidrome transcode does: 200, `Accept-Ranges: none`, no length anywhere.
-    // `null` is the answer the proxy turns into a 502; an exception here would be a 500 with no
-    // explanation, and a crash in a connection thread rather than a status a renderer can read.
+  fun `a transcode that is still being made is waited for until it has a length`() {
+    // What Navidrome does: the first request starts the transcode and is answered live, with no
+    // length anywhere; once it is whole, the same URL is an ordinary file.
+    val origin = start { index, head -> if (index < 3) lengthless() else partial(head, content.size) }
+
+    assertThat(upstream().totalLength(origin.url)).isEqualTo(4000L)
+
+    assertThat(slept).hasSize(3)
+    assertThat(origin.ranges).containsOnly("bytes=0-0")
+  }
+
+  @Test
+  fun `a transcode that never gets a length is given up on, which is not an error`() {
+    // `null` is the answer the proxy turns into a 502; an exception here would be a crash in a
+    // connection thread rather than a status a renderer can read.
     val origin = start { _, _ -> lengthless() }
 
     assertThat(upstream().totalLength(origin.url)).isNull()
+
+    assertThat(slept.sum()).isBetween(20_000L, 40_000L)
+  }
+
+  @Test
+  fun `an answer with no length that is not audio is not waited for`() {
+    // Navidrome refuses with a 200 and a JSON document. Asking again changes nothing.
+    val origin = start { _, _ -> whole("application/json") }
+
+    assertThat(upstream().totalLength(origin.url)).isNull()
+
+    assertThat(slept).isEmpty()
   }
 
   // ---- the body fetch ---------------------------------------------------------------------------

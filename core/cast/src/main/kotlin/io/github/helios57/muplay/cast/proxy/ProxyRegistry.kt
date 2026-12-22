@@ -166,6 +166,9 @@ class ProxyRegistry(private val random: SecureRandom = SecureRandom()) {
   fun resolve(path: String): Published? =
     published.values.firstOrNull { it.path == path }
 
+  /** Whether [token] can still be fetched. */
+  fun holds(token: String): Boolean = published.containsKey(token)
+
   fun revoke(token: String) {
     published.remove(token)
   }

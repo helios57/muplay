@@ -3,11 +3,13 @@ package io.github.helios57.muplay.media
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSink
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import io.github.helios57.muplay.media.di.MediaHttpClient
@@ -43,7 +45,7 @@ class MuPlayDataSourceFactory @Inject constructor(
   @OfflineAudioCache private val offline: Cache?,
 ) {
 
-  /** Streaming only, with no saved-playlist cache in front -- what most device tests build. */
+  /** Streaming only, with no offline cache in front -- what most device tests build. */
   constructor(callFactory: Call.Factory, cache: Cache) : this(callFactory, cache, null)
 
   /**
@@ -63,7 +65,7 @@ class MuPlayDataSourceFactory @Inject constructor(
    * and not a tidy-up — see that class.
    */
   /**
-   * Playback reads the saved-playlist cache first, read-only: a song that is on the phone plays
+   * Playback reads the offline cache first, read-only: a song that is on the phone plays
    * with no request at all, which is what makes it play with no connection. Anything else falls
    * through to the streaming chain below, unchanged.
    */
@@ -79,20 +81,15 @@ class MuPlayDataSourceFactory @Inject constructor(
   }
 
   /**
-   * What a download writes through: into the saved-playlist cache, from the streaming cache when
-   * the song was played recently (read-only, so a download does not churn it), else the server --
-   * through [AudioOnlyDataSource], so an error document answered with a 200 is never kept as a song.
+   * What a download writes through: into the offline cache, from the streaming cache when
+   * the song was played recently (read-only, so a download does not churn it), else the server.
    */
   fun createDownload(): CacheDataSource {
-    val target = checkNotNull(offline) { "no saved-playlist cache was provided" }
+    val target = checkNotNull(offline) { "no offline cache was provided" }
     val upstream = CacheDataSource.Factory()
       .setCache(cache)
       .setCacheWriteDataSinkFactory(null)
-      .setUpstreamDataSourceFactory(
-        AudioOnlyDataSource.Factory(
-          RequestedUriDataSource.Factory(OkHttpDataSource.Factory(callFactory).setUserAgent(USER_AGENT)),
-        ),
-      )
+      .setUpstreamDataSourceFactory(server())
       .setCacheKeyFactory(TrackIdCacheKeyFactory)
     return CacheDataSource.Factory()
       .setCache(target)
@@ -101,16 +98,25 @@ class MuPlayDataSourceFactory @Inject constructor(
       .createDataSource()
   }
 
+  /** Whether the whole of [songId] is in the streaming cache, so keeping it needs no network. */
+  fun hasStreamed(songId: String): Boolean = cache.wholeSizeOf(songId) != null
+
+  /** Whether the whole of [songId] is on the phone, kept or only streamed: it plays with no request. */
+  fun holdsWhole(songId: String): Boolean = offline?.wholeSizeOf(songId) != null || hasStreamed(songId)
+
   private fun streaming(): CacheDataSource.Factory =
     CacheDataSource.Factory()
       .setCache(cache)
-      .setUpstreamDataSourceFactory(
-        RequestedUriDataSource.Factory(
-          OkHttpDataSource.Factory(callFactory).setUserAgent(USER_AGENT),
-        ),
-      )
+      .setCacheWriteDataSinkFactory { TranscodeKeepingSink(CacheDataSink.Factory().setCache(cache).createDataSink()) }
+      .setUpstreamDataSourceFactory(server())
       .setCacheKeyFactory(TrackIdCacheKeyFactory)
       .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+  /** The server, through [AudioOnlyDataSource]: an error document must never be kept as a song. */
+  private fun server(): DataSource.Factory =
+    AudioOnlyDataSource.Factory(
+      RequestedUriDataSource.Factory(OkHttpDataSource.Factory(callFactory).setUserAgent(USER_AGENT)),
+    )
 
   companion object {
     /**
@@ -218,9 +224,28 @@ class RequestedUriDataSource(private val delegate: HttpDataSource) : HttpDataSou
 }
 
 /**
+ * Lets a live transcode into the cache. ExoPlayer asks for an answer without a `Content-Length` not
+ * to be cached, taking it for a radio station -- and that is what every Opus and Ogg track looks
+ * like (`StreamFormat.forSuffix`), so each of their replays was a full download. `CacheDataSource`
+ * records the length when the body ends, and a play that stops early leaves an entry without one,
+ * which the next play continues.
+ *
+ * Not for a stream re-issued at an offset: nothing asks for that key twice.
+ */
+@OptIn(UnstableApi::class)
+private class TranscodeKeepingSink(private val delegate: DataSink) : DataSink by delegate {
+  override fun open(dataSpec: DataSpec) {
+    val offset = dataSpec.key?.let(TranscodeSeek::isOffsetKey) == true
+    val flags = dataSpec.flags and DataSpec.FLAG_DONT_CACHE_IF_LENGTH_UNKNOWN.inv()
+    delegate.open(if (offset) dataSpec else dataSpec.buildUpon().setFlags(flags).build())
+  }
+}
+
+/**
  * Refuses a response that is not audio. Navidrome answers some failures -- a transcode whose cache
- * file has gone, for one -- with HTTP 200 and a JSON error document. A player meets that as a
- * decode error and skips the song; a download would keep it as the song forever.
+ * file has gone, for one -- with HTTP 200 and a JSON error document. Cached under the song's id,
+ * that document *is* the song from then on: it fails every later play, long after the server is
+ * well again.
  */
 @OptIn(UnstableApi::class)
 class AudioOnlyDataSource(private val delegate: HttpDataSource) : HttpDataSource by delegate {
@@ -231,7 +256,7 @@ class AudioOnlyDataSource(private val delegate: HttpDataSource) : HttpDataSource
       ?.value?.firstOrNull().orEmpty().lowercase()
     if (isNotAudio(type)) {
       delegate.close()
-      throw java.io.IOException("the server answered with $type instead of audio")
+      throw HttpDataSource.InvalidContentTypeException(type, dataSpec)
     }
     return length
   }

@@ -16,8 +16,10 @@ import io.github.helios57.muplay.model.Song
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.entry
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -393,6 +395,23 @@ class AudiobookRepositoryTest {
     }
   }
 
+  /** The shelf reads its hours at these. A book without one is left out, and is heard at 1x. */
+  @Test
+  fun theSpeedsOfAllBooksFollowTheWrites(): Unit = runBlocking {
+    repository.observeSpeeds().test {
+      assertThat(awaitItem()).isEmpty()
+
+      repository.setSpeed("book-a", 1.5f)
+      assertThat(awaitItem()).containsExactly(entry("book-a", 1.5f))
+
+      // Not a speed, so there is nothing new to say.
+      repository.setSkipSilence("book-a", true)
+      repository.setSpeed("book-b", 0.8f)
+      assertThat(awaitItem()).containsOnly(entry("book-a", 1.5f), entry("book-b", 0.8f))
+      cancelAndIgnoreRemainingEvents()
+    }
+  }
+
   @Test
   fun settingTheSpeedDoesNotTurnSilenceSkippingOff(): Unit = runBlocking {
     // Plan 3 Task 8 named this trap on `media_progress`; it exists identically on `book_settings`.
@@ -488,22 +507,65 @@ class AudiobookRepositoryTest {
   }
 
   @Test
-  fun markingABookFinishedWritesEveryFileToItsOwnEndAtTheInjectedClock(): Unit = runBlocking {
-    repository.markFinished("multi")
+  fun markingABookFinishedKeepsThePlaceSoThatAWrongTapCanBeTakenBack(): Unit = runBlocking {
+    record("multi-1", 4_000L, at = 10L)
+    record("multi-2", 2_500L, at = 20L)
 
-    val rows = db.mediaProgressDao().findIn(listOf("multi-1", "multi-2", "multi-3"))
-      .associateBy { it.mediaId }
-    // Each file's *own* duration. A constant would be right for none of them.
-    assertThat(rows["multi-1"]!!.positionMs).isEqualTo(4_000L)
-    assertThat(rows["multi-2"]!!.positionMs).isEqualTo(6_000L)
-    assertThat(rows["multi-3"]!!.positionMs).isEqualTo(5_000L)
-    assertThat(rows.values.map { it.isFinished }).containsExactly(true, true, true)
+    repository.markFinished("multi")
+    assertThat(repository.book("multi")?.isFinished).isTrue
+    assertThat(repository.resumePoint("multi")).describedAs("a finished book starts over").isNull()
+
+    repository.markUnfinished("multi")
+
+    assertThat(repository.book("multi")?.isFinished).isFalse
+    assertThat(repository.resumePoint("multi"))
+      .extracting({ it?.mediaId }, { it?.positionMs })
+      .containsExactly("multi-2", 2_500L)
+    // Which files were heard, and when, is untouched. It used to be every file at its end, "now".
+    assertThat(db.mediaProgressDao().find("multi-1")!!.lastPlayedAtEpochMs).isEqualTo(10L)
+    assertThat(db.mediaProgressDao().find("multi-3")).isNull()
+  }
+
+  @Test
+  fun markingABookFinishedInItsLastFileKeepsThePlaceInThatFile(): Unit = runBlocking {
+    record("multi-3", 3_000L, at = 20L)
+
+    repository.markFinished("multi")
+    val marked = db.mediaProgressDao().find("multi-3")!!
+    assertThat(marked.isFinished).isTrue
     // The injected clock, not the wall clock. `Clock.systemUTC()` here would be a number no
     // assertion could name.
-    assertThat(rows.values.map { it.lastPlayedAtEpochMs })
-      .containsExactly(FIXED_NOW_MS, FIXED_NOW_MS, FIXED_NOW_MS)
+    assertThat(marked.lastPlayedAtEpochMs).isEqualTo(FIXED_NOW_MS)
     // The neighbour is untouched.
     assertThat(db.mediaProgressDao().find("single-1")).isNull()
+
+    repository.markUnfinished("multi")
+    assertThat(repository.resumePoint("multi"))
+      .extracting({ it?.mediaId }, { it?.positionMs })
+      .containsExactly("multi-3", 3_000L)
+  }
+
+  @Test
+  fun aBookHeardToItsEndGoesBackToTheStartOfItsLastFileWhenUnmarked(): Unit = runBlocking {
+    record("multi-3", 5_000L, at = 20L, finished = true)
+
+    repository.markUnfinished("multi")
+
+    // Not the last second of it, where Resume would end the book, and finish it, again.
+    val row = db.mediaProgressDao().find("multi-3")!!
+    assertThat(row.isFinished).isFalse
+    assertThat(row.positionMs).isZero
+  }
+
+  @Test
+  fun unmarkingABookThatIsNotFinishedMovesNothing(): Unit = runBlocking {
+    record("multi-1", 4_000L, at = 10L)
+    record("multi-2", 0L, at = 20L)
+
+    repository.markUnfinished("multi")
+
+    assertThat(db.mediaProgressDao().find("multi-1")!!.positionMs).isEqualTo(4_000L)
+    assertThat(db.mediaProgressDao().find("multi-2")).isNotNull
   }
 
   @Test
@@ -513,20 +575,63 @@ class AudiobookRepositoryTest {
     // the same trap `setSpeed` carries one table over, on the table where it has been named since
     // Plan 3 Task 8.
     db.mediaProgressDao().upsert(
-      MediaProgressEntity("multi-2", 1_000L, false, 5L, speed = 1.6f, skipSilence = true, gainDb = -7.5f),
+      MediaProgressEntity("multi-3", 1_000L, false, 5L, speed = 1.6f, skipSilence = true, gainDb = -7.5f),
     )
 
     repository.markFinished("multi")
+    repository.markFinished("single")
 
-    val row = db.mediaProgressDao().find("multi-2")!!
+    val row = db.mediaProgressDao().find("multi-3")!!
     assertThat(row.speed).isEqualTo(1.6f)
     assertThat(row.skipSilence).isTrue
     assertThat(row.gainDb).isEqualTo(-7.5f)
     // ...while a file that had no row at all gets this plan's defaults rather than a NaN.
-    val fresh = db.mediaProgressDao().find("multi-1")!!
+    val fresh = db.mediaProgressDao().find("single-1")!!
     assertThat(fresh.speed).isEqualTo(BookSettings.DEFAULT_SPEED)
     assertThat(fresh.skipSilence).isFalse
     assertThat(fresh.gainDb).isEqualTo(0.0f)
+  }
+
+  @Test
+  fun markingABookThatIsNotThereWritesNothing(): Unit = runBlocking {
+    repository.markFinished("gone")
+    repository.markUnfinished("gone")
+
+    assertThat(db.mediaProgressDao().findAll()).isEmpty()
+    assertThat(repository.fileIds("gone")).isEmpty()
+  }
+
+  @Test
+  fun aBookWithMoreFilesThanOneStatementCanNameIsClearedWhole(): Unit = runBlocking {
+    // SQLite before Android 11 refuses more than 999 variables, and `restart` then threw.
+    val files = (1..1_200).map {
+      song("long-$it", "long", track = it, seconds = 5, title = "Part $it", library = 2)
+    }
+    db.browseDao().replaceLibraryContents(2, emptyList(), listOf(album("long", "Long", 2)), files)
+    record("long-1", 1_000L, at = 1L)
+    record("long-1200", 2_000L, at = 2L, finished = true)
+    assertThat(repository.fileIds("long")).hasSize(1_200)
+
+    repository.markUnfinished("long")
+    assertThat(db.mediaProgressDao().find("long-1200")!!.isFinished).isFalse
+
+    repository.restart("long")
+    assertThat(db.mediaProgressDao().findAll()).isEmpty()
+  }
+
+  @Test
+  fun aPositionInMusicDoesNotRedrawTheShelf(): Unit = runBlocking {
+    repository.bookshelf().test {
+      assertThat(awaitItem()).hasSize(2)
+
+      record("track-1", 1_000L, at = 1L)
+      record("multi-1", 1_000L, at = 2L)
+
+      // One emission for the two writes that reached it, and it is the book's.
+      assertThat(awaitItem().first { it.bookId == "multi" }.positionMs).isEqualTo(1_000L)
+      expectNoEvents()
+      cancelAndIgnoreRemainingEvents()
+    }
   }
 
   // ---- the audiobook item map -------------------------------------------------------------------
@@ -571,6 +676,30 @@ class AudiobookRepositoryTest {
     }
     // ...and it is not on the shelf, because the shelf is a list of albums.
     assertThat(repository.books().map { it.bookId }).doesNotContain("loose-1")
+  }
+
+  // ---- the play order of every book's files -----------------------------------------------------
+
+  @Test
+  fun filesThatShareANumberAreInTheOrderOfTheirTitles(): Unit = runBlocking {
+    // A book ripped without track numbers, or with the same one on every file. The titles decide,
+    // and the id where those are equal too: "is the last file the newest thing heard" is asked of
+    // this order, and an order that changed between two reads would call a book finished half way.
+    db.browseDao().replaceLibraryContents(
+      libraryId = 2,
+      artists = emptyList(),
+      albums = listOf(album("multi", "Multi Part Book", 2)),
+      songs = listOf(
+        // The ids run the other way, so that neither they nor the order here can pass for the titles.
+        song("file-3", "multi", track = 1, seconds = 4, title = "Part B", library = 2),
+        song("file-2", "multi", track = 1, seconds = 4, title = "Part C", library = 2),
+        song("file-1", "multi", track = 1, seconds = 4, title = "Part C", library = 2),
+        song("file-4", "multi", track = 1, seconds = 4, title = "Part A", library = 2),
+      ),
+    )
+
+    assertThat(repository.observeBookFileOrder().first())
+      .isEqualTo(mapOf("multi" to listOf("file-4", "file-3", "file-1", "file-2")))
   }
 
   private companion object {

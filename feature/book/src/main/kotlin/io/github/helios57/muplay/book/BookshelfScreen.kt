@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,20 +16,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -39,10 +48,11 @@ import io.github.helios57.muplay.designsystem.component.FastScrollBar
 import io.github.helios57.muplay.designsystem.component.Message
 import io.github.helios57.muplay.designsystem.component.fastScrollBuckets
 import io.github.helios57.muplay.designsystem.component.listIndexOf
+import io.github.helios57.muplay.designsystem.component.offersFastScroll
 import io.github.helios57.muplay.designsystem.theme.BookVoice
 import io.github.helios57.muplay.designsystem.theme.MuPlayIcons
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
-import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.ShelfSort
 import kotlinx.coroutines.launch
 
 /**
@@ -83,6 +93,8 @@ fun BookshelfScreen(
       viewModel.resume(bookId)
       onOpenPlayer()
     },
+    onSort = viewModel::setSort,
+    onFilter = viewModel::setFilter,
     coverArtUrl = viewModel::coverArtUrl,
     modifier = modifier,
   )
@@ -93,6 +105,8 @@ internal fun BookshelfContent(
   state: BookshelfUiState,
   onBookClick: (String) -> Unit,
   onResume: (String) -> Unit,
+  onSort: (ShelfSort) -> Unit,
+  onFilter: (ShelfFilter) -> Unit,
   coverArtUrl: suspend (String, Int) -> String,
   modifier: Modifier = Modifier,
 ) {
@@ -103,10 +117,8 @@ internal fun BookshelfContent(
       is BookshelfUiState.Content -> {
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
-        // `rest` and `continueListening` are computed properties over `books`, so each read filters
-        // the whole shelf again. Read once.
-        val continueListening = state.continueListening
-        val rest = state.rest
+        val buckets = remember(state.indexLabels) { fastScrollBuckets(state.indexLabels) }
+        val showsIndex = offersFastScroll(state.rest.size, buckets)
         Box(modifier = modifier.fillMaxSize()) {
           LazyColumn(
             state = listState,
@@ -117,43 +129,109 @@ internal fun BookshelfContent(
             ),
             verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
           ) {
+            // Every item has a key. The list holds on to the first one on screen by its key, so a
+            // new order or filter leaves the control that asked for it under the finger.
+            if (state.offersFilter) {
+              item(key = "filter") { FilterChips(chosen = state.filter, onFilter = onFilter) }
+            }
             // Both headers are conditional, and both conditions are real: a listener who has
             // started everything has no second group, and one who has started nothing has no
             // first. A header over an empty list is a heading for nothing.
-            if (continueListening.isNotEmpty()) {
-              item { SectionHeader(CONTINUE_LISTENING_LABEL) }
-              items(continueListening, key = { it.bookId }) { book ->
-                BookRow(book, onBookClick, onResume, coverArtUrl)
+            if (state.continueListening.isNotEmpty()) {
+              item(key = "continue") { SectionHeader(CONTINUE_LISTENING_LABEL) }
+              items(state.continueListening, key = { it.book.bookId }) { row ->
+                BookRow(row, onBookClick, onResume, coverArtUrl)
               }
             }
-            if (rest.isNotEmpty()) {
-              item { SectionHeader(BOOKSHELF_TITLE) }
-              items(rest, key = { it.bookId }) { book ->
-                BookRow(book, onBookClick, onResume, coverArtUrl)
+            if (state.rest.isNotEmpty()) {
+              item(key = "books") {
+                SectionHeader(BOOKSHELF_TITLE) {
+                  if (state.offersFilter) {
+                    SortButton(
+                      sort = state.sort,
+                      onSort = onSort,
+                      // The index lies over the right edge of the list, and this is there too.
+                      modifier = if (showsIndex) Modifier.padding(end = MuPlaySpacing.lg) else Modifier,
+                    )
+                  }
+                }
               }
+              items(state.rest, key = { it.book.bookId }) { row ->
+                BookRow(row, onBookClick, onResume, coverArtUrl)
+              }
+            } else if (state.continueListening.isEmpty()) {
+              // With the chips still above it, which are the way out.
+              item(key = "nothing") { Message(text = NOTHING_IN_FILTER_LABEL) }
             }
           }
           // Over the second group only, and that is the whole shelf's order being honest about
-          // itself. `BookSummaries.order` groups before it sorts -- in progress by how recently
-          // you listened, then never opened alphabetically, then finished by recency -- so the
-          // shelf as a whole is not an A-Z and an index over it would be a lie in three places.
-          // The never-opened group *is* alphabetical, and it is the group that gets long: it is a
-          // whole library minus the handful you are part-way through. `offersFastScroll` withdraws
-          // the bar again once finished books have collected at the bottom of it, which is right
-          // -- by then the tail is ordered by date and `Z` no longer means the end.
+          // itself: what is above it is ordered by when it was last heard. In `ShelfSort.RECENT`
+          // the second group is A-Z too, up to the finished books at its end, which are ordered by
+          // date -- `offersFastScroll` sees that and withdraws the bar. Sorted by title or author
+          // it always holds.
           FastScrollBar(
-            buckets = remember(rest) { fastScrollBuckets(rest.map { it.title }) },
-            itemCount = rest.size,
+            buckets = buckets,
+            itemCount = state.rest.size,
             onBucketSelected = { bucket ->
               scope.launch {
                 listState.scrollToItem(
-                  listIndexOf(bucket, listState.layoutInfo.totalItemsCount, rest.size),
+                  listIndexOf(bucket, listState.layoutInfo.totalItemsCount, state.rest.size),
                 )
               }
             },
             modifier = Modifier.align(Alignment.CenterEnd),
           )
         }
+      }
+    }
+  }
+}
+
+/** Which books are on the shelf. Wraps, as `LibraryChips` does and for the same reason. */
+@Composable
+private fun FilterChips(chosen: ShelfFilter, onFilter: (ShelfFilter) -> Unit) {
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
+    verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    ShelfFilter.entries.forEach { filter ->
+      FilterChip(
+        selected = filter == chosen,
+        onClick = { onFilter(filter) },
+        label = { Text(filter.label) },
+        colors = bookChipColors(),
+      )
+    }
+  }
+}
+
+/** The order of the books under it. Says the order it is in, and opens the others. */
+@Composable
+private fun SortButton(sort: ShelfSort, onSort: (ShelfSort) -> Unit, modifier: Modifier = Modifier) {
+  var open by remember { mutableStateOf(false) }
+  Box(modifier = modifier) {
+    TextButton(
+      onClick = { open = true },
+      modifier = Modifier.semantics { contentDescription = sortLabel(sort) },
+    ) {
+      Text(sort.label)
+      Icon(
+        MuPlayIcons.ArrowDown,
+        contentDescription = null,
+        modifier = Modifier.padding(start = MuPlaySpacing.xs).size(INLINE_GLYPH_DP.dp),
+      )
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      ShelfSort.entries.forEach { choice ->
+        DropdownMenuItem(
+          text = { Text(choice.label) },
+          onClick = {
+            open = false
+            onSort(choice)
+          },
+          modifier = Modifier.semantics { selected = choice == sort },
+        )
       }
     }
   }
@@ -187,21 +265,25 @@ private fun Centred(modifier: Modifier, content: @Composable () -> Unit) {
  * at `outlineVariant` is a seam rather than a border. A 1dp rule here reads as a table.
  */
 @Composable
-private fun SectionHeader(text: String) {
+private fun SectionHeader(text: String, trailing: @Composable () -> Unit = {}) {
   Column(
     modifier = Modifier.padding(top = MuPlaySpacing.lg, bottom = MuPlaySpacing.sm),
     verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.xs),
   ) {
-    Text(
-      text = text,
-      style = MaterialTheme.typography.labelMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier
-        .padding(start = MuPlaySpacing.xs)
-        // The two groups are what this screen is: a screen reader should be able to jump between
-        // them the way a sighted listener jumps between the two rules.
-        .semantics { heading() },
-    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+          .weight(1f)
+          .padding(start = MuPlaySpacing.xs)
+          // The two groups are what this screen is: a screen reader should be able to jump between
+          // them the way a sighted listener jumps between the two rules.
+          .semantics { heading() },
+      )
+      trailing()
+    }
     HorizontalDivider(
       thickness = Dp.Hairline,
       color = MaterialTheme.colorScheme.outlineVariant,
@@ -211,11 +293,12 @@ private fun SectionHeader(text: String) {
 
 @Composable
 private fun BookRow(
-  book: BookSummary,
+  row: ShelfRow,
   onBookClick: (String) -> Unit,
   onResume: (String) -> Unit,
   coverArtUrl: suspend (String, Int) -> String,
 ) {
+  val book = row.book
   // `Surface` for the card, and the click on the `Row` inside it rather than on the `Surface`
   // itself. That is a semantics decision, not a style one: `Surface(onClick = ...)` merges its
   // descendants, which would fold each row's title, author, time-left and `Resume` into one node
@@ -279,11 +362,13 @@ private fun BookRow(
               .padding(top = MuPlaySpacing.xs)
               .height(PROGRESS_HEIGHT_DP.dp),
           )
-          Text(
-            text = remainingLabel(book.remainingMs, book.isFinished),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.tertiary,
-          )
+        }
+        // On its own condition: a book marked as finished by hand was never started.
+        row.remainingLabel?.let { remaining ->
+          Row(horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm)) {
+            row.percentLabel?.let { ProgressText(it) }
+            ProgressText(remaining)
+          }
         }
       }
       // Not on a finished book: `Resume` there replays the last seconds of the last file. Its own
@@ -317,6 +402,15 @@ private fun BookRow(
       }
     }
   }
+}
+
+@Composable
+private fun ProgressText(text: String) {
+  Text(
+    text = text,
+    style = MaterialTheme.typography.labelSmall,
+    color = MaterialTheme.colorScheme.tertiary,
+  )
 }
 
 /** What the shelf asks the server for. Matches `LibraryScreen`'s album thumbnails. */

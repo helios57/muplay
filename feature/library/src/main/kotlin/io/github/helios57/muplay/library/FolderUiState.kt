@@ -47,6 +47,7 @@ data class FolderUiState(
   val tracks: List<Song>,
   val emptyReason: FolderEmptyReason?,
   val canShuffle: Boolean,
+  val canQueue: Boolean,
 )
 
 /**
@@ -57,8 +58,11 @@ data class FolderUiState(
  * shuffle. A root listing's own `tracks` are only the loose files lying beside the top-level
  * folders, so a library whose every track is inside a folder -- which is the normal case, not the
  * edge one -- would otherwise show a root that cannot be shuffled.
+ *
+ * [areBooks] says that the library is one of audiobooks, whose files are not queued: see
+ * `QueueEditor`.
  */
-fun folderContent(listing: FolderListing, pathedSongCount: Int): FolderUiState {
+fun folderContent(listing: FolderListing, pathedSongCount: Int, areBooks: Boolean): FolderUiState {
   val isRoot = listing.path.isEmpty()
   val empty = listing.folders.isEmpty() && listing.tracks.isEmpty()
   return FolderUiState(
@@ -76,6 +80,7 @@ fun folderContent(listing: FolderListing, pathedSongCount: Int): FolderUiState {
     // and a folder holding nothing but subfolders is still shuffleable, because those subfolders
     // are counted from the songs beneath them.
     canShuffle = if (isRoot) pathedSongCount > 0 else !empty,
+    canQueue = !areBooks,
   )
 }
 

@@ -34,10 +34,12 @@ import io.github.helios57.muplay.media.PlaybackConnection
 import io.github.helios57.muplay.media.PlaybackEntryPoint
 import io.github.helios57.muplay.media.PlaybackNotification
 import io.github.helios57.muplay.media.PlaybackQueue
+import io.github.helios57.muplay.model.SongRating
 import io.github.helios57.muplay.model.SubsonicCredentials
 import io.github.helios57.muplay.network.SubsonicClient
 import dagger.hilt.android.EntryPointAccessors
 import kotlin.math.abs
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
@@ -111,6 +113,9 @@ class PlaybackJourneyTest {
 
   private var connection: PlaybackConnection? = null
 
+  /** The song a test gave a thumb down; see [takeBackTheThumb]. */
+  private var demoted: String? = null
+
   /**
    * Leaves nothing playing.
    *
@@ -126,10 +131,20 @@ class PlaybackJourneyTest {
     // `runBlocking` on the main thread would block the very Looper it is waiting on.
     val controller = runBlocking { open.controller() }
     onMain {
+      controller.repeatMode = Player.REPEAT_MODE_OFF
       controller.stop()
       controller.clearMediaItems()
       open.release()
     }
+    takeBackTheThumb()
+  }
+
+  /** A rating is on the server every suite shares, and a song with a thumb down is never shuffled. */
+  private fun takeBackTheThumb() = runBlocking {
+    val songId = demoted ?: return@runBlocking
+    demoted = null
+    val ratings = EntryPointAccessors.fromApplication(context, PlaybackEntryPoint::class.java).ratings()
+    if (ratings.ratingOf(songId).first() == SongRating.Demoted) ratings.rate(songId, SongRating.Demoted)
   }
 
   /**
@@ -274,6 +289,85 @@ class PlaybackJourneyTest {
       .describedAs("the position after two steps, from a queue frozen at '$frozenAt'")
       .isLessThanOrEqualTo(secondsOf(frozenAt))
   }
+
+  /**
+   * **A thumb down is "not this one", now and not when it ends**, against the real server.
+   *
+   * Paused before the tap, for the reason [theOnScreenControlsDriveTheRealSession] gives: a queue
+   * that plays walks to the next track by itself. Frozen, only the thumb can change it.
+   */
+  @Test
+  fun aSongGivenAThumbDownLeavesTheQueueAndASecondTapTakesTheRatingBack() {
+    openTheMusicAlbum()
+    playTrackNamed(MUSIC_TRACKS[1])
+    awaitElapsedAtLeast(1)
+    composeRule.onNodeWithContentDescription(PAUSE_LABEL).performClick()
+    awaitControl(PLAY_LABEL)
+    val controller = connectController()
+    val before = onMain { queueOf(controller) }
+    demoted = onMain { controller.currentMediaItem!!.mediaId }
+
+    composeRule.onNodeWithContentDescription(THUMB_DOWN_LABEL).performClick()
+
+    awaitLabel(MUSIC_TRACKS[2])
+    composeRule.onNodeWithText(MUSIC_TRACKS[1]).assertDoesNotExist()
+    assertThat(onMain { queueOf(controller) })
+      .describedAs("the queue without the song nobody wants to hear")
+      .isEqualTo(before - demoted)
+    // The song that followed has not inherited the thumb.
+    composeRule.onNodeWithContentDescription(THUMB_DOWN_LABEL).assertIsDisplayed()
+
+    // Asked for by name it still plays, and says what was thought of it.
+    Espresso.pressBack()
+    composeRule.waitUntil("the album to be back", TIMEOUT_MILLIS) {
+      composeRule.onAllNodesWithText(MUSIC_TRACKS[1]).notTheMiniPlayer().fetchSemanticsNodes()
+        .isNotEmpty()
+    }
+    playTrackNamed(MUSIC_TRACKS[1])
+    awaitControl(THUMB_DOWN_ON_LABEL)
+    composeRule.onNodeWithContentDescription(PAUSE_LABEL).performClick()
+    awaitControl(PLAY_LABEL)
+    composeRule.onNodeWithContentDescription(THUMB_DOWN_ON_LABEL).performClick()
+    awaitControl(THUMB_DOWN_LABEL)
+    assertThat(onMain { queueOf(controller) }).describedAs("taking a thumb back").isEqualTo(before)
+  }
+
+  /**
+   * Repeat, one tap at a time, and heard rather than read: the seeded tracks last five seconds, so
+   * a queue told to repeat one track is still on it when it would long have been on the next.
+   */
+  @Test
+  fun repeatGoesThroughItsThreeStatesAndATrackOnRepeatDoesNotGiveWayToTheNext() {
+    openTheMusicAlbum()
+    playTrackNamed(MUSIC_TRACKS[1])
+    val controller = connectController()
+    val playing = onMain { controller.currentMediaItem!!.mediaId }
+
+    composeRule.onNodeWithContentDescription(REPEAT_OFF_LABEL).performClick()
+    awaitControl(REPEAT_ALL_LABEL)
+    assertThat(onMain { controller.repeatMode }).isEqualTo(Player.REPEAT_MODE_ALL)
+    composeRule.onNodeWithContentDescription(REPEAT_ALL_LABEL).performClick()
+    awaitControl(REPEAT_ONE_LABEL)
+    assertThat(onMain { controller.repeatMode }).isEqualTo(Player.REPEAT_MODE_ONE)
+
+    // Counted, not timed: the position falling back is the track starting over.
+    var rounds = 0
+    var last = onMain { controller.currentPosition }
+    composeRule.waitUntil("the track to have started over twice", TIMEOUT_MILLIS) {
+      val now = onMain { controller.currentPosition }
+      if (now < last) rounds++
+      last = now
+      rounds == 2
+    }
+    assertThat(onMain { controller.currentMediaItem!!.mediaId }).isEqualTo(playing)
+
+    composeRule.onNodeWithContentDescription(REPEAT_ONE_LABEL).performClick()
+    awaitControl(REPEAT_OFF_LABEL)
+    assertThat(onMain { controller.repeatMode }).isEqualTo(Player.REPEAT_MODE_OFF)
+  }
+
+  private fun queueOf(player: Player): List<String> =
+    (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
 
   /**
    * **"Try again" restarts a player Media3 has already given up on.**
@@ -917,6 +1011,11 @@ class PlaybackJourneyTest {
     const val PAUSE_LABEL = "Pause"
     const val NEXT_LABEL = "Next"
     const val PREVIOUS_LABEL = "Previous"
+    const val THUMB_DOWN_LABEL = "Thumb down"
+    const val THUMB_DOWN_ON_LABEL = "Thumb down, on"
+    const val REPEAT_OFF_LABEL = "Repeat, off"
+    const val REPEAT_ALL_LABEL = "Repeat, the whole queue"
+    const val REPEAT_ONE_LABEL = "Repeat, this track"
     const val ARTWORK_DESCRIPTION = "Cover art"
     const val MINI_PLAYER_LABEL = "Now playing"
     const val MUSIC_LIBRARY = "Music"

@@ -2,7 +2,12 @@ package io.github.helios57.muplay.setup.di
 
 import io.github.helios57.muplay.database.AccountReset
 import io.github.helios57.muplay.database.CredentialStore
+import io.github.helios57.muplay.database.LibraryRepository
+import io.github.helios57.muplay.model.LibraryRole
+import io.github.helios57.muplay.model.MusicLibrary
 import io.github.helios57.muplay.settings.SettingsSection
+import io.github.helios57.muplay.setup.LibrariesSection
+import io.github.helios57.muplay.setup.LibraryTags
 import io.github.helios57.muplay.setup.ServerAccount
 import io.github.helios57.muplay.setup.ServerIdentity
 import io.github.helios57.muplay.setup.ServerSection
@@ -55,6 +60,15 @@ object SetupFeatureModule {
       override suspend fun signOut() = accountReset.signOut()
     }
 
+  @Provides
+  fun provideLibraryTags(repository: LibraryRepository): LibraryTags =
+    object : LibraryTags {
+      override val libraries: Flow<List<MusicLibrary>> = repository.libraries
+
+      override suspend fun tag(musicFolderId: Int, role: LibraryRole) =
+        repository.setRole(musicFolderId, role)
+    }
+
   /**
    * `SupervisorJob() + Dispatchers.Default`, matching `@CastPickerScope`. Never cancelled: it
    * outlives the composable that launches into it on purpose, because that composable navigates
@@ -71,5 +85,9 @@ object SetupFeatureModule {
     @Binds
     @IntoSet
     fun bindServerSection(section: ServerSection): SettingsSection
+
+    @Binds
+    @IntoSet
+    fun bindLibrariesSection(section: LibrariesSection): SettingsSection
   }
 }

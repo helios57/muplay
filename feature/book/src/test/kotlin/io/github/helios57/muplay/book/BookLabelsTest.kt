@@ -1,16 +1,17 @@
 package io.github.helios57.muplay.book
 
 import io.github.helios57.muplay.media.BookChapter
+import io.github.helios57.muplay.model.Bookmark
+import io.github.helios57.muplay.model.ShelfSort
 import java.util.Locale
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 
 /**
- * The two strings the book screens build rather than merely render.
+ * The strings the book screens build rather than merely render.
  *
- * Both are asserted as exact strings, because both are what a Plan 4 Task 10 journey will look a
- * control up by.
+ * Asserted as exact strings, because they are what a journey looks a control up by.
  */
 class BookLabelsTest {
 
@@ -56,5 +57,56 @@ class BookLabelsTest {
       .isEqualTo("1. Prologue")
     assertThat(chapterRowLabel(BookChapter(2, "A Turn", "m4b", 0, 9_000, 15_000, 9_000)))
       .isEqualTo("3. A Turn")
+  }
+
+  @Test
+  fun `a percentage is whole, and a book just opened has begun`() {
+    assertThat(percentLabel(0.45)).isEqualTo("45%")
+    assertThat(percentLabel(0.999)).isEqualTo("99%")
+    assertThat(percentLabel(0.001)).isEqualTo("1%")
+  }
+
+  @Test
+  fun `every filter and every order has its own words`() {
+    assertThat(ShelfFilter.entries.map { it.label })
+      .containsExactly("All", "In progress", "Not started", "Finished")
+    assertThat(ShelfSort.entries.map { it.label }).containsExactly("Recent", "Title", "Author")
+  }
+
+  @Test
+  fun `the sort button says what its one word is about`() {
+    assertThat(sortLabel(ShelfSort.TITLE)).isEqualTo("Sorted by title")
+    assertThat(sortLabel(ShelfSort.RECENT)).isEqualTo("Sorted by recent")
+  }
+
+  @Test
+  fun `the skip buttons and their settings name the length they have`() {
+    assertThat(skipBackLabel(10)).isEqualTo("Back 10 seconds")
+    assertThat(skipForwardLabel(45)).isEqualTo("Forward 45 seconds")
+    assertThat(skipChoiceLabel(45)).isEqualTo("45 s")
+    assertThat(skipChoiceDescription(SKIP_BACK_HEADING, 45)).isEqualTo("Skip back 45 seconds")
+    assertThat(skipChoiceDescription(SKIP_FORWARD_HEADING, 45)).isEqualTo("Skip forward 45 seconds")
+  }
+
+  @Test
+  fun `a bookmark's delete button names its bookmark`() {
+    val row = BookmarkRow(
+      Bookmark(1, "book", "p1", 5_000, "The letter", 0), "The letter", "0:05", isInBook = true,
+    )
+
+    assertThat(deleteBookmarkLabel(row)).isEqualTo("Delete bookmark: The letter, 0:05")
+    assertThat(bookmarksButtonLabel(3)).isEqualTo("Bookmarks (3)")
+  }
+
+  @Test
+  fun `a book on a speaker says which one, and what does not work there`() {
+    assertThat(playingOnLabel("Kitchen"))
+      .isEqualTo("Playing on Kitchen at normal speed. Speed and skip silence work on this phone only.")
+  }
+
+  @Test
+  fun `the chapter counter and what is left of the chapter`() {
+    assertThat(chapterCounterLabel(3, 12)).isEqualTo("Chapter 3 of 12")
+    assertThat(chapterRemainingLabel(90_999L)).isEqualTo("1:30 left in chapter")
   }
 }

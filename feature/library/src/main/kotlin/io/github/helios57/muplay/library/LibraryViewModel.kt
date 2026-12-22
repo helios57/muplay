@@ -5,21 +5,26 @@ import androidx.lifecycle.viewModelScope
 import io.github.helios57.muplay.database.BrowseRepository
 import io.github.helios57.muplay.database.LibraryRepository
 import io.github.helios57.muplay.database.LibrarySelection
+import io.github.helios57.muplay.database.PlaylistRepository
 import io.github.helios57.muplay.database.ShuffleRepository
 import io.github.helios57.muplay.database.CredentialStore
 import io.github.helios57.muplay.database.SyncEngine
 import io.github.helios57.muplay.database.SyncFailure
 import io.github.helios57.muplay.database.SyncProgress
 import io.github.helios57.muplay.database.SyncState
+import io.github.helios57.muplay.media.OfflineDownloads
 import io.github.helios57.muplay.media.PlaybackLauncher
 import io.github.helios57.muplay.media.QueueEditor
 import io.github.helios57.muplay.model.Album
+import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.SearchResults
 import io.github.helios57.muplay.model.ShuffleResult
 import io.github.helios57.muplay.model.Song
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,11 +32,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -50,8 +59,12 @@ import kotlinx.coroutines.launch
 interface LibrarySource : QueueSink, LibraryFilterSource {
   fun albums(libraryId: Int): Flow<List<Album>>
   suspend fun search(libraryId: Int, query: String, limit: Int): SearchResults
+  suspend fun albumsByArtist(libraryId: Int, artistId: String): List<Album>
   suspend fun shuffle(libraryId: Int, size: Int): ShuffleResult
   suspend fun syncIfStale(): SyncState
+
+  /** Brings the stored playlists up to date, so that their screen opens on what is current. */
+  suspend fun refreshPlaylists()
 
   /**
    * How far the running sync has got, or [SyncProgress.Idle] between syncs.
@@ -100,6 +113,8 @@ class LibraryViewModel(
     playbackLauncher: PlaybackLauncher,
     librarySelection: LibrarySelection,
     queueEditor: QueueEditor,
+    playlistRepository: PlaylistRepository,
+    offlineDownloads: OfflineDownloads,
   ) : this(
     object :
       LibrarySource,
@@ -111,9 +126,16 @@ class LibraryViewModel(
       override fun albums(libraryId: Int): Flow<List<Album>> = browseRepository.albums(libraryId)
       override suspend fun search(libraryId: Int, query: String, limit: Int): SearchResults =
         browseRepository.search(libraryId, query, limit)
+      override suspend fun albumsByArtist(libraryId: Int, artistId: String): List<Album> =
+        browseRepository.albumsByArtist(libraryId, artistId).first()
       override suspend fun shuffle(libraryId: Int, size: Int): ShuffleResult =
         shuffleRepository.shuffle(libraryId, size)
       override suspend fun syncIfStale(): SyncState = syncEngine.syncIfStale()
+      override suspend fun refreshPlaylists() {
+        playlistRepository.refresh()
+        // One that is kept on this phone may have changed.
+        offlineDownloads.resume()
+      }
       override val syncProgress: Flow<SyncProgress> = syncEngine.progress
       // Every identity after the first one this source sees: the first is the account `init`
       // already syncs for. A sign-out's null is skipped -- there is nothing to sync then.
@@ -134,7 +156,10 @@ class LibraryViewModel(
   private val query = MutableStateFlow("")
   private val shuffleResult = MutableStateFlow<ShuffleResult?>(null)
   private val notice = MutableStateFlow<LibraryNotice>(LibraryNotice.Idle)
-  private val searchAlbums = MutableStateFlow<List<Album>>(emptyList())
+
+  /** The search the screen is showing, or null while it shows the library. See [search]. */
+  private val answer = MutableStateFlow<SearchAnswer?>(null)
+  private var searching: Job? = null
 
   /**
    * [notice] with a running sync's progress kept current from the engine.
@@ -172,43 +197,95 @@ class LibraryViewModel(
       source.selectedLibraryId,
       query,
       albums,
-      combine(searchAlbums, shuffleResult, syncingNotice) { results, shuffled, currentNotice ->
-        Triple(results, shuffled, currentNotice)
-      },
+      combine(answer, shuffleResult, syncingNotice, ::Triple),
     ) { libraries, selected, currentQuery, currentAlbums, extras ->
       libraryContent(
         libraries = libraries,
         selectedLibraryId = selected,
         query = currentQuery,
         albums = currentAlbums,
-        searchAlbums = extras.first,
+        search = extras.first,
         shuffle = extras.second,
         notice = extras.third,
       )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), LibraryUiState.Loading)
 
+  /** The library [answer] and [shuffleResult] are from, or null before one is known. */
+  private var shownLibrary: Int? = null
+
   init {
     refresh()
-    viewModelScope.launch { source.signIns.collect { refresh() } }
+    // The selection is shared with the folders and the playlists, so it also changes while this
+    // screen is away, and what was found here is then from the library before.
+    source.selectedLibraryId.onEach { id ->
+      when (shownLibrary) {
+        id -> Unit
+        // The first one to be known. What was typed until now has had nothing to look in.
+        null -> {
+          shownLibrary = id
+          search(query.value)
+        }
+        else -> show(id)
+      }
+    }.launchIn(viewModelScope)
+    source.signIns.onEach {
+      // What was typed, found and drawn for the account before is not this one's.
+      shuffleResult.value = null
+      search("")
+      refresh()
+    }.launchIn(viewModelScope)
   }
 
   fun selectLibrary(id: Int) {
     source.selectLibrary(id)
-    // A shuffle belongs to the library it was drawn from; carrying it across a switch would show
-    // music tracks under the audiobook tab, which is precisely the confusion this app removes.
-    shuffleResult.value = null
-    query.value = ""
-    searchAlbums.value = emptyList()
+    show(id)
   }
 
+  /**
+   * Starts [id]'s library afresh. A shuffle belongs to the library it was drawn from; carrying it
+   * across a switch would show music tracks under the audiobook tab, which is precisely the
+   * confusion this app removes.
+   */
+  private fun show(id: Int?) {
+    shownLibrary = id
+    shuffleResult.value = null
+    search("")
+  }
+
+  /**
+   * Searches for what is now in the search box, once the typing pauses.
+   *
+   * **The search before this one is cancelled**, so the answer on the screen is always to the
+   * newest query that has one: left running, the slow query for "a" could finish after the quick
+   * one for "abba" and replace its results. The text itself is on the screen at once either way.
+   */
   fun search(newQuery: String) {
     query.value = newQuery
-    viewModelScope.launch {
-      val id = currentLibraryId() ?: return@launch
-      searchAlbums.value =
-        if (newQuery.isBlank()) emptyList()
-        else source.search(id, newQuery, SEARCH_LIMIT).albums
+    searching?.cancel()
+    if (newQuery.isBlank()) {
+      answer.value = null
+      return
     }
+    searching = viewModelScope.launch {
+      delay(SEARCH_DEBOUNCE_MILLIS)
+      val id = currentLibraryId() ?: return@launch
+      answer.value = SearchAnswer(newQuery, source.search(id, newQuery, SEARCH_LIMIT), artist = null)
+    }
+  }
+
+  /** Shows a found artist's albums in place of the results they were found in. */
+  fun openArtist(artist: Artist) {
+    val from = answer.value ?: return
+    viewModelScope.launch {
+      val albums = source.albumsByArtist(artist.libraryId, artist.id)
+      // Only over the results the artist was tapped in: a newer answer is what is wanted by now.
+      answer.compareAndSet(from, from.copy(artist = ArtistAlbums(artist, albums)))
+    }
+  }
+
+  /** Back to the results the artist was found in. */
+  fun closeArtist() {
+    answer.update { it?.copy(artist = null) }
   }
 
   /**
@@ -251,7 +328,8 @@ class LibraryViewModel(
       // `Preparing`, not a guess: nothing countable exists until the engine has answered, and
       // `syncingNotice` replaces this the moment it does.
       notice.value = LibraryNotice.Syncing(SyncProgress.Preparing)
-      notice.value = when (val state = source.syncIfStale()) {
+      val state = source.syncIfStale()
+      notice.value = when (state) {
         SyncState.UpToDate -> LibraryNotice.Idle
         // A library the server would not let this account read was skipped and the rest synced.
         // Said, because otherwise that library's chip simply stays empty with no reason given.
@@ -263,6 +341,14 @@ class LibraryViewModel(
         // certificate and a blocked cleartext request all reading as "could not reach the server".
         is SyncState.Failed -> LibraryNotice.Failed(SyncFailure.of(state.cause))
       }
+      // Asked again, because the answer on the screen is from before. The first sync is when it
+      // matters: a search during it finds nothing and went on saying so afterwards. An artist that
+      // was opened from the answer stays open.
+      if (state is SyncState.Synced && answer.value?.artist == null) search(query.value)
+      // After the notice, so nobody waits for it, and its failure is not reported: this screen did
+      // not promise playlists, and theirs asks again and says what went wrong. Also when the
+      // library was up to date -- editing a playlist is not a scan and moves nothing the sync reads.
+      if (state !is SyncState.Failed) runCatching { source.refreshPlaylists() }
     }
   }
 
@@ -304,6 +390,30 @@ class LibraryViewModel(
     shuffledAt(index)?.let { song -> viewModelScope.launch { source.playNext(listOf(song)) } }
   }
 
+  /**
+   * Plays the songs a search found, from the one that was tapped. See [playShuffled]; a chapter of
+   * a book is not played this way, see [bookOfFoundSong].
+   */
+  fun playFound(startIndex: Int) {
+    val songs = foundSongs()
+    if (startIndex in songs.indices) viewModelScope.launch { source.play(songs, startIndex) }
+  }
+
+  /** Adds the tapped found song to the end of the queue. See [enqueueShuffled]. */
+  fun enqueueFound(index: Int) {
+    foundSongs().getOrNull(index)?.let { song -> viewModelScope.launch { source.enqueue(listOf(song)) } }
+  }
+
+  /** Inserts the tapped found song directly after whatever is playing. See [enqueueShuffled]. */
+  fun playFoundNext(index: Int) {
+    foundSongs().getOrNull(index)?.let { song -> viewModelScope.launch { source.playNext(listOf(song)) } }
+  }
+
+  private fun foundSongs(): List<Song> {
+    val found = (uiState.value as? LibraryUiState.Content)?.found
+    return if (found == null) emptyList() else found.songs
+  }
+
   /** `orEmpty` and not a second `?.`: `Content.shuffled` is non-null, so `?.shuffled?.getOrNull(..)`
    *  emits a null check no input can take -- the branch that reddened three floors in this module. */
   private fun shuffledAt(index: Int): Song? =
@@ -319,5 +429,8 @@ class LibraryViewModel(
   private companion object {
     const val STOP_TIMEOUT_MILLIS = 5_000L
     const val SEARCH_LIMIT = 50
+
+    /** Shorter than a pause for thought, longer than the gap between two keys of one word. */
+    const val SEARCH_DEBOUNCE_MILLIS = 150L
   }
 }

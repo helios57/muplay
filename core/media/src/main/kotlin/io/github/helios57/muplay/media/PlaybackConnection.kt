@@ -18,13 +18,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelChildren
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -111,6 +112,14 @@ class PlaybackConnection @Inject constructor(
   private val _state = MutableStateFlow(PlaybackState.NOTHING_PLAYING)
   val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
+  private val _mediaId = MutableStateFlow<String?>(null)
+
+  /**
+   * The current item, for whoever wants to know when it changes and not where it is. Watching
+   * [state] for that keeps the position being read four times a second, screen off or not.
+   */
+  val mediaId: StateFlow<String?> = _mediaId.asStateFlow()
+
   private val _queue = MutableStateFlow(QueueSnapshot.EMPTY)
 
   /**
@@ -128,6 +137,13 @@ class PlaybackConnection @Inject constructor(
    * would be wrong the first time one of them touched it.
    */
   val queue: StateFlow<QueueSnapshot> = _queue.asStateFlow()
+
+  /**
+   * Whether [state] has a position that moves. On its own because the ticker reads it, and whoever
+   * collects [_state] counts among those watching it: the ticker used to keep itself awake, and
+   * [forget] always found somebody to reconnect for.
+   */
+  private val moving = MutableStateFlow(false)
 
   private var controllerFuture: ListenableFuture<MediaController>? = null
   private var controller: MediaController? = null
@@ -162,12 +178,10 @@ class PlaybackConnection @Inject constructor(
    * process died. [forget] drops it, and this reconnects whenever a screen is watching
    * [state], which on a fresh service is what brings the saved queue back (see `QueueStore`).
    */
-  private val reconnector = CoroutineScope(SupervisorJob() + mainDispatcher).launch {
-    _state.subscriptionCount
-      .map { it > 0 }
-      .distinctUntilChanged()
-      .collect { watched -> if (watched && connection == null) reconnect() }
-  }
+  private val reconnector = _state.subscriptionCount
+    .distinctUntilChangedBy { it > 0 }
+    .onEach { watching -> if (watching > 0 && connection == null) reconnect() }
+    .launchIn(CoroutineScope(SupervisorJob() + mainDispatcher))
 
   private val listener = object : Player.Listener {
     override fun onEvents(player: Player, events: Player.Events) {
@@ -233,15 +247,17 @@ class PlaybackConnection @Inject constructor(
   fun release() {
     scope.coroutineContext.cancelChildren()
     connection = null
-    controller?.removeListener(listener)
-    controller?.release()
+    val released = controller
+    // Cleared first: `release` answers with `onDisconnected`, and [forget] would take that for a
+    // session that went away and connect again.
     controller = null
+    released?.removeListener(listener)
+    released?.release()
     // Releases the controller whenever it arrives, including one still being built by an attempt
     // the line above just cancelled.
     controllerFuture?.let { MediaController.releaseFuture(it) }
     controllerFuture = null
-    _state.value = PlaybackState.NOTHING_PLAYING
-    _queue.value = QueueSnapshot.EMPTY
+    publishNothing()
   }
 
   /**
@@ -306,18 +322,7 @@ class PlaybackConnection @Inject constructor(
     return connected
   }
 
-  /**
-   * Samples [player] until this connection's scope is cancelled.
-   *
-   * Takes the controller as an argument rather than re-reading the field, and loops on `while
-   * (true)` rather than on `isActive`, for the same reason in both cases: each of the alternatives
-   * adds a branch that can never take its other arm. The field cannot be null while the ticker
-   * runs -- [release] cancels this coroutine *before* it clears the field -- and the loop never
-   * exits by its own condition, because `delay` is the cancellation point and throws out of the
-   * body rather than returning to the top. A null check that is never null and a condition that is
-   * never false are not safety; they are two uncoverable branches and a reader's false impression
-   * that either case was thought about.
-   */
+  /** The session went away under [lost]; see [reconnector]. */
   private fun forget(lost: MediaController) {
     if (controller !== lost) return
     ticker?.cancel()
@@ -326,8 +331,7 @@ class PlaybackConnection @Inject constructor(
     controller = null
     controllerFuture = null
     connection = null
-    _state.value = PlaybackState.NOTHING_PLAYING
-    _queue.value = QueueSnapshot.EMPTY
+    publishNothing()
     if (_state.subscriptionCount.value > 0) reconnect()
   }
 
@@ -335,13 +339,25 @@ class PlaybackConnection @Inject constructor(
     scope.launch { runCatching { controller() } }
   }
 
+  /**
+   * Samples [player] until this connection's scope is cancelled, **while it plays and a screen
+   * watches**. Nothing moves on a paused player, and what does change there arrives as an event;
+   * with the screen off nobody reads the position. This used to run four times a second for as long
+   * as the process lived.
+   *
+   * Takes the controller as an argument rather than re-reading the field: the field cannot be null
+   * while the ticker runs, because [release] cancels this coroutine *before* it clears the field.
+   */
   private fun startTicker(player: Player) {
-    ticker = scope.launch {
-      while (true) {
-        publish(player)
-        delay(POSITION_TICK_MS)
-      }
-    }
+    val watched = combine(moving, _state.subscriptionCount) { moving, watching -> moving && watching > 0 }
+    ticker = scope.launch { tickWhile(watched, POSITION_TICK_MS) { publish(player) } }
+  }
+
+  private fun publishNothing() {
+    _state.value = PlaybackState.NOTHING_PLAYING
+    _mediaId.value = null
+    _queue.value = QueueSnapshot.EMPTY
+    moving.value = false
   }
 
   /**
@@ -366,8 +382,9 @@ class PlaybackConnection @Inject constructor(
 
   private fun publish(player: Player) {
     val metadata = player.mediaMetadata
+    _mediaId.value = player.currentMediaItem?.mediaId
     _state.value = PlaybackState(
-      isPlaying = player.isPlaying,
+      isPlaying = player.isPlayingOrLoading(),
       isBuffering = player.playbackState == Player.STATE_BUFFERING,
       mediaId = player.currentMediaItem?.mediaId,
       title = metadata.title?.toString(),
@@ -405,7 +422,12 @@ class PlaybackConnection @Inject constructor(
       // calls `prepare()`, so every subscriber sees it whenever they arrive. `onEvents` already
       // fires for `EVENT_PLAYER_ERROR`, so no new listener is needed to publish it promptly.
       failure = PlaybackFailure.of(player.playerError?.errorCode),
+      repeat = Repeat.of(
+        mode = player.repeatMode,
+        supported = player.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE),
+      ),
     )
+    moving.value = _state.value.isPlaying
   }
 
   companion object {

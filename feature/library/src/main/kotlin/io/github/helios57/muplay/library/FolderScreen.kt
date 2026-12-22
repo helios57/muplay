@@ -158,13 +158,15 @@ internal fun FolderScreen(
             // Third and unlabelled, because it is the only one of the three that does not take
             // over playback -- and `canShuffle` already guarantees there is something beneath this
             // folder to queue, which is the same precondition the two buttons beside it need.
-            AddToQueueButton(
-              onPlayNext = onFolderPlayNext,
-              onAddToQueue = onFolderAddToQueue,
-              menuLabel = QUEUE_ALL_MENU_LABEL,
-              playNextLabel = PLAY_ALL_NEXT_LABEL,
-              addToQueueLabel = ADD_ALL_TO_QUEUE_LABEL,
-            )
+            if (uiState.canQueue) {
+              AddToQueueButton(
+                onPlayNext = onFolderPlayNext,
+                onAddToQueue = onFolderAddToQueue,
+                menuLabel = QUEUE_ALL_MENU_LABEL,
+                playNextLabel = PLAY_ALL_NEXT_LABEL,
+                addToQueueLabel = ADD_ALL_TO_QUEUE_LABEL,
+              )
+            }
           }
         }
       }
@@ -182,6 +184,7 @@ internal fun FolderScreen(
       itemsIndexed(uiState.tracks, key = { _, song -> "track:" + song.id }) { index, song ->
         FolderTrackRow(
           song = song,
+          canQueue = uiState.canQueue,
           onClick = { onTrackClick(index) },
           onPlayNext = { onTrackPlayNext(index) },
           onAddToQueue = { onTrackAddToQueue(index) },
@@ -241,6 +244,7 @@ private fun FolderRow(folder: FolderNode, onClick: () -> Unit) {
 @Composable
 private fun FolderTrackRow(
   song: Song,
+  canQueue: Boolean,
   onClick: () -> Unit,
   onPlayNext: () -> Unit,
   onAddToQueue: () -> Unit,
@@ -279,7 +283,7 @@ private fun FolderTrackRow(
         }
       }
     }
-    AddToQueueButton(onPlayNext = onPlayNext, onAddToQueue = onAddToQueue)
+    if (canQueue) AddToQueueButton(onPlayNext = onPlayNext, onAddToQueue = onAddToQueue)
   }
 }
 

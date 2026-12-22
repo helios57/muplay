@@ -9,11 +9,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.helios57.muplay.database.entity.SongEntity
 import io.github.helios57.muplay.model.Playlist
 import io.github.helios57.muplay.model.PlaylistWithSongs
+import io.github.helios57.muplay.model.ReplayGain
 import io.github.helios57.muplay.model.Song
 import io.github.helios57.muplay.model.SubsonicCredentials
+import io.github.helios57.muplay.network.SubsonicErrorException
 import io.github.helios57.muplay.network.SubsonicSourceFactory
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
@@ -21,18 +28,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * `PlaylistRepository.librariesOf`: which libraries each playlist draws from.
+ * The stored playlists, and what a refresh does to them.
  *
- * ### Why this has to exist at all
- *
- * `getPlaylists` ignores `musicFolderId` — measured twice against the CI Navidrome, most recently
- * with one playlist holding a music track and another holding an audiobook chapter, both of which
- * came back for both libraries. Neither the listing nor a `getPlaylist` entry names a library. So
- * "the playlists in this library" is not a question the server answers, and the only route is to
- * read each playlist's entries and look their ids up in the mirror.
- *
- * That costs one request per playlist, which is why half of these tests are about the cache rather
- * than about the answer.
+ * On the device tier because every promise here is about what is in the tables afterwards. Which
+ * playlists count as out of date is `PlaylistMapperTest`'s, on the fast tier.
  */
 @RunWith(AndroidJUnit4::class)
 class PlaylistRepositoryTest {
@@ -52,28 +51,21 @@ class PlaylistRepositoryTest {
 
     // Two libraries in the mirror, because a repository that answered "library 1" for everything
     // would pass every single-library test written against it.
-    db.browseDao().replaceLibraryContents(
-      libraryId = 1,
-      artists = emptyList(),
-      albums = emptyList(),
-      songs = listOf(songEntity("music-1", libraryId = 1), songEntity("music-2", libraryId = 1)),
-    )
-    db.browseDao().replaceLibraryContents(
-      libraryId = 2,
-      artists = emptyList(),
-      albums = emptyList(),
-      songs = listOf(songEntity("book-1", libraryId = 2)),
-    )
+    mirror(libraryId = 1, "music-1", "music-2")
+    mirror(libraryId = 2, "book-1")
 
     file = File(context.filesDir, "playlist-repository-test-${System.nanoTime()}.preferences_pb")
     dataStore = PreferenceDataStoreFactory.create { file }
     credentialStore = CredentialStore(dataStore)
     credentialStore.save(SubsonicCredentials("http://localhost:4533", "alice", "sesame"))
-    repository = PlaylistRepository(
-      browseDao = db.browseDao(),
-      sourceProvider = SubsonicSourceProvider(credentialStore, SubsonicSourceFactory { source }),
-    )
+    repository = newRepository()
   }
+
+  /** What a restarted app has: the same database and nothing in memory. */
+  private fun newRepository() = PlaylistRepository(
+    dao = db.playlistDao(),
+    sourceProvider = SubsonicSourceProvider(credentialStore, SubsonicSourceFactory { source }),
+  )
 
   @After
   fun tearDown() = runTest {
@@ -82,111 +74,199 @@ class PlaylistRepositoryTest {
     db.close()
   }
 
+  // ---- What is stored ---------------------------------------------------------------------------
+
   @Test
-  fun aPlaylistIsPlacedInTheLibrariesItsEntriesAreMirroredIn() = runTest {
-    server("music-only" to listOf("music-1", "music-2"), "book-only" to listOf("book-1"))
+  fun aRefreshedListAndItsSongsAreThereAfterARestartWithNoServer() = runTest {
+    // The reported defect: every visit used to wait for the server, list and songs alike.
+    server("zebra" to listOf("music-2", "music-1", "music-2"), "apple" to listOf("book-1"))
+    assertThat(repository.refresh()).isEqualTo(2)
 
-    val libraries = repository.librariesOf(source.getPlaylists())
+    source.failWith = IOException("no connection")
+    val restarted = newRepository()
 
-    assertThat(libraries["music-only"]).containsExactly(1)
-    assertThat(libraries["book-only"]).containsExactly(2)
+    // The server's order, not the alphabet's -- and a song that is in a playlist twice stays twice.
+    assertThat(restarted.observe().first().playlists.map { it.id }).containsExactly("zebra", "apple")
+    assertThat(songIds(restarted, "zebra")).containsExactly("music-2", "music-1", "music-2")
   }
 
   @Test
-  fun aPlaylistThatMixesLibrariesIsInBothOfThem() = runTest {
-    // The case that rules out "take the first entry's library and stamp the playlist with it",
-    // which is what `getPlaylist`'s own `musicFolderId` parameter invites.
-    server("mixed" to listOf("music-1", "book-1"))
-
-    assertThat(repository.librariesOf(source.getPlaylists())["mixed"])
-      .containsExactlyInAnyOrder(1, 2)
-  }
-
-  @Test
-  fun aPlaylistWhoseEntriesTheMirrorHasNeverSeenIsPlacedNowhereRatherThanGuessed() = runTest {
-    // Deliberately empty, not "library 1". An empty set is what the screen reads as "unknown", and
-    // an unknown playlist is shown under **every** library -- the same choice `playlist()` makes
-    // for an unmirrored entry, and for the same reason: hiding a playlist the server says exists
-    // is worse than showing one that may not belong here.
-    server("unsynced" to listOf("never-seen-1", "never-seen-2"))
-
-    assertThat(repository.librariesOf(source.getPlaylists())["unsynced"]).isEmpty()
-  }
-
-  @Test
-  fun anEmptyPlaylistIsPlacedNowhereAndCostsExactlyOneRequestEver() = runTest {
-    server("empty" to emptyList())
-
-    repository.librariesOf(source.getPlaylists())
-    val afterFirst = source.callLog.count { it.startsWith("getPlaylist(") }
-    repository.librariesOf(source.getPlaylists())
-
-    assertThat(repository.librariesOf(source.getPlaylists())["empty"]).isEmpty()
-    // An empty playlist is genuinely, permanently unknown-libraried, so its emptiness is a real
-    // answer and is cached. An empty answer for a playlist that *has* entries is not -- see below.
-    assertThat(source.callLog.count { it.startsWith("getPlaylist(") }).isEqualTo(afterFirst)
-  }
-
-  @Test
-  fun aSecondCallForAnUnchangedPlaylistAsksTheServerNothing() = runTest {
-    server("music-only" to listOf("music-1"))
-    val playlists = source.getPlaylists()
-    repository.librariesOf(playlists)
-    val afterFirst = source.callLog.count { it.startsWith("getPlaylist(") }
-
-    val again = repository.librariesOf(playlists)
-
-    assertThat(afterFirst).isOne()
-    assertThat(source.callLog.count { it.startsWith("getPlaylist(") }).isEqualTo(afterFirst)
-    assertThat(again["music-only"]).containsExactly(1)
-  }
-
-  @Test
-  fun anEditedPlaylistIsReReadRatherThanServedFromTheStaleAnswer() = runTest {
-    server("shifting" to listOf("music-1"))
-    repository.librariesOf(source.getPlaylists())
-
-    // Exactly what an edit looks like on the wire: same id, same name, a new `changed` stamp. The
-    // count and the duration are deliberately left alone here, because they are what a weaker
-    // cache key would have used and this test would then pass over a stale answer.
-    source.playlists["shifting"] = PlaylistWithSongs(
-      playlist = playlist("shifting", changed = "2026-09-08T21:00:00Z"),
-      songs = listOf(stub("book-1")),
+  fun aSongTheMirrorHasNeverSeenIsStillThereAndInTheLibraryBeingBrowsed() = runTest {
+    val fresh = stub("brand-new").copy(
+      title = "Brand New", artistName = "Somebody", albumName = "Just Out", durationSeconds = 211,
+      coverArtId = "cover", replayGain = ReplayGain(-6.5f, null, 0.9f),
     )
+    source.playlists["p"] = PlaylistWithSongs(playlist("p"), listOf(fresh, stub("book-1")))
+    repository.refresh()
 
-    assertThat(repository.librariesOf(source.getPlaylists())["shifting"]).containsExactly(2)
+    val songs = repository.observe("p", fallbackLibraryId = 1).first()!!.songs
+
+    assertThat(songs[0]).isEqualTo(fresh.copy(libraryId = 1))
+    // The mirror's own library wins for the one it knows, whatever is being browsed: that is what
+    // decides which player a chapter opens in.
+    assertThat(songs[1].libraryId).isEqualTo(2)
   }
 
   @Test
-  fun aPlaylistWhoseEntriesArriveLaterIsNotStuckOnItsEmptyAnswer() = runTest {
-    // The cache's one asymmetry, and it is the difference between a filter that heals and one that
-    // needs an app restart. "This playlist's entries are not in the mirror" is a statement about
-    // the *mirror*, which the next sync changes without touching the playlist's `changed` stamp --
-    // so it is an answer that must not be remembered.
-    server("later" to listOf("arrives-later"))
-    assertThat(repository.librariesOf(source.getPlaylists())["later"]).isEmpty()
+  fun aPlaylistWhoseSongsHaveNotBeenReadIsNotReportedAsEmpty() = runTest {
+    server("listed" to listOf("music-1"))
+    source.beforeCall = { if (it.startsWith("getPlaylist(")) throw IOException("dropped") }
+    repository.refresh()
 
+    assertThat(repository.observe().first().playlists.map { it.id }).containsExactly("listed")
+    assertThat(repository.observe("listed", 1).first()).isNull()
+  }
+
+  // ---- What a refresh asks for ------------------------------------------------------------------
+
+  @Test
+  fun aSecondRefreshReadsOnlyThePlaylistsTheServerHasStampedAnew() = runTest {
+    server("same" to listOf("music-1"), "edited" to listOf("music-1"))
+    repository.refresh()
+    source.callLog.clear()
+
+    // What an edit looks like on the wire: same name and same count, and a new `changed`.
+    source.playlists["edited"] =
+      PlaylistWithSongs(playlist("edited", changed = "2026-09-08T21:00:00Z"), listOf(stub("music-2")))
+    newRepository().refresh()
+
+    assertThat(source.callLog).containsExactly("getPlaylists()", "getPlaylist(edited)")
+    assertThat(songIds(repository, "edited")).containsExactly("music-2")
+    assertThat(songIds(repository, "same")).containsExactly("music-1")
+  }
+
+  @Test
+  fun aPlaylistDeletedOnTheServerIsForgottenWithItsSongs() = runTest {
+    server("stays" to listOf("music-1"), "goes" to listOf("music-2"))
+    repository.refresh()
+
+    source.playlists.remove("goes")
+    repository.refresh()
+
+    assertThat(repository.observe().first().playlists.map { it.id }).containsExactly("stays")
+    assertThat(repository.observe("goes", 1).first()).isNull()
+    assertThat(repository.observe().first().libraries).containsOnlyKeys("stays")
+  }
+
+  @Test
+  fun onePlaylistTheServerWillNotGiveCostsTheOthersNothingAndIsAskedForAgain() = runTest {
+    server("a" to listOf("music-1"), "b" to listOf("music-2"), "c" to listOf("book-1"))
+    source.beforeCall = { if (it == "getPlaylist(b)") throw IOException("dropped") }
+    repository.refresh()
+    assertThat(songIds(repository, "a")).containsExactly("music-1")
+    assertThat(songIds(repository, "c")).containsExactly("book-1")
+
+    source.beforeCall = null
+    source.callLog.clear()
+    repository.refresh()
+
+    assertThat(source.callLog).containsExactly("getPlaylists()", "getPlaylist(b)")
+    assertThat(songIds(repository, "b")).containsExactly("music-2")
+  }
+
+  @Test
+  fun aRefreshThatCannotReachTheServerThrowsAndLeavesTheStoredCopyAlone() = runTest {
+    server("p" to listOf("music-1"))
+    repository.refresh()
+    source.failWith = IOException("no connection")
+
+    val failure = runCatching { repository.refresh() }.exceptionOrNull()
+
+    assertThat(failure).isInstanceOf(IOException::class.java)
+    assertThat(songIds(repository, "p")).containsExactly("music-1")
+  }
+
+  @Test
+  fun refreshingOnePlaylistReadsItWhateverItsStampSaysAndKeepsItsPlace() = runTest {
+    // Whatever its stamp says, because a server-side smart playlist changes without being edited.
+    server("first" to listOf("music-1"), "second" to listOf("music-1"))
+    repository.refresh()
+    source.playlists["first"] =
+      PlaylistWithSongs(playlist("first", songCount = 2), listOf(stub("music-1"), stub("music-2")))
+    source.callLog.clear()
+
+    repository.refresh("first")
+
+    assertThat(source.callLog).containsExactly("getPlaylist(first)")
+    assertThat(songIds(repository, "first")).containsExactly("music-1", "music-2")
+    assertThat(repository.observe().first().playlists.map { it.id to it.songCount })
+      .containsExactly("first" to 2, "second" to 1)
+  }
+
+  @Test
+  fun aPlaylistTheServerSaysIsGoneIsForgottenWhenItIsOpened() = runTest {
+    server("gone" to listOf("music-1"))
+    repository.refresh()
+    source.failWith = SubsonicErrorException(70, "Playlist not found")
+
+    assertThat(runCatching { repository.refresh("gone") }.isFailure).isTrue
+
+    assertThat(repository.observe().first().playlists).isEmpty()
+    assertThat(repository.observe("gone", 1).first()).isNull()
+  }
+
+  // ---- Signing out ------------------------------------------------------------------------------
+
+  @Test
+  fun anAnswerThatArrivesAfterASignOutIsNotStored() = runTest {
+    server("theirs" to listOf("music-1"))
+    val listing = CompletableDeferred<Unit>()
+    source.gate = { call -> if (call == "getPlaylists()") listing.await() }
+    val refresh = async { repository.refresh() }
+    while (source.callLog.isEmpty()) yield()
+
+    repository.clear()
+    listing.complete(Unit)
+    refresh.await()
+
+    assertThat(repository.observe().first().playlists).isEmpty()
+    assertThat(db.playlistDao().all()).isEmpty()
+  }
+
+  // ---- Which library a playlist is in -----------------------------------------------------------
+
+  @Test
+  fun aPlaylistIsPlacedInEveryLibraryItHasASongIn() = runTest {
+    server(
+      "music-only" to listOf("music-1", "music-2"),
+      "book-only" to listOf("book-1"),
+      // Rules out "take the first song's library", which `getPlaylist`'s own parameter invites.
+      "mixed" to listOf("music-1", "book-1"),
+    )
+    repository.refresh()
+
+    assertThat(repository.observe().first().libraries).isEqualTo(
+      mapOf("music-only" to setOf(1), "book-only" to setOf(2), "mixed" to setOf(1, 2)),
+    )
+  }
+
+  @Test
+  fun aPlaylistOfUnknownSongsIsPlacedNowhereUntilASyncBringsThemWithNoRequest() = runTest {
+    // Not "library 1". Absent is what the screen reads as "unknown", and it shows an unknown
+    // playlist under every library rather than hiding one the server says exists.
+    server("later" to listOf("arrives-later"), "empty" to emptyList())
+    repository.refresh()
+    assertThat(repository.observe().first().libraries).isEmpty()
+    source.callLog.clear()
+
+    mirror(libraryId = 2, "book-1", "arrives-later")
+
+    assertThat(repository.observe().first().libraries).isEqualTo(mapOf("later" to setOf(2)))
+    assertThat(source.callLog).isEmpty()
+  }
+
+  // -----------------------------------------------------------------------------------------------
+
+  private suspend fun songIds(repository: PlaylistRepository, playlistId: String): List<String>? =
+    repository.observe(playlistId, fallbackLibraryId = 1).first()?.songs?.map { it.id }
+
+  private suspend fun mirror(libraryId: Int, vararg songIds: String) {
     db.browseDao().replaceLibraryContents(
-      libraryId = 2,
+      libraryId = libraryId,
       artists = emptyList(),
       albums = emptyList(),
-      songs = listOf(songEntity("arrives-later", libraryId = 2)),
+      songs = songIds.map { songEntity(it, libraryId) },
     )
-
-    assertThat(repository.librariesOf(source.getPlaylists())["later"]).containsExactly(2)
-  }
-
-  @Test
-  fun onePlaylistTheServerRefusesDoesNotCostTheOthersTheirAnswer() = runTest {
-    server("music-only" to listOf("music-1"))
-    // A playlist the listing knows about and `getPlaylist` will not return -- deleted in another
-    // client between the two calls, which is ordinary rather than exceptional on a live server.
-    val listed = source.getPlaylists() + playlist("vanished")
-
-    val libraries = repository.librariesOf(listed)
-
-    assertThat(libraries["music-only"]).containsExactly(1)
-    assertThat(libraries["vanished"]).isEmpty()
   }
 
   private fun server(vararg entries: Pair<String, List<String>>) {

@@ -28,6 +28,7 @@ import java.security.SecureRandom
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -499,11 +500,18 @@ class SubsonicClient(
     private fun normalizeBaseUrl(baseUrl: String): String =
       if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
 
+    /**
+     * One for every client. It owns the open connections, and Retrofit otherwise makes one per
+     * instance: each call from a repository then paid for a new TCP and TLS handshake.
+     */
+    private val http = OkHttpClient()
+
     private fun buildApi(baseUrl: String): SubsonicApi {
       val json = Json { ignoreUnknownKeys = true }
       val contentType = "application/json".toMediaType()
       val retrofit =
         Retrofit.Builder()
+          .client(http)
           .baseUrl(normalizeBaseUrl(baseUrl))
           .addConverterFactory(json.asConverterFactory(contentType))
           .build()

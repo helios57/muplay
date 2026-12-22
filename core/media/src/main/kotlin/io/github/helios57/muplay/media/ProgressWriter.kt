@@ -2,6 +2,7 @@ package io.github.helios57.muplay.media
 
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import io.github.helios57.muplay.database.dao.MediaProgressDao
@@ -13,8 +14,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -66,7 +65,7 @@ import kotlinx.coroutines.withContext
  * is the only thread a `Player` may be read from. That rule is why `gainDb` is a **parameter** of
  * [write] rather than something it reads: an earlier draft read `player.currentMediaItem` inside
  * the `withContext` below and two device tests failed with
- * `IllegalStateException: Player is accessed on the wrong thread`. The database work then runs on [Dispatchers.IO] under [writeLock], and both halves of that
+ * `IllegalStateException: Player is accessed on the wrong thread`. The database work then runs on [Dispatchers.IO] under [ProgressGate]'s lock, and both halves of that
  * matter:
  *
  *  * the **lock** makes the read-modify-write atomic against itself. Without it, a ticker that has
@@ -101,6 +100,8 @@ class ProgressWriter(
   private val dao: MediaProgressDao,
   private val clock: Clock,
   private val scope: CoroutineScope,
+  // Hilt's own in production. The default is for tests that change no book underneath the writer.
+  private val gate: ProgressGate = ProgressGate(),
 ) : Player.Listener {
 
   /**
@@ -109,7 +110,11 @@ class ProgressWriter(
    */
   private var player: Player = player
 
-  private val writeLock = Mutex()
+  /** Where the player stood when it was last looked at, and when that was. */
+  private data class Place(val mediaId: String, val positionMs: Long)
+
+  private var lastPlace: Place? = null
+  private var lastPlaceAtEpochMs: Long? = null
 
   private var ticker: Job? = null
 
@@ -118,10 +123,21 @@ class ProgressWriter(
     ticker = scope.launch {
       while (true) {
         delay(TICK_MS)
-        captureCurrent(finished = false)
+        // A paused player that has not moved has nothing to add, and stamping it anyway cost the
+        // listener twice: "last played" kept following the clock, so a book paused overnight with
+        // the app alive resumed without its rewind, and it stayed "most recent" while paused.
+        //
+        // Nor has a song: it starts from the beginning whatever its row says, and every one of
+        // these writes made the whole audiobook snapshot be read and built again, screen off or not.
+        if (isMusic(player.currentMediaItem)) continue
+        if (player.isPlaying || currentPlace() != lastPlace) captureCurrent(finished = false)
       }
     }
   }
+
+  /** What says so itself. An item that says nothing about its kind is written like a book. */
+  private fun isMusic(item: MediaItem?): Boolean =
+    item?.mediaMetadata?.mediaType == MediaMetadata.MEDIA_TYPE_MUSIC
 
   fun stop() {
     ticker?.cancel()
@@ -161,7 +177,7 @@ class ProgressWriter(
 
   // 2
   override fun onIsPlayingChanged(isPlaying: Boolean) {
-    if (!isPlaying) captureCurrent(finished = false)
+    if (isPlaying) releaseCurrent() else captureCurrent(finished = false)
   }
 
   // 3
@@ -183,12 +199,31 @@ class ProgressWriter(
     // exactly the same reason -- `player.currentMediaItem` already names the new one, and the row
     // being written belongs to the old.
     val gainDb = gainDbOf(leaving)
-    scope.launch { write(leaving.mediaId, oldPosition.positionMs, finished = false, gainDb) }
+    // One millisecond before now: the item being entered is stamped in the same turn, and the
+    // newest row is where a book resumes. A tie goes to the later file, so stepping *back* a file
+    // would have resumed in the one that was left.
+    val at = clock.millis() - 1
+    // The player underneath counts a re-issued transcode from where that stream begins, and so does
+    // this event: `MuPlayer` corrects what it is asked, not what it passes on.
+    val positionMs = oldPosition.positionMs + MediaItems.timeOffsetMsOf(leaving)
+    scope.launch { write(leaving.mediaId, positionMs, finished = false, gainDb, at) }
   }
 
   // 4
-  override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) =
-    captureCurrent(finished = false)
+  override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+    if (player.isPlaying) releaseCurrent()
+    // A queue set on a paused player is loaded, not listened to: the one the service restores on a
+    // cold start. Its position is already rewound, and writing that back made each cold start step
+    // the listener's place back by up to twenty seconds more.
+    val restored =
+      reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && !player.playWhenReady
+    if (restored) {
+      lastPlace = currentPlace()
+      lastPlaceAtEpochMs = null
+    } else {
+      captureCurrent(finished = false)
+    }
+  }
 
   // 5
   override fun onPlaybackStateChanged(playbackState: Int) {
@@ -205,9 +240,14 @@ class ProgressWriter(
    */
   fun flushBlocking() {
     val current = player.currentMediaItem ?: return
-    val positionMs = player.currentPosition
+    val place = Place(current.mediaId, player.currentPosition)
+    val unmoved = !player.isPlaying && place == lastPlace
+    // Unmoved is written again all the same, because the write [captureCurrent] launched may be
+    // about to be cancelled with [scope] -- but with the time of *that* look, not of this one. And
+    // a queue that was only ever restored has no such time and nothing to write.
+    val at = if (unmoved) lastPlaceAtEpochMs ?: return else clock.millis()
     val gainDb = gainDbOf(current)
-    runBlocking { write(current.mediaId, positionMs, finished = false, gainDb) }
+    runBlocking { write(place.mediaId, place.positionMs, finished = false, gainDb, at) }
   }
 
   /**
@@ -225,9 +265,15 @@ class ProgressWriter(
    * `null` means "the item carries no ReplayGain tag", not "zero decibels" -- see the fallback
    * chain below.
    */
-  suspend fun write(mediaId: String, positionMs: Long, finished: Boolean, gainDb: Float?) {
+  suspend fun write(
+    mediaId: String,
+    positionMs: Long,
+    finished: Boolean,
+    gainDb: Float?,
+    atEpochMs: Long = clock.millis(),
+  ) {
     withContext(Dispatchers.IO) {
-      writeLock.withLock {
+      gate.writing(mediaId) {
         val existing = dao.find(mediaId)
         dao.upsert(
           MediaProgressEntity(
@@ -243,7 +289,7 @@ class ProgressWriter(
               newPositionMs = positionMs.coerceAtLeast(0L),
               reachedTheEnd = finished,
             ),
-            lastPlayedAtEpochMs = clock.millis(),
+            lastPlayedAtEpochMs = atEpochMs,
             // Columns this class does not own the *meaning* of. `speed` and `skipSilence` are
             // the audiobook plan's and stay preserved-not-written.
             speed = existing?.speed ?: DEFAULT_SPEED,
@@ -294,8 +340,19 @@ class ProgressWriter(
   private fun captureCurrent(finished: Boolean) {
     val current = player.currentMediaItem ?: return
     val positionMs = player.currentPosition
+    val at = clock.millis()
+    lastPlace = Place(current.mediaId, positionMs)
+    lastPlaceAtEpochMs = at
     val gainDb = gainDbOf(current)
-    scope.launch { write(current.mediaId, positionMs, finished, gainDb) }
+    scope.launch { write(current.mediaId, positionMs, finished, gainDb, at) }
+  }
+
+  private fun currentPlace(): Place? =
+    player.currentMediaItem?.let { Place(it.mediaId, player.currentPosition) }
+
+  /** The item is being heard, so its place is worth recording again. See [ProgressGate]. */
+  private fun releaseCurrent() {
+    player.currentMediaItem?.let { gate.release(it.mediaId) }
   }
 
   companion object {

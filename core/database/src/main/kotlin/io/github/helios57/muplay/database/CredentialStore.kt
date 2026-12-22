@@ -8,8 +8,10 @@ import io.github.helios57.muplay.model.SubsonicCredentials
 import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 /**
@@ -41,8 +43,24 @@ class CredentialStore @Inject constructor(
   private val dataStore: DataStore<Preferences>,
 ) {
 
-  /** Emits the stored credentials, or `null` when nothing is stored or the blob cannot be opened. */
-  val credentials: Flow<SubsonicCredentials?> = dataStore.data.map(::read)
+  /**
+   * Emits the stored credentials, or `null` when nothing is stored or the blob cannot be opened.
+   *
+   * On `Dispatchers.IO`: opening the password is a call into the Keystore's own process, and
+   * several collectors are on the main thread.
+   */
+  val credentials: Flow<SubsonicCredentials?> = dataStore.data.map(::read).flowOn(Dispatchers.IO)
+
+  /** What [sealed] opened to, for as long as the same three values are the ones stored. */
+  private class Opened(val sealed: String, val credentials: SubsonicCredentials)
+
+  /**
+   * Every cover on the screen and every row of a list in the car asks for the credentials, and
+   * opening the password is a call into another process each time. Holding it adds no copy: the
+   * client built from it has it in memory for as long as somebody is signed in.
+   */
+  @Volatile
+  private var opened: Opened? = null
 
   suspend fun save(credentials: SubsonicCredentials) {
     val sealed = KeystoreCipher.seal(KeystoreKeys.getOrCreate(KEY_ALIAS), credentials.password)
@@ -62,6 +80,7 @@ class CredentialStore @Inject constructor(
    */
   suspend fun clear() {
     dataStore.edit { it.clear() }
+    opened = null
     KeystoreKeys.delete(KEY_ALIAS)
   }
 
@@ -69,6 +88,11 @@ class CredentialStore @Inject constructor(
     val baseUrl = preferences[BASE_URL] ?: return null
     val username = preferences[USERNAME] ?: return null
     val sealed = preferences[SEALED_PASSWORD] ?: return null
+    opened?.let {
+      if (it.sealed == sealed && it.credentials.baseUrl == baseUrl && it.credentials.username == username) {
+        return it.credentials
+      }
+    }
     val key = KeystoreKeys.find(KEY_ALIAS) ?: return null
     // A blob that will not open is indistinguishable, to a caller, from nothing being stored:
     // both mean "you have to log in again". Surfacing a GeneralSecurityException from a Flow
@@ -76,6 +100,7 @@ class CredentialStore @Inject constructor(
     return runCatching { KeystoreCipher.open(key, Base64.getDecoder().decode(sealed)) }
       .map { password -> SubsonicCredentials(baseUrl, username, password) }
       .getOrNull()
+      ?.also { opened = Opened(sealed, it) }
   }
 
   companion object {

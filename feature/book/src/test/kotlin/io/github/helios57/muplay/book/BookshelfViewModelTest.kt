@@ -1,6 +1,7 @@
 package io.github.helios57.muplay.book
 
 import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.ShelfSort
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -40,7 +41,19 @@ class BookshelfViewModelTest {
     val calls = mutableListOf<String>()
     val shelf = MutableStateFlow<List<BookSummary>>(emptyList())
 
+    val speedsByBook = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val storedSort = MutableStateFlow(ShelfSort.RECENT)
+
     override fun bookshelf(): Flow<List<BookSummary>> = shelf
+
+    override fun speeds(): Flow<Map<String, Float>> = speedsByBook
+
+    override fun sort(): Flow<ShelfSort> = storedSort
+
+    override suspend fun setSort(sort: ShelfSort) {
+      calls += "setSort($sort)"
+      storedSort.value = sort
+    }
 
     override suspend fun resume(bookId: String) {
       calls += "resume($bookId)"
@@ -65,7 +78,7 @@ class BookshelfViewModelTest {
    * collector -- the same reason every other view-model test in this codebase has a `warm`.
    */
   private fun TestScope.warm(source: BookshelfSource): BookshelfViewModel {
-    val viewModel = BookshelfViewModel(source)
+    val viewModel = BookshelfViewModel(source, dispatcher)
     backgroundScope.launch { viewModel.uiState.collect {} }
     return viewModel
   }
@@ -75,7 +88,7 @@ class BookshelfViewModelTest {
     // The initial value, and the one assertion that would go unnoticed if it were wrong: an empty
     // shelf and an un-loaded shelf render different screens, and getting this backwards tells
     // every listener they have no audiobooks for as long as the first Room query takes.
-    val viewModel = BookshelfViewModel(FakeBookshelfSource())
+    val viewModel = BookshelfViewModel(FakeBookshelfSource(), dispatcher)
 
     assertThat(viewModel.uiState.value).isEqualTo(BookshelfUiState.Loading)
   }
@@ -85,12 +98,60 @@ class BookshelfViewModelTest {
     val source = FakeBookshelfSource()
     val viewModel = warm(source)
 
+    source.shelf.value = listOf(book("zed", started = false), book("alpha", started = false))
+    advanceUntilIdle()
+
+    assertThat(viewModel.rest()).containsExactly("zed", "alpha")
+  }
+
+  @Test
+  fun `a chosen order is stored, and the shelf follows what is stored`() = runTest(dispatcher) {
+    val source = FakeBookshelfSource()
+    val viewModel = warm(source)
+    source.shelf.value = listOf(book("zed", started = false), book("alpha", started = false))
+    advanceUntilIdle()
+
+    viewModel.setSort(ShelfSort.TITLE)
+    advanceUntilIdle()
+
+    assertThat(source.calls).containsExactly("setSort(TITLE)")
+    assertThat(viewModel.rest()).containsExactly("alpha", "zed")
+  }
+
+  @Test
+  fun `a filter narrows the shelf until it is taken off again`() = runTest(dispatcher) {
+    val source = FakeBookshelfSource()
+    val viewModel = warm(source)
     source.shelf.value = listOf(book("zed", started = true), book("alpha", started = false))
     advanceUntilIdle()
 
-    val content = viewModel.uiState.value as BookshelfUiState.Content
-    assertThat(content.books.map { it.bookId }).containsExactly("zed", "alpha")
+    viewModel.setFilter(ShelfFilter.IN_PROGRESS)
+    advanceUntilIdle()
+    assertThat(viewModel.rest()).containsExactly("zed")
+
+    viewModel.setFilter(ShelfFilter.ALL)
+    advanceUntilIdle()
+    assertThat(viewModel.rest()).containsExactly("alpha")
   }
+
+  @Test
+  fun `a speed changed in the player changes what the shelf says is left`() = runTest(dispatcher) {
+    val source = FakeBookshelfSource()
+    val viewModel = warm(source)
+    source.shelf.value =
+      listOf(book("zed", started = true).copy(durationMs = 7_200_000L, positionMs = 1L))
+    advanceUntilIdle()
+    assertThat(viewModel.content().continueListening.single().remainingLabel)
+      .isEqualTo("1 h 59 m left")
+
+    source.speedsByBook.value = mapOf("zed" to 2f)
+    advanceUntilIdle()
+    assertThat(viewModel.content().continueListening.single().remainingLabel).isEqualTo("59 m left")
+  }
+
+  private fun BookshelfViewModel.content() = uiState.value as BookshelfUiState.Content
+
+  private fun BookshelfViewModel.rest() = content().rest.map { it.book.bookId }
 
   @Test
   fun `a shelf that empties again says so`() = runTest(dispatcher) {

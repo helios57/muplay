@@ -148,6 +148,54 @@ class SetupViewModelTest {
   }
 
   @Test
+  fun `a username a keyboard added a space to is stored without it`() = runTest(dispatcher) {
+    val viewModel = viewModel(StubSource({ serverInfo() }))
+
+    viewModel.connect("https://music.example.com", " alice ", " a password may start with a space")
+    dispatcher.scheduler.advanceUntilIdle()
+
+    assertThat(credentials.saved?.username).isEqualTo("alice")
+    assertThat(credentials.saved?.password).isEqualTo(" a password may start with a space")
+  }
+
+  @Test
+  fun `signed in with a library the server added since asks only for its tag`() = runTest(dispatcher) {
+    // The app opens here when a library has no tag yet. Asking for the server, the name and the
+    // password again would be a sign-in form for somebody who is signed in.
+    credentials.stored.value = true
+    libraries.reported = listOf(
+      MusicLibrary(1, "Music", LibraryRole.UNASSIGNED),
+      MusicLibrary(7, "New", LibraryRole.UNASSIGNED),
+    )
+    libraries.roles[1] = LibraryRole.MUSIC
+    val viewModel = viewModel(StubSource({ error("the server is not needed for this") }))
+    dispatcher.scheduler.advanceUntilIdle()
+
+    val state = viewModel.uiState.value as SetupUiState.Tagging
+    assertThat(state.serverInfo).isNull()
+    assertThat(state.libraries.map { it.name }).containsExactly("Music", "New")
+    assertThat(state.canContinue).isFalse
+
+    viewModel.setRole(7, LibraryRole.AUDIOBOOKS)
+    dispatcher.scheduler.advanceUntilIdle()
+    assertThat((viewModel.uiState.value as SetupUiState.Tagging).canContinue).isTrue
+
+    viewModel.continueToLibrary()
+    dispatcher.scheduler.advanceUntilIdle()
+    assertThat(viewModel.uiState.value).isEqualTo(SetupUiState.Ready)
+  }
+
+  @Test
+  fun `signed in but without a single library asks for the server again`() = runTest(dispatcher) {
+    // The first run that lost its connection between the two steps. There is nothing to tag.
+    credentials.stored.value = true
+    val viewModel = viewModel(StubSource({ serverInfo() }))
+    dispatcher.scheduler.advanceUntilIdle()
+
+    assertThat(viewModel.uiState.value).isEqualTo(SetupUiState.Idle)
+  }
+
+  @Test
   fun `a successful connect saves the credentials and lists the libraries for tagging`() =
     runTest(dispatcher) {
       libraries.reported = listOf(
@@ -162,7 +210,7 @@ class SetupViewModelTest {
         assertThat(awaitItem()).isEqualTo(SetupUiState.Connecting)
 
         val tagging = awaitItem() as SetupUiState.Tagging
-        assertThat(tagging.serverInfo.type).isEqualTo("navidrome")
+        assertThat(tagging.serverInfo?.type).isEqualTo("navidrome")
         // Full equality, not just `.type`: SetupScreen renders serverVersion too
         // ("Connected to ${type} ${serverVersion}"), and a mutant that kept `.type` correct while
         // corrupting any other ServerInfo field previously passed every test.

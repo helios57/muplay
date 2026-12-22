@@ -82,7 +82,7 @@ class CastButtonTest {
     val viewModel = CastViewModel(CastPickerFakes.FakeDiscovery(), control)
     composeRule.setContent { CastButton(onClick = {}, viewModel = viewModel) }
 
-    control.emit(CastSessionState.Playing("Küche"))
+    control.emit(CastSessionState.Playing("Küche", "uuid:a"))
 
     composeRule.waitUntil(WAIT_MILLIS) {
       composeRule

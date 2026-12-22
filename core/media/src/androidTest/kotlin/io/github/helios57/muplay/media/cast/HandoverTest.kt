@@ -3,6 +3,7 @@ package io.github.helios57.muplay.media.cast
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -19,6 +20,7 @@ import io.github.helios57.muplay.cast.proxy.MediaProxyServer
 import io.github.helios57.muplay.cast.proxy.OkHttpProxyUpstream
 import io.github.helios57.muplay.cast.proxy.ProxyRegistry
 import io.github.helios57.muplay.cast.route.CastRouter
+import io.github.helios57.muplay.cast.session.CastRepeat
 import io.github.helios57.muplay.cast.session.CastSessionState
 import io.github.helios57.muplay.cast.soap.SoapClient
 import io.github.helios57.muplay.cast.soap.UpnpTime
@@ -36,6 +38,8 @@ import io.github.helios57.muplay.media.NavidromeLoadErrorHandlingPolicy
 import io.github.helios57.muplay.media.PlaybackOutputSwitch
 import io.github.helios57.muplay.media.ProgressWriter
 import io.github.helios57.muplay.media.RealTrackBytes
+import io.github.helios57.muplay.media.SmartRewind
+import io.github.helios57.muplay.media.TranscodeOffsetSupport
 import io.github.helios57.muplay.media.fixedSubsonicSourceProvider
 import io.github.helios57.muplay.media.ResumePolicy
 import io.github.helios57.muplay.media.ResumeTarget
@@ -47,6 +51,9 @@ import io.github.helios57.muplay.network.SubsonicClient
 import java.io.File
 import java.net.InetAddress
 import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.concurrent.Executor
 import javax.inject.Provider
 import kotlinx.coroutines.CoroutineScope
@@ -119,6 +126,8 @@ class HandoverTest {
   private lateinit var localPlayer: MuPlayer
   private lateinit var writer: ProgressWriter
   private lateinit var manager: CastSessionManager
+  private lateinit var transcodeSeek: TranscodeOffsetSupport
+  private val clock = ShiftedClock()
 
   private lateinit var songs: List<Song>
   private lateinit var items: List<MediaItem>
@@ -183,7 +192,11 @@ class HandoverTest {
     if (::manager.isInitialized) runCatching { onMain { session?.release() } }
     if (::writer.isInitialized) runCatching { onMain { writer.stop() } }
     if (::localPlayer.isInitialized) runCatching { onMain { localPlayer.release() } }
-    if (::manager.isInitialized) runCatching { onMain { manager.castPlayer?.release() } }
+    // As the service does. Without the second line a cast this test left running keeps the phone
+    // awake into the next one, until the garbage collector finds the lock.
+    if (::manager.isInitialized) {
+      runCatching { onMain { manager.castPlayer?.release(); manager.onServiceDestroyed() } }
+    }
     if (::castScope.isInitialized) castScope.cancel()
     if (::writerScope.isInitialized) writerScope.cancel()
     if (::fake.isInitialized) runCatching { fake.close() }
@@ -225,6 +238,47 @@ class HandoverTest {
     // ...and the same track, identified the way the handover identifies it -- by media id, off the
     // DIDL document the renderer actually received.
     assertThat(lastSetUriMetadata()).contains(songs[1].id)
+  }
+
+  /** The phone's own item for it starts at the seek; the position it comes with does not. */
+  @Test
+  fun aTranscodeThatWasSeekedReachesTheSpeakerAsTheWholeTrack() {
+    val song = runBlocking { RealTrackBytes.opusTrack() }
+    val source = RealTrackBytes.source()
+    val format = StreamFormat.forSuffix(song.suffix, TRANSCODE_KBPS)
+    val whole = MediaItems.of(song, source.streamUrl(song.id, format), artworkId = null, isAudiobook = false, format = format)
+    runBlocking { transcodeSeek.refresh() }
+    val seeked = transcodeSeek.reissue(whole, SEEKED_TO_S)
+    check(MediaItems.timeOffsetMsOf(seeked) == SEEKED_TO_S * 1_000L) { "the item was not re-issued" }
+    onMain { localPlayer.setMediaItem(seeked) }
+
+    castNow()
+
+    val onSpeaker = onMain { switch.current()!!.getMediaItemAt(0) }
+    assertThat(onSpeaker.mediaId).isEqualTo(song.id)
+    assertThat(MediaItems.timeOffsetMsOf(onSpeaker)).isZero
+    assertThat(onSpeaker.localConfiguration!!.uri.getQueryParameter("timeOffset")).isIn(null, "0")
+    assertThat(onSpeaker.localConfiguration!!.customCacheKey).isEqualTo(song.id)
+  }
+
+  @Test
+  fun repeatGoesToTheSpeakerAndComesBackAsItWasLeftThere() {
+    playLocallyThenSeekTo(startIndex = 0, positionMs = EARLY_HANDOFF_MS)
+    onMain { localPlayer.repeatMode = Player.REPEAT_MODE_ALL }
+
+    castNow()
+    awaitCondition("the speaker's session to repeat the queue") {
+      manager.castPlayer?.playback?.repeat == CastRepeat.ALL
+    }
+    assertThat(onMain { switch.current()!!.repeatMode }).isEqualTo(Player.REPEAT_MODE_ALL)
+
+    onMain { switch.current()!!.repeatMode = Player.REPEAT_MODE_ONE }
+    awaitCondition("the speaker's session to repeat the track") {
+      manager.castPlayer?.playback?.repeat == CastRepeat.ONE
+    }
+    stopCastingNow()
+
+    assertThat(onMain { localPlayer.repeatMode }).isEqualTo(Player.REPEAT_MODE_ONE)
   }
 
   @Test
@@ -304,8 +358,7 @@ class HandoverTest {
     playLocallyThenSeekTo(startIndex = 0, positionMs = EARLY_HANDOFF_MS)
     castNow()
     assertThat(switch.current()).isNotSameAs(localPlayer)
-    awaitLoadSettled()
-    fake.advance(REMOTE_ADVANCE_MS)
+    playForAWhileOnTheSpeaker()
     awaitCondition("the poll to report the renderer's own position") {
       (manager.castPlayer?.playback?.positionMs ?: 0L) >= EARLY_HANDOFF_MS + REMOTE_ADVANCE_MS - 1_500L
     }
@@ -317,6 +370,28 @@ class HandoverTest {
     // The local player is still parked where the handover left it, so this number could not have
     // come from it.
     assertThat(onMain { localPlayer.currentPosition }).isLessThan(EARLY_HANDOFF_MS + 2_000L)
+  }
+
+  @Test
+  fun aBookPausedForLongOnASpeakerWindsBackABitWhenItGoesOn() {
+    playLocallyThenSeekTo(startIndex = 0, positionMs = EARLY_HANDOFF_MS)
+    castNow()
+    playForAWhileOnTheSpeaker()
+    awaitCondition("the poll to report the renderer's own position") {
+      (manager.castPlayer?.playback?.positionMs ?: 0L) >= EARLY_HANDOFF_MS + REMOTE_ADVANCE_MS - 1_500L
+    }
+    onMain { switch.current()!!.pause() }
+    awaitCondition("the speaker to pause") { fake.currentTransportState() == "PAUSED_PLAYBACK" }
+    val pausedAt = onMain { switch.current()!!.currentPosition }
+    val seeks = seekCount()
+
+    clock.shiftMs += SmartRewind.AWAY_SHORT_MS
+    onMain { switch.current()!!.play() }
+
+    awaitCondition("the speaker to be wound back") { seekCount() == seeks + 1 }
+    val expected = pausedAt - SmartRewind.REWIND_MEDIUM_MS
+    assertThat(lastSeekTargetMs()).isBetween(expected - SEEK_TOLERANCE_MS, expected + SEEK_TOLERANCE_MS)
+    awaitCondition("the speaker to go on") { fake.currentTransportState() == "PLAYING" }
   }
 
   // ---- the one-shot target --------------------------------------------------------------------
@@ -364,8 +439,7 @@ class HandoverTest {
     val played = playLocallyThenSeekTo(startIndex = 0, positionMs = EARLY_HANDOFF_MS)
     castNow()
     assertThat(switch.current()).isNotSameAs(localPlayer)
-    awaitLoadSettled()
-    fake.advance(REMOTE_ADVANCE_MS)
+    playForAWhileOnTheSpeaker()
     val expected = EARLY_HANDOFF_MS + REMOTE_ADVANCE_MS
     awaitCondition("the renderer's own position to be polled") {
       (manager.castPlayer?.playback?.positionMs ?: 0L) >= expected - 1_500L
@@ -391,8 +465,7 @@ class HandoverTest {
     playLocallyThenSeekTo(startIndex = 0, positionMs = EARLY_HANDOFF_MS)
     castNow()
     assertThat(switch.current()).isNotSameAs(localPlayer)
-    awaitLoadSettled()
-    fake.advance(REMOTE_ADVANCE_MS)
+    playForAWhileOnTheSpeaker()
     val expected = EARLY_HANDOFF_MS + REMOTE_ADVANCE_MS
     awaitCondition("the renderer's own position to be polled") {
       (manager.castPlayer?.playback?.positionMs ?: 0L) >= expected - 1_500L
@@ -444,6 +517,163 @@ class HandoverTest {
   }
 
   @Test
+  fun choosingAnotherSpeakerMovesPlaybackAndSilencesTheFirst() {
+    playLocallyThenSeekTo(startIndex = 1, positionMs = HANDOFF_MS)
+    onMain { localPlayer.play() }
+    castNow()
+    awaitCondition("the first speaker to play") { fake.currentTransportState() == "PLAYING" }
+    awaitCondition("the session to say so") { manager.state.value is CastSessionState.Playing }
+    val first = fake
+    startRenderer(FakeRenderer.Strictness(), FakeRenderer.Identity(udn = "uuid:another-speaker"))
+
+    try {
+      castNow()
+
+      awaitCondition("the second speaker to play") { fake.currentTransportState() == "PLAYING" }
+      awaitCondition("the first speaker to stop") { first.currentTransportState() == "STOPPED" }
+      assertThat(lastSeekTargetMs()).isBetween(HANDOFF_MS - SEEK_TOLERANCE_MS, HANDOFF_MS + SEEK_TOLERANCE_MS)
+      // And the first one's last word is not taken for the second one's.
+      first.close()
+      Thread.sleep(SEVERAL_POLLS_MS)
+      assertThat(manager.state.value).isEqualTo(CastSessionState.Playing(device.friendlyName, device.udn))
+    } finally {
+      first.close()
+    }
+  }
+
+  @Test
+  fun castingToTheSameSpeakerAgainRightAfterStoppingPlays() {
+    // The first cast's `Stop` is still on its way when the second one starts, and it must not land
+    // after the second one's `Play`.
+    playLocallyThenSeekTo(startIndex = 1, positionMs = HANDOFF_MS)
+    onMain { localPlayer.play() }
+    castNow()
+    awaitCondition("the speaker to play") { fake.currentTransportState() == "PLAYING" }
+
+    stopCastingNow()
+    castNow()
+
+    awaitCondition("the speaker to play again") {
+      soapActions().count { it == "SetAVTransportURI" } == 2 && fake.currentTransportState() == "PLAYING"
+    }
+    Thread.sleep(SEVERAL_POLLS_MS)
+    assertThat(fake.currentTransportState()).isEqualTo("PLAYING")
+    assertThat(manager.state.value).isInstanceOf(CastSessionState.Playing::class.java)
+  }
+
+  @Test
+  fun aSpeakerThatIsSlowToStopIsWaitedForBeforeItIsGivenTheNextCast() {
+    playLocallyThenSeekTo(startIndex = 1, positionMs = HANDOFF_MS)
+    onMain { localPlayer.play() }
+    castNow()
+    awaitCondition("the speaker to play") { fake.currentTransportState() == "PLAYING" }
+    awaitLoadSettled()
+    fake.delayNext("Stop", SLOW_STOP_MS)
+
+    stopCastingNow()
+    castNow()
+
+    awaitTheSecondCastToPlayOn()
+  }
+
+  @Test
+  fun aCastThatIsLeftBeforeTheSpeakerFetchedAnythingDoesNotSilenceTheNextOne() {
+    // The first session is still waiting for the speaker to fetch from this phone, which it will
+    // not do any more. Its `Stop` came when that wait ran out, into the middle of the second cast.
+    playLocallyThenSeekTo(startIndex = 1, positionMs = HANDOFF_MS)
+    onMain { localPlayer.play() }
+    fake.fetchesMedia = false
+    castNow()
+    awaitCondition("the speaker to be told to play") { "Play" in soapActions() }
+
+    stopCastingNow()
+    fake.fetchesMedia = true
+    castNow()
+
+    awaitTheSecondCastToPlayOn()
+  }
+
+  /** Long enough for a `Stop` that was meant for the first cast to have arrived. */
+  private fun awaitTheSecondCastToPlayOn() {
+    awaitCondition("the speaker to play again") {
+      soapActions().count { it == "SetAVTransportURI" } == 2 && fake.currentTransportState() == "PLAYING"
+    }
+    Thread.sleep(CastRouter.DEFAULT_PROOF_TIMEOUT_MS)
+    assertThat(fake.currentTransportState()).isEqualTo("PLAYING")
+    assertThat(manager.state.value).isInstanceOf(CastSessionState.Playing::class.java)
+    assertThat(soapActions().count { it == "Stop" }).describedAs("only the first cast is stopped").isEqualTo(1)
+  }
+
+  @Test
+  fun choosingTheSpeakerThatIsAlreadyPlayingChangesNothing() {
+    playLocallyThenSeekTo(startIndex = 1, positionMs = HANDOFF_MS)
+    onMain { localPlayer.play() }
+    castNow()
+    awaitCondition("the speaker to play") { fake.currentTransportState() == "PLAYING" }
+
+    castNow()
+
+    Thread.sleep(SEVERAL_POLLS_MS)
+    assertThat(soapActions().count { it == "SetAVTransportURI" }).isEqualTo(1)
+    assertThat(fake.currentTransportState()).isEqualTo("PLAYING")
+  }
+
+  @Test
+  fun aTrackThatIsStillBufferingArrivesPlaying() {
+    // `isPlaying` is false for as long as it buffers, and that used to decide this.
+    onMain {
+      localPlayer.setMediaItems(items.toMutableList(), 0, 0L)
+      localPlayer.prepare()
+      localPlayer.play()
+      check(!localPlayer.isPlaying) { "it started before this test could cast it" }
+      runBlocking { manager.castTo(device) }
+    }
+
+    awaitCondition("the speaker to play") { fake.currentTransportState() == "PLAYING" }
+  }
+
+  @Test
+  fun thePhoneStaysAwakeForAsLongAsTheSpeakerPlaysAndNoLonger() {
+    // The speaker fetches from this phone, and this phone sends the next track. Asleep in a pocket
+    // it does neither.
+    playLocallyThenSeekTo(startIndex = 1, positionMs = HANDOFF_MS)
+    onMain { localPlayer.play() }
+    castNow()
+    awaitCondition("the lock while playing") { holdsCastLock() }
+
+    onMain { switch.current()!!.pause() }
+    awaitCondition("no lock while paused") { !holdsCastLock() }
+    onMain { switch.current()!!.play() }
+    awaitCondition("the lock again") { holdsCastLock() }
+
+    stopCastingNow()
+    awaitCondition("no lock once playback is back on the phone") { !holdsCastLock() }
+  }
+
+  @Test
+  fun aServiceThatEndsMidCastLeavesNothingBehindForTheNextOne() {
+    playLocallyThenSeekTo(startIndex = 1, positionMs = HANDOFF_MS)
+    onMain { localPlayer.play() }
+    castNow()
+    awaitCondition("the speaker to play") { fake.currentTransportState() == "PLAYING" }
+
+    // What `MuPlaybackService.onDestroy` does, in its order.
+    onMain {
+      switch.current()!!.release()
+      manager.onServiceDestroyed()
+      switch.installLocal(localPlayer)
+      manager.useProgressWriter(writer)
+    }
+
+    assertThat(manager.state.value).isEqualTo(CastSessionState.Idle)
+    assertThat(holdsCastLock()).isFalse()
+    awaitCondition("the speaker to stop") { fake.currentTransportState() == "STOPPED" }
+    playLocallyThenSeekTo(startIndex = 0, positionMs = EARLY_HANDOFF_MS)
+    castNow()
+    awaitCondition("the same speaker to take a new cast") { lastSetUriMetadata().contains(songs[0].id) }
+  }
+
+  @Test
   fun aRendererThatRefusesTheFormatFailsTheSessionInsteadOfGoingQuiet() {
     // The renderer says 714. The session has to end **visibly** and playback has to come back to
     // the phone, rather than leaving a UI that says "Playing on Fake Speaker" over silence.
@@ -480,10 +710,13 @@ class HandoverTest {
       MediaModule.provideUndecoratedResumePolicy({ null }, Clock.systemUTC()),
     )
     boundResumePolicy = MediaModule.provideResumePolicy(oneShot)
+    val dataSources = MuPlayDataSourceFactory(OkHttpClient(), MediaCache.create(context, cacheDir))
+    val sourceProvider = artworkSourceProvider()
+    transcodeSeek = TranscodeOffsetSupport(sourceProvider, dataSources)
     onMain {
       localPlayer = MuPlayerFactory(
         context = context,
-        dataSourceFactory = MuPlayDataSourceFactory(OkHttpClient(), MediaCache.create(context, cacheDir)),
+        dataSourceFactory = dataSources,
         loadErrorPolicy = NavidromeLoadErrorHandlingPolicy(),
         resumePolicy = boundResumePolicy,
       ).create()
@@ -494,12 +727,14 @@ class HandoverTest {
         router = Provider { router },
         soap = SoapClient(http),
         http = http,
-        clock = Clock.systemUTC(),
+        clock = clock,
         // A real `ArtworkUrls` over the real credential store, wired the way the app wires it.
         // These fixtures carry no cover art, so it resolves to nothing here -- which is the point
         // of wiring it rather than stubbing it: this suite proves the handover, and a cast that
         // could not even construct its artwork resolver would fail here rather than on a phone.
-        artworkUrls = ArtworkUrls(artworkSourceProvider()),
+        artworkUrls = ArtworkUrls(sourceProvider),
+        transcodeSeek = transcodeSeek,
+        keepAwake = CastKeepAwake(context),
         scope = castScope,
       )
       manager.useProgressWriter(writer)
@@ -507,8 +742,11 @@ class HandoverTest {
     }
   }
 
-  private fun startRenderer(strictness: FakeRenderer.Strictness) {
-    fake = FakeRenderer(strictness).also { it.start() }
+  private fun startRenderer(
+    strictness: FakeRenderer.Strictness,
+    identity: FakeRenderer.Identity = FakeRenderer.Identity(),
+  ) {
+    fake = FakeRenderer(strictness, identity).also { it.start() }
     device = CastDevice.from(
       DeviceDescription.parse(http.exchange(fake.descriptionUrl, "GET").bodyText(), fake.descriptionUrl),
       fake.descriptionUrl,
@@ -556,9 +794,32 @@ class HandoverTest {
    * `runBlocking` on the main looper is safe here for the same reason `ProgressWriter.flushBlocking`
    * is: everything the handover awaits hops to another dispatcher and completes there.
    */
+  /**
+   * Plays on the speaker for [REMOTE_ADVANCE_MS].
+   *
+   * Played, and not just moved: the position a **stopped** renderer reports is ignored, because one
+   * that has finished a track says zero.
+   */
+  private fun playForAWhileOnTheSpeaker() {
+    awaitLoadSettled()
+    onMain { switch.current()!!.play() }
+    awaitCondition("the speaker to play") { fake.currentTransportState() == "PLAYING" }
+    fake.advance(REMOTE_ADVANCE_MS)
+  }
+
   private fun castNow() = onMain { runBlocking { manager.castTo(device) } }
 
   private fun stopCastingNow() = onMain { runBlocking { manager.stopCasting() } }
+
+  /** Whether `dumpsys power` lists it among the locks **held**, which is one section of its output. */
+  private fun holdsCastLock(): Boolean {
+    val dump = InstrumentationRegistry.getInstrumentation().uiAutomation
+      .executeShellCommand("dumpsys power")
+      .let { ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { out -> out.readText() } }
+    check("Wake Locks: size=" in dump) { "`dumpsys power` lists no held wake locks this can read" }
+    return CastKeepAwake.TAG in
+      dump.substringAfter("Wake Locks: size=").substringBefore("Suspend Blockers:")
+  }
 
   private fun seekCount(): Int = fake.soapRequests.count { it.action == "Seek" }
 
@@ -624,7 +885,20 @@ class HandoverTest {
     )
   }
 
+  /** The real time, and however much later a test says it is. */
+  private class ShiftedClock : Clock() {
+    @Volatile
+    var shiftMs = 0L
+
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: ZoneId): Clock = this
+    override fun instant(): Instant = Instant.now().plusMillis(shiftMs)
+  }
+
   private companion object {
+    const val TRANSCODE_KBPS = 192
+    const val SEEKED_TO_S = 12
+
     /**
      * Where the handover happens. Inside every seeded book file and **on no boundary**, and far
      * enough from zero that a ±[SEEK_TOLERANCE_MS] band around it cannot contain zero.
@@ -654,6 +928,12 @@ class HandoverTest {
     const val SEEK_TOLERANCE_MS = 2_000L
 
     const val AWAIT_MS = 30_000L
+
+    /** Long enough for a 1 Hz poll to have noticed, and reported, what a test says must not happen. */
+    const val SEVERAL_POLLS_MS = 4_000L
+
+    /** Less than a cast waits for, and more than the next one needs to start. */
+    const val SLOW_STOP_MS = 1_500L
     const val POLL_MS = 25L
   }
 }

@@ -13,8 +13,8 @@ while a fleet is live, every lane is editing that script, and a new file has no
 conflict to resolve.
 
 WHAT PASSING MEANS: every probe's `file` constant resolves to a path that exists,
-and its search text occurs in that file **exactly once**. That is precisely the
-precondition `apply()` needs and nothing more. It says nothing about whether the
+and its search text occurs in that file **exactly once**, which is the precondition
+`apply()` needs; and no name is listed twice. Nothing more. It says nothing about whether the
 mutation still fails the test it names -- only a real run says that.
 
     ./ci/probe-preflight.py            # from the repository root
@@ -58,12 +58,18 @@ def main():
 
     problems = []
     contents = {}
+    seen = set()
     checked = 0
 
     for element in probes.elts:
         if not isinstance(element, ast.Tuple):
             continue
         name = ast.literal_eval(element.elts[0])
+        if name in seen:
+            # Two merges once kept the same five entries twice, and every full run measured them
+            # twice for months. Of two entries that differ, a filtered run cannot say which one spoke.
+            problems.append(f"{name}: listed more than once")
+        seen.add(name)
 
         target = element.elts[1]
         if isinstance(target, ast.Name):
@@ -98,7 +104,7 @@ def main():
     for problem in problems:
         print("  " + problem)
     if problems:
-        print(f"{len(problems)} probe(s) would abort a run. Fix before running the suite.")
+        print(f"{len(problems)} problem(s). Fix before running the suite.")
         return 1
     print("every probe's text is present exactly once")
     return 0

@@ -62,7 +62,8 @@ import org.junit.jupiter.api.Test
  * too. One such sweep here left one of that suite's three candidate tracks with no cold bitrate at
  * all.
  *
- * So no test in this class depends on a cold transcode. The proxy's `null`-length branch is
+ * So no test in this class depends on a cold transcode; the one that asks for a transcode holds
+ * either way. The proxy's `null`-length branch is
  * exercised against a **different** real Navidrome response that carries no `Content-Range` -- an
  * unauthenticated stream URL -- which is stable, costs nothing, and is a sharper assertion besides.
  * That a live transcode declares no length stays pinned where it already was, in `:core:network`'s
@@ -257,6 +258,32 @@ class LiveNavidromeProxyTest {
     assertThat(response.body).isEmpty()
     // ...and the control, on this same proxy and this same run: the authenticated URL is a 200.
     assertThat(get(published.path, null).code).isEqualTo(200)
+  }
+
+  /**
+   * A song in a format this app never plays directly, the way the app asks for it.
+   *
+   * It must hold in both states of the server's transcode cache, so it needs no search for a cold
+   * entry. In CI this is the first request for that transcode: the server answers it live and without
+   * a length, and the proxy has to wait until it is whole. On a container that has been in use it is
+   * an ordinary file already.
+   */
+  @Test
+  fun `a transcoded song is served whole and with its length, made already or not`() {
+    val opus = runBlocking { client.getRandomSongs(musicFolderId = MUSIC_LIBRARY_ID, size = 500) }
+      .first { it.suffix.equals("opus", ignoreCase = true) }
+    val format = StreamFormat.forSuffix(opus.suffix, StreamFormat.DEFAULT_TRANSCODE_BITRATE_KBPS)
+    val url = client.streamUrl(opus.id, format)
+    val item = registry.publish(url, ServedMedia.of(opus.suffix, format))
+
+    val throughProxy = get(item.path, null)
+
+    val direct = fetchDirect(url)
+    assertThat(direct.size).isGreaterThan(1000)
+    assertThat(throughProxy.code).isEqualTo(200)
+    assertThat(throughProxy.head.headers.contentLength()).isEqualTo(direct.size.toLong())
+    assertThat(throughProxy.head.headers["Content-Type"]).isEqualTo("audio/mpeg")
+    assertThat(throughProxy.body).isEqualTo(direct)
   }
 
   // ---- helpers ---------------------------------------------------------------------------------

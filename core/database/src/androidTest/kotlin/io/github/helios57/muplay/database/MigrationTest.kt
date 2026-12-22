@@ -36,6 +36,9 @@ class MigrationTest {
   private companion object {
     /** Owned by [helper], which deletes it at the start of every test. */
     const val TEST_DB = "migration-test.db"
+
+    /** Rows of about 400 characters, so this many are well past a cursor's two-megabyte window. */
+    const val MANY = 12_000
   }
 
   @get:Rule
@@ -94,6 +97,26 @@ class MigrationTest {
       )
       db.execSQL("UPDATE songs SET path = 'Artist/Album/01 - A Song.mp3' WHERE id = 'a-song'")
       db.execSQL("UPDATE songs SET path = 'Author/Book/02 - Part Two.mp3' WHERE id = 'chapter-14'")
+    }
+  }
+
+  /**
+   * Version 10, with a playlist kept offline and a song whose title SQLite cannot fold. Migrated up
+   * from 8 rather than created: [seedRows] predates `songs.userRating`, which has no default.
+   */
+  private fun seedVersionTen(name: String) {
+    seedVersionEight(name)
+    helper.runMigrationsAndValidate(name, 10, true, MIGRATION_8_9, MIGRATION_9_10).use { db ->
+      db.execSQL(
+        "INSERT INTO songs (id, libraryId, title, durationSeconds, sortTitle, userRating) " +
+          "VALUES ('umlaut', 1, 'Über den Wolken', 200, 'über den wolken', 0)",
+      )
+      db.execSQL(
+        "INSERT INTO offline_playlists (id, name, songCount, durationSeconds, savedAtEpochMs) " +
+          "VALUES ('kept', 'Kept', 1, 200, 5)",
+      )
+      // Put back, because the step to 9 clears it: whether the step to 11 does is the question here.
+      db.execSQL("INSERT INTO sync_watermark (id, lastScan) VALUES (0, '2026-08-20T09:00:00Z')")
     }
   }
 
@@ -504,6 +527,182 @@ class MigrationTest {
     db.query("SELECT COUNT(*) FROM offline_playlists").use { c ->
       c.moveToFirst()
       assertThat(c.getInt(0)).isZero
+    }
+  }
+
+  @Test
+  fun theMoveToElevenMakesEveryRowSearchableWithoutASync() {
+    seedVersionTen(TEST_DB)
+
+    val db = helper.runMigrationsAndValidate(TEST_DB, 11, true, MIGRATION_10_11)
+
+    db.query("SELECT id, searchText FROM songs ORDER BY id").use { c ->
+      assertThat(c.count).isEqualTo(3)
+      c.moveToFirst()
+      assertThat(c.getString(1)).isEqualTo(" a song\n a band\n an album\n")
+      c.moveToNext()
+      assertThat(c.getString(1)).isEqualTo(" part two\n a narrator\n multi part book\n")
+      c.moveToNext()
+      // Folded the way SQLite cannot, and a missing artist or album is an empty line, not a crash.
+      assertThat(c.getString(0)).isEqualTo("umlaut")
+      assertThat(c.getString(1)).isEqualTo(" uber den wolken\n \n \n")
+    }
+    db.query("SELECT searchText FROM albums").use { c ->
+      c.moveToFirst()
+      assertThat(c.getString(0)).isEqualTo(" multi part book\n a narrator\n")
+    }
+    db.query("SELECT searchText FROM artists").use { c ->
+      c.moveToFirst()
+      assertThat(c.getString(0)).isEqualTo(" a narrator\n")
+    }
+    // Nothing had to be fetched for that, so the next sync has no reason to start over.
+    db.query("SELECT lastScan FROM sync_watermark").use { c ->
+      assertThat(c.count).isEqualTo(1)
+    }
+  }
+
+  @Test
+  fun theMoveToElevenKeepsPositionsAndOfflinePlaylistsAndStartsWithNoStoredPlaylists() {
+    seedVersionTen(TEST_DB)
+
+    val db = helper.runMigrationsAndValidate(TEST_DB, 11, true, MIGRATION_10_11)
+
+    db.query("SELECT mediaId, positionMs FROM media_progress ORDER BY mediaId").use { c ->
+      assertThat(c.count).isEqualTo(2)
+      c.moveToFirst()
+      assertThat(c.getLong(1)).isEqualTo(12_345L)
+      c.moveToNext()
+      assertThat(c.getLong(1)).isEqualTo(3_600_000L)
+    }
+    db.query("SELECT name FROM offline_playlists").use { c ->
+      assertThat(c.count).isEqualTo(1)
+      c.moveToFirst()
+      assertThat(c.getString(0)).isEqualTo("Kept")
+    }
+    for (table in listOf("playlists", "playlist_songs")) {
+      db.query("SELECT COUNT(*) FROM $table").use { c ->
+        c.moveToFirst()
+        assertThat(c.getInt(0)).describedAs(table).isZero
+      }
+    }
+  }
+
+  @Test
+  fun theMoveToElevenReachesEveryRowOfALibraryLargerThanOneCursorWindow() {
+    // A cursor reads two megabytes at a time and runs its query again for the next stretch, while
+    // this migration is rewriting the very rows it reads. Skipping some would leave songs that no
+    // search ever finds until the next full sync.
+    val filler = "x".repeat(400)
+    helper.createDatabase(TEST_DB, 10).use { db ->
+      db.beginTransaction()
+      repeat(MANY) { n ->
+        db.execSQL(
+          "INSERT INTO songs (id, libraryId, title, durationSeconds, sortTitle, userRating) " +
+            "VALUES ('s$n', 1, 'Title $n $filler', 1, 't', 0)",
+        )
+      }
+      db.setTransactionSuccessful()
+      db.endTransaction()
+    }
+
+    val db = helper.runMigrationsAndValidate(TEST_DB, 11, true, MIGRATION_10_11)
+
+    db.query("SELECT COUNT(*) FROM songs WHERE searchText = ' ' || lower(title) || char(10) || ' ' || char(10) || ' ' || char(10)")
+      .use { c ->
+        c.moveToFirst()
+        assertThat(c.getInt(0)).isEqualTo(MANY)
+      }
+  }
+
+  @Test
+  fun aVersionSixDatabaseReachesElevenThroughEveryMigration() {
+    seedVersionSix(TEST_DB)
+
+    val db = helper.runMigrationsAndValidate(
+      TEST_DB, 11, true, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
+    )
+
+    db.query("SELECT positionMs FROM media_progress WHERE mediaId = 'chapter-14'").use { c ->
+      assertThat(c.count).isEqualTo(1)
+      c.moveToFirst()
+      assertThat(c.getLong(0)).isEqualTo(3_600_000L)
+    }
+    db.query("SELECT COUNT(*) FROM songs WHERE instr(searchText, ' song') > 0").use { c ->
+      c.moveToFirst()
+      assertThat(c.getInt(0)).isEqualTo(1)
+    }
+  }
+
+  @Test
+  fun theMoveToTwelveKeepsSavedPlaylistsAndAddsTheSongPlays() {
+    seedVersionEight(TEST_DB)
+    helper.runMigrationsAndValidate(TEST_DB, 9, true, MIGRATION_8_9).close()
+    helper.runMigrationsAndValidate(TEST_DB, 10, true, MIGRATION_9_10).use { db ->
+      db.execSQL("INSERT INTO offline_songs (songId, downloaded) VALUES ('a-song', 1)")
+    }
+
+    val db = helper.runMigrationsAndValidate(TEST_DB, 12, true, MIGRATION_10_11, MIGRATION_11_12)
+
+    db.query("SELECT positionMs FROM media_progress WHERE mediaId = 'chapter-14'").use { c ->
+      assertThat(c.count).isEqualTo(1)
+      c.moveToFirst()
+      assertThat(c.getLong(0)).isEqualTo(3_600_000L)
+    }
+    db.query("SELECT COUNT(*) FROM songs").use { c ->
+      c.moveToFirst()
+      assertThat(c.getInt(0)).isEqualTo(2)
+    }
+    db.query("SELECT songId, downloaded FROM offline_songs").use { c ->
+      assertThat(c.count).isEqualTo(1)
+      c.moveToFirst()
+      assertThat(c.getString(0)).isEqualTo("a-song")
+      assertThat(c.getInt(1)).isEqualTo(1)
+    }
+    db.execSQL(
+      "INSERT INTO song_plays (songId, playCount, lastPlayedAtEpochMs, kept, sizeBytes) " +
+        "VALUES ('a-song', 1, 5, 0, NULL)",
+    )
+  }
+
+  @Test
+  fun theMoveToThirteenKeepsEveryPlaceAndAddsTheBookmarks() {
+    seedVersionEight(TEST_DB)
+    helper.runMigrationsAndValidate(TEST_DB, 10, true, MIGRATION_8_9, MIGRATION_9_10).use { db ->
+      db.execSQL("INSERT INTO offline_songs (songId, downloaded) VALUES ('a-song', 0)")
+    }
+
+    // Validated against 13.json, so a column or an index the entity has and the migration forgot
+    // fails here.
+    val db = helper.runMigrationsAndValidate(
+      TEST_DB, 13, true, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
+    )
+
+    db.query("SELECT positionMs, speed FROM media_progress WHERE mediaId = 'chapter-14'").use { c ->
+      assertThat(c.count).isEqualTo(1)
+      c.moveToFirst()
+      assertThat(c.getLong(0)).isEqualTo(3_600_000L)
+      assertThat(c.getFloat(1)).isEqualTo(1.4f)
+    }
+    db.query("SELECT COUNT(*) FROM songs").use { c ->
+      c.moveToFirst()
+      assertThat(c.getInt(0)).isEqualTo(2)
+    }
+    db.query("SELECT songId, downloaded, asked FROM offline_songs").use { c ->
+      assertThat(c.count).isEqualTo(1)
+      c.moveToFirst()
+      assertThat(c.getString(0)).isEqualTo("a-song")
+      assertThat(c.getInt(1)).isEqualTo(0)
+      assertThat(c.getInt(2)).describedAs("everything saved before was asked for").isEqualTo(1)
+    }
+    db.execSQL(
+      "INSERT INTO bookmarks (bookId, mediaId, positionMs, note, createdAtEpochMs) " +
+        "VALUES ('book-1', 'chapter-14', 5000, 'the letter', 1)",
+    )
+    db.query("SELECT id, note FROM bookmarks WHERE bookId = 'book-1'").use { c ->
+      assertThat(c.count).isEqualTo(1)
+      c.moveToFirst()
+      assertThat(c.getLong(0)).isEqualTo(1L)
+      assertThat(c.getString(1)).isEqualTo("the letter")
     }
   }
 }

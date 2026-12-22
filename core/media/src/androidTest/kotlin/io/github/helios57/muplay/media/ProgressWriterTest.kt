@@ -1,9 +1,11 @@
 package io.github.helios57.muplay.media
 
 import android.content.Context
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -18,6 +20,7 @@ import io.github.helios57.muplay.model.StreamFormat
 import java.io.File
 import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CoroutineScope
@@ -454,6 +457,30 @@ class ProgressWriterTest {
   }
 
   /**
+   * A transcode that was sought starts at the seek, and the player underneath calls that its zero.
+   * Skipping away from a book at two minutes stored the ten seconds heard since the seek.
+   */
+  @Test
+  fun aPlaceInAReissuedTranscodeIsCountedFromTheStartOfTheTrack() {
+    val whole = taggedItem("transcoded", 0f)
+    val extras = Bundle(whole.mediaMetadata.extras).apply { putLong(MediaItems.KEY_TIME_OFFSET_MS, 110_000L) }
+    val sought = whole.buildUpon()
+      .setMediaMetadata(whole.mediaMetadata.buildUpon().setExtras(extras).build())
+      .build()
+    val (harness, subject) = parkedPlayerAndWriter("arrived-at", 0L)
+
+    harness.onMain {
+      subject.onPositionDiscontinuity(
+        positionInfoFor(sought, 10_000L),
+        positionInfo("arrived-at", 0L),
+        Player.DISCONTINUITY_REASON_SEEK,
+      )
+    }
+
+    assertThat(awaitRow("transcoded").positionMs).isEqualTo(120_000L)
+  }
+
+  /**
    * Point 7. Asserted with **no polling whatsoever**, because "blocking" is precisely the claim: if
    * this launched into [scope] the row would not be there on the next line, which is exactly the
    * situation `MuPlaybackService.onDestroy` is in when it cancels that scope a moment later.
@@ -551,6 +578,24 @@ class ProgressWriterTest {
     harness.onMain { subject.stop() }
   }
 
+  @Test
+  fun aSongIsNotWrittenDownEveryFewSeconds() {
+    // Every one of those writes had the whole audiobook snapshot read and built again. What a
+    // pause and the end of a song write is as before.
+    val harness = preparedButNotPlaying(songs[0], mediaType = MediaMetadata.MEDIA_TYPE_MUSIC)
+    val subject = ProgressWriter(harness.player, dao, clock, scope)
+    harness.onMain { subject.start() }
+    harness.onMain { harness.player.seekTo(3_333L) }
+    awaitRow("ticked") { it.positionMs == 0L }
+
+    Thread.sleep(ProgressWriter.TICK_MS + 1_500L)
+    assertThat(find("ticked")!!.positionMs).isZero()
+
+    harness.onMain { subject.onIsPlayingChanged(false) }
+    awaitRow("ticked") { it.positionMs == 3_333L }
+    harness.onMain { subject.stop() }
+  }
+
   /** `stop()` really stops it: after it, a moved player leaves the row where it was. */
   @Test
   fun stoppingTheWriterStopsTheTicker() {
@@ -567,6 +612,101 @@ class ProgressWriterTest {
     // 3333, not 1111. The seek would have written 3333 through the listener -- the same number --
     // so what this actually pins is the *ticker*, whose next write would have been 1111.
     assertThat(find("ticked")!!.positionMs).isEqualTo(3_333L)
+  }
+
+  @Test
+  fun aPausedBookKeepsTheTimeItWasPausedAt() {
+    // The ticker used to stamp a paused book every five seconds. "Away for" was then never more
+    // than five seconds, so a book paused overnight with the app alive resumed with no rewind.
+    var nowMs = FIXED_NOW_MS
+    val moving = object : Clock() {
+      override fun instant(): Instant = Instant.ofEpochMilli(nowMs)
+      override fun getZone(): ZoneId = ZoneOffset.UTC
+      override fun withZone(zone: ZoneId?): Clock = this
+    }
+    val harness = preparedButNotPlaying(songs[0])
+    val subject = ProgressWriter(harness.player, dao, moving, scope)
+    harness.onMain {
+      subject.start()
+      harness.player.seekTo(3_333L)
+      subject.onIsPlayingChanged(false)
+    }
+    awaitRow("ticked") { it.positionMs == 3_333L }
+
+    nowMs += 3_600_000L
+    Thread.sleep(ProgressWriter.TICK_MS + 1_500L)
+    assertThat(find("ticked")!!.lastPlayedAtEpochMs).isEqualTo(FIXED_NOW_MS)
+
+    // ...and closing the service does not stamp it either.
+    harness.onMain { subject.flushBlocking() }
+    assertThat(find("ticked")!!.lastPlayedAtEpochMs).isEqualTo(FIXED_NOW_MS)
+    harness.onMain { subject.stop() }
+  }
+
+  @Test
+  fun aQueueRestoredWithoutBeingPlayedDoesNotMoveThePlace() {
+    // The service loads the last queue on a cold start, at the *rewound* place. Writing that back
+    // stepped the listener's place back by up to twenty seconds at every start.
+    runBlocking {
+      dao.upsert(MediaProgressEntity("restored", 100_000L, false, 1L, 1f, false, 0f))
+    }
+    val harness = rawHarness()
+    val subject = ProgressWriter(harness.player, dao, clock, scope)
+    harness.onMain {
+      subject.start()
+      harness.player.setMediaItems(
+        listOf(MediaItem.Builder().setMediaId("restored").setUri("https://host/x").build()),
+        0,
+        80_000L,
+      )
+    }
+    Thread.sleep(ProgressWriter.TICK_MS + 1_500L)
+    harness.onMain { subject.flushBlocking() }
+
+    val row = find("restored")!!
+    assertThat(row.positionMs).isEqualTo(100_000L)
+    assertThat(row.lastPlayedAtEpochMs).isEqualTo(1L)
+    harness.onMain { subject.stop() }
+  }
+
+  @Test
+  fun whatTheListenerDecidedAboutALoadedBookStandsUntilTheBookIsHeardAgain() {
+    val gate = ProgressGate()
+    val harness = startPlaying(songs.take(1))
+    val mediaId = songs[0].id
+    val subject = ProgressWriter(harness.player, dao, clock, scope, gate)
+    harness.onMain { subject.start() }
+    harness.awaitPositionAtLeast(500L, timeoutMs = TICKER_TIMEOUT_MS)
+    harness.onMain { harness.player.pause() }
+    awaitRow(mediaId)
+
+    // "Start over", with the book still loaded and paused.
+    runBlocking { gate.holding(listOf(mediaId)) { dao.clear(listOf(mediaId)) } }
+    harness.onMain { subject.flushBlocking() }
+    Thread.sleep(ProgressWriter.TICK_MS + 1_500L)
+    assertThat(find(mediaId)).describedAs("a paused player wrote the old place back").isNull()
+
+    harness.onMain { harness.player.play() }
+    awaitRow(mediaId, TICKER_TIMEOUT_MS)
+    harness.onMain { subject.stop() }
+  }
+
+  @Test
+  fun steppingBackAFileMakesTheEarlierFileTheNewerOne() {
+    // Both rows used to get the same time, and a tie goes to the later file: the book resumed in
+    // the part the listener had just left.
+    val harness = startPlaying(songs.take(2))
+    val subject = startedWriterOn(harness)
+    harness.onMain { harness.player.seekTo(1, 0L) }
+    harness.awaitPositionAtLeast(300L, timeoutMs = TICKER_TIMEOUT_MS)
+    harness.onMain { harness.player.seekTo(0, 0L) }
+
+    // The later file's row first: once that is the one written on the way back, the earlier file's
+    // row still says "left" until its own second write arrives.
+    val later = awaitRow(songs[1].id) { it.positionMs >= 300L }
+    val earlier = awaitRow(songs[0].id) { it.lastPlayedAtEpochMs == clock.millis() }
+    assertThat(earlier.lastPlayedAtEpochMs).isGreaterThan(later.lastPlayedAtEpochMs)
+    harness.onMain { subject.stop() }
   }
 
   // ---- attach: the handover's move, and the two guards the handover never takes -----------------
@@ -945,7 +1085,11 @@ class ProgressWriterTest {
   }
 
   /** Prepared so the timeline is real, never played, so the position it reports cannot move. */
-  private fun preparedButNotPlaying(song: Song, mediaId: String = "ticked"): PlayerHarness {
+  private fun preparedButNotPlaying(
+    song: Song,
+    mediaId: String = "ticked",
+    mediaType: Int? = null,
+  ): PlayerHarness {
     val built = rawHarness()
     built.onMain {
       built.player.setMediaItem(
@@ -956,6 +1100,7 @@ class ProgressWriterTest {
           // request that reaches `MuPlayDataSourceFactory` with no key throws outright.
           .setUri(RealTrackBytes.rawStreamUrl(song))
           .setCustomCacheKey(song.id)
+          .setMediaMetadata(MediaMetadata.Builder().setMediaType(mediaType).build())
           .build(),
       )
       built.player.prepare()

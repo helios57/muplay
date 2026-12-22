@@ -1,6 +1,7 @@
 package io.github.helios57.muplay.player
 
 import androidx.media3.common.MediaMetadata
+import io.github.helios57.muplay.media.PlaybackFailure
 import io.github.helios57.muplay.media.PlaybackState
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -41,5 +42,28 @@ class MiniPlayerLinesTest {
   @Test
   fun `a book file with no album falls back to the file title and the author`() {
     assertThat(miniPlayerLines(book.copy(albumTitle = null))).isEqualTo("Part Two" to "Fourth Author")
+  }
+
+  @Test
+  fun `a screen reader hears who a song is by`() {
+    assertThat(miniPlayerSpeech(song)).isEqualTo("Track 1 by Test Artist")
+    assertThat(miniPlayerSpeech(song.copy(artist = null))).isEqualTo("Track 1")
+  }
+
+  @Test
+  fun `a book is not by its part`() {
+    assertThat(miniPlayerSpeech(book)).isEqualTo("Multi Part Book, Part Two")
+  }
+
+  @Test
+  fun `a failure is said as well as drawn`() {
+    val failure = PlaybackFailure.Connection
+    assertThat(miniPlayerSpeech(song.copy(failure = failure)))
+      .isEqualTo("Track 1 by Test Artist. ${failure.message()}")
+  }
+
+  @Test
+  fun `nothing is said about nothing`() {
+    assertThat(miniPlayerSpeech(PlaybackState.NOTHING_PLAYING)).isNull()
   }
 }

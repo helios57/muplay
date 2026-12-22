@@ -9,11 +9,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.assertj.core.api.Assertions.assertThat
@@ -110,6 +116,41 @@ class CastViewModelTest {
       assertThat(directory.searchCount).isEqualTo(2)
     }
 
+  @Test
+  fun `the speakers that answer first can be chosen while the search goes on`() = runTest(dispatcher) {
+    directory.early = DiscoveryResult(listOf(deviceA), emptyList())
+    directory.result = DiscoveryResult(listOf(deviceA, deviceB), emptyList())
+    directory.searchDurationMs = 3_000L
+    val viewModel = CastViewModel(directory, session)
+
+    viewModel.open()
+    advanceTimeBy(100)
+
+    val early = viewModel.uiState.value as CastUiState.Devices
+    assertThat(early.devices.map { it.udn }).containsExactly("uuid:a")
+    assertThat(early.isSearching).isTrue()
+    viewModel.select("uuid:a")
+    runCurrent()
+    assertThat(session.castTargets.map { it.udn }).containsExactly("uuid:a")
+  }
+
+  @Test
+  fun `a list that is there keeps its rows until the next search has the whole answer`() =
+    runTest(dispatcher) {
+      directory.result = DiscoveryResult(listOf(deviceA, deviceB), emptyList())
+      val viewModel = CastViewModel(directory, session)
+      viewModel.open()
+      advanceUntilIdle()
+
+      directory.early = DiscoveryResult(listOf(deviceB), emptyList())
+      directory.searchDurationMs = 3_000L
+      viewModel.refresh()
+      advanceTimeBy(100)
+
+      assertThat((viewModel.uiState.value as CastUiState.Devices).devices.map { it.udn })
+        .containsExactly("uuid:a", "uuid:b")
+    }
+
   // ---- choosing a device ----------------------------------------------------------------------
 
   @Test
@@ -201,7 +242,7 @@ class CastViewModelTest {
     viewModel.open()
     advanceUntilIdle()
 
-    session.emit(CastSessionState.Playing("Küche"))
+    session.emit(CastSessionState.Playing("Küche", "uuid:a"))
     advanceUntilIdle()
     assertThat((viewModel.uiState.value as CastUiState.Devices).connectedUdn).isEqualTo("uuid:a")
 
@@ -217,17 +258,132 @@ class CastViewModelTest {
   }
 
   @Test
+  fun `trying again after a failure gets back to the list of speakers`() = runTest(dispatcher) {
+    // Nothing in the cast layer withdraws a failure by itself, and it outranks the list: without
+    // this the first failed cast was the last one until the app was killed.
+    directory.result = DiscoveryResult(listOf(deviceA), emptyList())
+    val viewModel = CastViewModel(directory, session)
+    viewModel.open()
+    session.emit(CastSessionState.Failed("Küche", "refused"))
+    advanceUntilIdle()
+    assertThat(viewModel.uiState.value).isInstanceOf(CastUiState.Failed::class.java)
+
+    viewModel.refresh()
+    advanceUntilIdle()
+
+    assertThat(viewModel.uiState.value).isInstanceOf(CastUiState.Devices::class.java)
+  }
+
+  @Test
+  fun `a failure that was read and dismissed is not there the next time`() = runTest(dispatcher) {
+    val viewModel = CastViewModel(directory, session)
+    viewModel.open()
+    session.emit(CastSessionState.Lost("Küche", 42_000L, "track-1"))
+    advanceUntilIdle()
+
+    viewModel.close()
+    viewModel.open()
+    advanceUntilIdle()
+
+    assertThat(viewModel.uiState.value).isInstanceOf(CastUiState.Devices::class.java)
+  }
+
+  @Test
+  fun `a speaker that fails while the picker is closed is reported, once`() = runTest(dispatcher) {
+    // The music stopped and the phone fell silent. With the sheet closed nothing said why.
+    val viewModel = CastViewModel(directory, session)
+    advanceUntilIdle()
+    assertThat(viewModel.notice.value).isNull()
+
+    session.emit(CastSessionState.Playing("Küche", "uuid:a"))
+    advanceUntilIdle()
+    assertThat(viewModel.notice.value).isNull()
+
+    session.emit(CastSessionState.Lost("Küche", 42_000L, "track-1"))
+    advanceUntilIdle()
+    assertThat(viewModel.notice.value).startsWith("Küche stopped responding.")
+
+    viewModel.noticeShown()
+    advanceUntilIdle()
+    assertThat(viewModel.notice.value).isNull()
+  }
+
+  @Test
+  fun `closing a picker that is not open does not take back what has not been read`() = runTest(dispatcher) {
+    // The app says "closed" each time its screen is created, so a rotation while the phone was
+    // silent took away the sentence that explained the silence.
+    val viewModel = CastViewModel(directory, session)
+    session.emit(CastSessionState.Lost("Küche", 42_000L, "track-1"))
+    advanceUntilIdle()
+
+    viewModel.close()
+    advanceUntilIdle()
+
+    assertThat(viewModel.notice.value).startsWith("Küche stopped responding.")
+  }
+
+  @Test
+  fun `a failure read in the picker is not repeated when it closes`() = runTest(dispatcher) {
+    val viewModel = CastViewModel(directory, session)
+    val notices = mutableListOf<String?>()
+    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.notice.toList(notices) }
+    viewModel.open()
+    advanceUntilIdle()
+    session.emit(CastSessionState.Failed("Küche", "refused"))
+    advanceUntilIdle()
+    assertThat(viewModel.uiState.value).isInstanceOf(CastUiState.Failed::class.java)
+
+    viewModel.close()
+    advanceUntilIdle()
+
+    assertThat(notices).containsExactly(null)
+  }
+
+  @Test
+  fun `dismissing the picker while a speaker plays does not stop it`() = runTest(dispatcher) {
+    val viewModel = CastViewModel(directory, session)
+    viewModel.open()
+    session.emit(CastSessionState.Playing("Küche", "uuid:a"))
+    advanceUntilIdle()
+
+    viewModel.refresh()
+    viewModel.close()
+    advanceUntilIdle()
+
+    assertThat(session.stopped).isZero()
+  }
+
+  @Test
+  fun `searching again says so while the last list stays`() = runTest(dispatcher) {
+    directory.result = DiscoveryResult(listOf(deviceA), emptyList())
+    directory.searchDurationMs = 3_000L
+    val viewModel = CastViewModel(directory, session)
+    viewModel.open()
+    advanceUntilIdle()
+    assertThat((viewModel.uiState.value as CastUiState.Devices).isSearching).isFalse()
+
+    viewModel.refresh()
+    runCurrent()
+
+    val state = viewModel.uiState.value as CastUiState.Devices
+    assertThat(state.isSearching).isTrue()
+    assertThat(state.devices).hasSize(1)
+    advanceUntilIdle()
+    assertThat((viewModel.uiState.value as CastUiState.Devices).isSearching).isFalse()
+  }
+
+  @Test
   fun `the button names the connected speaker, and names nothing when idle`() = runTest(dispatcher) {
     val viewModel = CastViewModel(directory, session)
     advanceUntilIdle()
     assertThat(viewModel.connectedDeviceName.value).isNull()
 
     // Two names, so the flow cannot be a constant that happens to contain one of them.
-    session.emit(CastSessionState.Playing("Küche"))
+    session.emit(CastSessionState.Playing("Küche", "uuid:a"))
     advanceUntilIdle()
     assertThat(viewModel.connectedDeviceName.value).isEqualTo("Küche")
 
-    session.emit(CastSessionState.Playing("Study"))
+    session.emit(CastSessionState.Playing("Study", "uuid:b"))
     advanceUntilIdle()
     assertThat(viewModel.connectedDeviceName.value).isEqualTo("Study")
 
@@ -314,15 +470,19 @@ class CastViewModelTest {
     var searchCount = 0
     var cancelledSearches = 0
 
-    override suspend fun discover(): DiscoveryResult {
+    /** What is reported at once, before the search has finished. */
+    var early: DiscoveryResult? = null
+
+    override fun discover(): Flow<DiscoveryResult> = flow {
       searchCount += 1
+      early?.let { emit(it) }
       try {
         delay(searchDurationMs)
       } catch (cancelled: CancellationException) {
         cancelledSearches += 1
         throw cancelled
       }
-      return result
+      emit(result)
     }
   }
 
@@ -341,7 +501,7 @@ class CastViewModelTest {
     override suspend fun castTo(device: CastDevice) {
       castTargets += device
       connected = true
-      published.value = CastSessionState.Playing(device.friendlyName)
+      published.value = CastSessionState.Playing(device.friendlyName, device.udn)
     }
 
     override suspend fun stopCasting() {

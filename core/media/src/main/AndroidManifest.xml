@@ -13,6 +13,9 @@
   <!-- The stream comes over the network. -->
   <uses-permission android:name="android.permission.INTERNET" />
 
+  <!-- Often-played songs are fetched only while the connection is not metered. -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
   <!-- Spec section 7. FOREGROUND_SERVICE_MEDIA_PLAYBACK is required from API 34 for a service
        whose foregroundServiceType includes mediaPlayback; without it startForeground throws
        SecurityException, and only when the app is actually backgrounded with audio playing. -->

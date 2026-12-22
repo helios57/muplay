@@ -7,9 +7,16 @@ import io.github.helios57.muplay.network.SubsonicClient
 import io.github.helios57.muplay.network.SubsonicErrorException
 import io.github.helios57.muplay.network.SubsonicSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -42,9 +49,7 @@ class SyncEngine(
    * cannot count themselves say so instead of guessing.
    *
    * There is one of these per [SyncEngine], and `DataModule` provides the engine as a `@Singleton`,
-   * so every screen observing it sees the same sync. Nothing here serialises two concurrent
-   * [syncIfStale] calls, and nothing needs to: the only caller is `LibraryViewModel`, which starts
-   * one from `init` and one per Refresh tap.
+   * so every screen observing it sees the same sync.
    */
   val progress: StateFlow<SyncProgress> = _progress.asStateFlow()
 
@@ -62,14 +67,6 @@ class SyncEngine(
   }
 
   /**
-   * Reconciles every library if — and only if — the server's `lastScan` has moved since the last
-   * committed reconcile.
-   *
-   * Never throws for an expected failure: a coroutine started by a ViewModel would turn one into
-   * a crash rather than into something a screen can render, so everything except cancellation
-   * becomes [SyncState.Failed].
-   */
-  /**
    * One sync at a time. A sign-in can ask for one while the start-up sync is still running, and
    * two reconciles interleaving their per-library transactions would each commit a mirror the
    * other is halfway through replacing. The second caller waits and then asks the server again,
@@ -77,7 +74,49 @@ class SyncEngine(
    */
   private val running = Mutex()
 
-  suspend fun syncIfStale(): SyncState = running.withLock { syncOnce() }
+  /** The sync that holds [running]. */
+  @Volatile private var current: Job? = null
+
+  /** The sync [forget] stopped, as opposed to one that was cancelled from within. */
+  @Volatile private var stopped: Job? = null
+
+  /**
+   * Reconciles every library if — and only if — the server's `lastScan` has moved since the last
+   * committed reconcile.
+   *
+   * Never throws for an expected failure: a coroutine started by a ViewModel would turn one into
+   * a crash rather than into something a screen can render, so everything except cancellation
+   * becomes [SyncState.Failed].
+   */
+  suspend fun syncIfStale(): SyncState = running.withLock {
+    supervisorScope {
+      // Off the caller's thread, which is the main one: turning every song into a row -- sort key and
+      // search text included -- is seconds of work for a large library.
+      val sync = async(Dispatchers.Default, start = CoroutineStart.LAZY) { syncOnce() }
+      // Before it starts, so [forget] cannot miss one that has already read the credentials.
+      current = sync
+      try {
+        sync.await()
+      } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive() // The caller was cancelled, and is told so.
+        if (stopped !== sync) throw e
+        SyncState.Failed(NotConfiguredException())
+      }
+    }
+  }
+
+  /**
+   * Stops the sync that is running and then runs [clear] with none running, so that nothing of the
+   * account that was signed out is written after it was cleared. To be called once the credentials
+   * are gone: a sync that was waiting for its turn gets it before [clear] does, and finds none.
+   */
+  suspend fun forget(clear: suspend () -> Unit) {
+    current?.let {
+      stopped = it
+      it.cancel()
+    }
+    running.withLock { clear() }
+  }
 
   private suspend fun syncOnce(): SyncState = try {
     // Before the first round trip: `sourceProvider.current()` and `getScanStatus` are themselves a
@@ -168,7 +207,7 @@ class SyncEngine(
     const val DEFAULT_PARALLELISM = 6
 
     /** A dropped connection is retried twice, after one second and then three. */
-    val DEFAULT_RETRY_DELAYS_MS = listOf(1_000L, 3_000L)
+    private val DEFAULT_RETRY_DELAYS_MS = listOf(1_000L, 3_000L)
 
     /** 50 "not authorized", 70 "not found" -- which is what a library not shared with you is. */
     private val ACCESS_REFUSED_CODES = setOf(50, 70)

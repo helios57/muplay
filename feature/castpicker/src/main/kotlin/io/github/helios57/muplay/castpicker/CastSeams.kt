@@ -3,6 +3,7 @@ package io.github.helios57.muplay.castpicker
 import io.github.helios57.muplay.cast.discovery.CastDevice
 import io.github.helios57.muplay.cast.discovery.DiscoveryResult
 import io.github.helios57.muplay.cast.session.CastSessionState
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -24,10 +25,11 @@ interface CastDiscovery {
 
   /**
    * One discovery pass: three multicast datagrams and a listen window, plus the remembered-device
-   * fallback. Suspending and slow — seconds, not milliseconds — which is why the picker starts one
-   * when it opens rather than keeping one running.
+   * fallback. Slow — seconds, not milliseconds — which is why the picker starts one when it opens
+   * rather than keeping one running, and why it reports as it goes: the speakers already known
+   * come first, and the last result is the complete one.
    */
-  suspend fun discover(): DiscoveryResult
+  fun discover(): Flow<DiscoveryResult>
 }
 
 /** Starting, ending and adjusting a cast session. */

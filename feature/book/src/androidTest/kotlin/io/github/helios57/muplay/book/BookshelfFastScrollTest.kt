@@ -7,6 +7,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.helios57.muplay.designsystem.component.FAST_SCROLL_BAR_TAG
 import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.ShelfSort
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -23,12 +24,6 @@ import org.junit.runner.RunWith
  * wiring, and the shelf is the cheapest screen in this repository that composes the bar over a list
  * long enough to need it.
  *
- * **These tests have never been executed.** The emulator was replaced mid-session with an instance
- * built with different flags and never reached `sys.boot_completed`, so `adb devices` reports it
- * `offline` and no device suite can run. Every assertion below is an argument about the code rather
- * than a measurement of it, and no coverage floor is claimed for any of it. `CLAUDE.md`'s rule for
- * exactly this situation is to write the tests, compile them, and say so.
- *
  * camelCase method names, per `CLAUDE.md`: D8 refuses a space in any `SimpleName` at DEX 035.
  */
 @RunWith(AndroidJUnit4::class)
@@ -40,9 +35,11 @@ class BookshelfFastScrollTest {
   private fun show(books: List<BookSummary>) {
     composeRule.setContent {
       BookshelfContent(
-        state = BookshelfUiState.Content(books),
+        state = bookshelfUiState(books, emptyMap(), ShelfSort.RECENT, ShelfFilter.ALL),
         onBookClick = {},
         onResume = {},
+        onSort = {},
+        onFilter = {},
         coverArtUrl = NO_COVER,
       )
     }

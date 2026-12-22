@@ -1,6 +1,7 @@
 package io.github.helios57.muplay.library
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -129,6 +130,15 @@ class FolderScreenTest {
     assertThat(actions).containsExactly("folderAddToQueue")
   }
 
+  @Test
+  fun aFolderOfABookOffersItsFilesToPlayAndNotToQueue() {
+    show(folders = emptyList(), tracks = tracksOf(2), canShuffle = true, canQueue = false)
+
+    composeRule.onNodeWithText(PLAY_FOLDER_LABEL).assertIsDisplayed()
+    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL).assertCountEquals(0)
+    composeRule.onAllNodesWithContentDescription(QUEUE_ALL_MENU_LABEL).assertCountEquals(0)
+  }
+
   /**
    * Asserted as a scroll, not as a callback: `X Folder` is the twenty-fourth row and is not
    * composed until something scrolls to it, so its appearing is the jump having happened.
@@ -181,6 +191,7 @@ class FolderScreenTest {
     folders: List<FolderNode>,
     tracks: List<Song>,
     canShuffle: Boolean = false,
+    canQueue: Boolean = true,
   ) {
     composeRule.setContent {
       screen(
@@ -192,6 +203,7 @@ class FolderScreenTest {
           tracks = tracks,
           emptyReason = null,
           canShuffle = canShuffle,
+          canQueue = canQueue,
         ),
       )
     }

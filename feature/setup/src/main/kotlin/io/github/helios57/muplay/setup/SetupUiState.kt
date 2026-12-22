@@ -27,9 +27,13 @@ sealed interface SetupUiState {
    * [canContinue] is false while any library is still [io.github.helios57.muplay.model.LibraryRole.UNASSIGNED]:
    * an untagged library is invisible to every browse and shuffle path, so letting the user past
    * this screen would hand them an app that silently shows nothing.
+   *
+   * [serverInfo] is `null` when nobody has just connected: the user has been signed in for a while
+   * and the server has a library the app has never asked about. Nothing is needed from the server
+   * then, and there is no sign-in form to show above the question.
    */
   data class Tagging(
-    val serverInfo: ServerInfo,
+    val serverInfo: ServerInfo?,
     val libraries: List<MusicLibrary>,
     val canContinue: Boolean,
   ) : SetupUiState {

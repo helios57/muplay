@@ -86,6 +86,14 @@ class BrowseRepositoryTest {
   private fun song(id: String, title: String, libraryId: Int, albumId: String?, track: Int? = 1) =
     SongEntity(id, libraryId, albumId, "artist-1", title, "Test Album", "Test Artist", track, null, 5, "mp3", null, title.lowercase())
 
+  // Rebuilt rather than `copy`d: `searchText` is derived when a row is constructed, and a copy
+  // would keep the one it was made with.
+  private fun AlbumEntity.by(artist: String) =
+    AlbumEntity(id, libraryId, artistId, name, artist, null, 1, 5, sortName)
+
+  private fun SongEntity.by(artist: String, album: String) =
+    SongEntity(id, libraryId, albumId, artistId, title, album, artist, 1, null, 5, "mp3", null, sortTitle)
+
   private suspend fun signIn() =
     credentialStore.save(SubsonicCredentials("http://localhost:4533", "admin", "testpass"))
 
@@ -269,21 +277,11 @@ class BrowseRepositoryTest {
   }
 
   /**
-   * The one piece of real logic `search` carries beyond delegation: the caller's own `%`/`_` must
-   * match literally. Without the `ESCAPE '\'` clause (or if this method stopped escaping), the
-   * LIKE pattern for query `"50%"` would be `"%50%%"`, which matches the unrelated decoy row too.
+   * A `%` or `_` somebody types is a character, not a wildcard. The decoy is chosen so that it
+   * matches only if it were one: `LIKE '%A%Z%'` finds "AxyzZ Marker" as well.
    */
   @Test
-  fun searchEscapesTheCallersOwnWildcards() = runTest {
-    // A decoy chosen so it only distinguishes escaped from unescaped: query "A%Z", unescaped,
-    // becomes the LIKE pattern "%A%Z%" -- which, because a bare "%" matches any run of
-    // characters including none, also matches "AxyzZ Marker" (A ... Z with something between).
-    // Escaped correctly it becomes "%A\%Z%" ESCAPE '\\', which requires the literal substring
-    // "A%Z" and matches only the first row. `"50% Off"` / `"Totally unrelated"` (the fixture this
-    // replaced) could not actually tell the two behaviours apart: neither pattern shape changes
-    // which of *that* pair matches, so the mutation this test exists to catch (deleting the
-    // three `.replace(...)` calls) passed it silently -- caught only by attacking the assertion
-    // directly, per this task's own standard.
+  fun searchTakesPercentAndUnderscoreLiterally() = runTest {
     dao.replaceLibraryContents(
       1,
       listOf(artist("ar-real", "A%Z Marker", 1), artist("ar-decoy", "AxyzZ Marker", 1)),
@@ -301,11 +299,7 @@ class BrowseRepositoryTest {
     assertThat(result.artists.map { it.id }).containsExactly("ar-real")
   }
 
-  /**
-   * N-7: `query.trim()` had no test of its own -- the only whitespace fixture was `"   "`, whose
-   * pattern (`%   %`) matches nothing either way, so dropping the trim left every gate green. A
-   * trailing space is what a soft keyboard actually inserts after autocomplete.
-   */
+  /** A trailing space is what a soft keyboard inserts after autocomplete. */
   @Test
   fun searchTrimsWhitespaceAroundTheQuery() = runTest {
     dao.replaceLibraryContents(1, emptyList(), emptyList(), listOf(song("s1", "Alpha Track", 1, albumId = "al1")))
@@ -327,6 +321,88 @@ class BrowseRepositoryTest {
     assertThat(result.songs).isEmpty()
     assertThat(result.albums).isEmpty()
     assertThat(result.artists).isEmpty()
+  }
+
+  @Test
+  fun searchFindsATitleWhateverItsCaseOrAccents() = runTest {
+    // The reported defect. SQLite's own LIKE folds A-Z and nothing else.
+    dao.replaceLibraryContents(
+      1,
+      listOf(artist("ar", "Björk", 1)),
+      listOf(album("al", "Ágætis byrjun", 1)),
+      listOf(song("s", "Über den Wolken", 1, albumId = "al")),
+    )
+
+    assertThat(repository.search(1, "über", 10).songs.map { it.id }).containsExactly("s")
+    assertThat(repository.search(1, "uber", 10).songs.map { it.id }).containsExactly("s")
+    assertThat(repository.search(1, "ÜBER", 10).songs.map { it.id }).containsExactly("s")
+    assertThat(repository.search(1, "bjork", 10).artists.map { it.id }).containsExactly("ar")
+    assertThat(repository.search(1, "agaetis", 10).albums.map { it.id }).containsExactly("al")
+  }
+
+  @Test
+  fun searchFindsWordsInAnyOrderAcrossTitleArtistAndAlbum() = runTest {
+    dao.replaceLibraryContents(
+      1,
+      emptyList(),
+      listOf(album("al", "Kind of Blue", 1).by("Miles Davis")),
+      listOf(
+        song("so-what", "So What", 1, albumId = "al").by("Miles Davis", "Kind of Blue"),
+        song("so-long", "So Long", 1, albumId = "al").by("Miles Davis", "Kind of Blue"),
+        song("other-so-what", "So What", 1, albumId = "x").by("Pink", "Funhouse"),
+      ),
+    )
+
+    assertThat(repository.search(1, "miles so what", 10).songs.map { it.id }).containsExactly("so-what")
+    assertThat(repository.search(1, "what blue", 10).songs.map { it.id }).containsExactly("so-what")
+    assertThat(repository.search(1, "davis blue", 10).albums.map { it.id }).containsExactly("al")
+    // Every word has to be there: "miles" alone does not carry a row that has no "funhouse".
+    assertThat(repository.search(1, "miles funhouse", 10).songs).isEmpty()
+  }
+
+  @Test
+  fun searchPutsTheBestMatchFirstAndAppliesTheLimitAfterThat() = runTest {
+    // Every one of these contains "blue"; alphabetical order is the reverse of a useful one.
+    dao.replaceLibraryContents(
+      1,
+      emptyList(),
+      emptyList(),
+      listOf(
+        song("only-the-album", "All Together", 1, albumId = "al").by("Miles Davis", "Kind of Blue"),
+        song("inside-a-word", "Drblues", 1, albumId = "al").by("X", "Y"),
+        song("a-later-word", "Kind of Blue", 1, albumId = "al").by("X", "Y"),
+        song("starts-with-it", "Blue Train", 1, albumId = "al").by("X", "Y"),
+        song("is-exactly-it", "Blue", 1, albumId = "al").by("X", "Y"),
+      ),
+    )
+
+    assertThat(repository.search(1, "blue", 10).songs.map { it.id }).containsExactly(
+      "is-exactly-it", "starts-with-it", "a-later-word", "inside-a-word", "only-the-album",
+    )
+    assertThat(repository.search(1, "blue", 2).songs.map { it.id })
+      .containsExactly("is-exactly-it", "starts-with-it")
+  }
+
+  @Test
+  fun aNamedOnlySearchLeavesOutARowThatOnlyMatchesByItsArtist() = runTest {
+    dao.replaceLibraryContents(
+      1,
+      listOf(artist("ar", "Miles Davis", 1)),
+      listOf(album("al", "Kind of Blue", 1).by("Miles Davis"), album("tribute", "For Miles", 1).by("X")),
+      listOf(
+        song("theirs", "So What", 1, albumId = "al").by("Miles Davis", "Kind of Blue"),
+        song("named", "Miles Ahead", 1, albumId = "al").by("X", "Y"),
+      ),
+    )
+
+    val named = repository.search(1, "miles", 10, namedOnly = true)
+
+    assertThat(named.artists.map { it.id }).containsExactly("ar")
+    assertThat(named.albums.map { it.id }).containsExactly("tribute")
+    assertThat(named.songs.map { it.id }).containsExactly("named")
+    // One word in the name is enough; the others may be the artist's.
+    assertThat(repository.search(1, "davis what", 10, namedOnly = true).songs.map { it.id })
+      .containsExactly("theirs")
   }
 
   // ---- coverArtUrl(coverArtId, sizePx) ---------------------------------------------------------

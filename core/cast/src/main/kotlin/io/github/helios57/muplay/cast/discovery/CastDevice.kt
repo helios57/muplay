@@ -15,6 +15,7 @@ import java.net.URI
  */
 data class CastDevice(
   val udn: String,
+  /** What a person calls it. See [speakerName]; not always the device's own `friendlyName`. */
   val friendlyName: String,
   val manufacturer: String?,
   val modelName: String?,
@@ -52,12 +53,11 @@ data class CastDevice(
         }
         ?: return null
 
-      // Identity and name come from the ROOT, not from the renderer. The root's UDN is what SSDP's
-      // USN deduplicates on, and its friendlyName is the one a user recognises -- Sonos names its
-      // embedded renderer "<name> Media Renderer", which nobody would pick out of a list.
+      // Identity comes from the ROOT, not from the renderer: its UDN is what SSDP's USN
+      // deduplicates on.
       return CastDevice(
         udn = root.udn,
-        friendlyName = root.friendlyName.ifEmpty { renderer.friendlyName },
+        friendlyName = speakerName(root, renderer),
         manufacturer = root.manufacturer,
         modelName = root.modelName,
         descriptionUrl = descriptionUrl,
@@ -73,6 +73,30 @@ data class CastDevice(
     }
   }
 }
+
+/**
+ * What a person calls this speaker.
+ *
+ * `friendlyName` is meant to be that and often is not. A Sonos sends `192.168.1.50 - Sonos One` there
+ * and keeps `Küche` in `roomName`; other devices put their address in front of, behind or instead of
+ * a name. A picker full of addresses asks its user to know their DHCP leases, so an address is taken
+ * out wherever something better exists, and shown only when it is all the device said.
+ *
+ * The root is asked before the renderer inside it: Sonos names that one "... Media Renderer".
+ */
+private fun speakerName(root: UpnpDevice, renderer: UpnpDevice): String {
+  val said = listOf(root.friendlyName, renderer.friendlyName)
+  val candidates = listOf(root.roomName, renderer.roomName) + said.map(::withoutAddress) +
+    listOf(root.modelName, renderer.modelName, root.manufacturer) + said
+  return candidates.firstOrNull { !it.isNullOrBlank() } ?: NAMELESS
+}
+
+private const val NAMELESS = "Speaker"
+
+/** An IPv4 address with an optional port, and the brackets or separators that set it off. */
+private val ADDRESS = Regex("""[\s(\[|:,–-]*(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])(?::\d+)?[\s)\]|:,–-]*""")
+
+private fun withoutAddress(name: String): String = name.replace(ADDRESS, " ").trim()
 
 /**
  * The three fields worth keeping when this device is no longer on the air.

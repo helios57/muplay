@@ -1,5 +1,8 @@
 package io.github.helios57.muplay.player
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -88,6 +91,15 @@ class QueueScreenTest {
       composeRule.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
     }
     assertThat(tops).isSorted()
+  }
+
+  @Test
+  fun aScreenReaderHearsWhichRowIsPlaying() {
+    show(threeTracks)
+
+    val playing = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, CURRENT_ROW_STATE)
+    composeRule.onNodeWithText("Second Fixture").assert(playing)
+    composeRule.onAllNodes(playing).assertCountEquals(1)
   }
 
   @Test

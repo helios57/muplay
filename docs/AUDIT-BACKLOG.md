@@ -6,9 +6,9 @@ produced nothing; they are listed at the end as **not done**, so nobody mistakes
 absence for a clean result.
 
 **Status, re-checked against the tree on 2026-09-05 rather than remembered: all eight P0
-items are fixed, and all eleven of P1.** One further P1 was **opened on 2026-09-09** and is
-still open -- the two playlist screens cannot be composed by a test -- and it is a finding of
-that day's coverage repair rather than of these three audits. What each item was and what closed
+items are fixed, and all eleven of P1.** One further P1 was **opened on 2026-09-09** and
+fixed on 2026-12-22 -- the two playlist screens could not be composed by a test -- and it is a
+finding of that day's coverage repair rather than of these three audits. What each item was and what closed
 it is below, because a backlog that deletes its own history stops being reviewable -- but read the marker before
 the prose. Every paragraph under a ✅ heading describes code that no longer exists; it is kept so the
 fix can be reviewed against what it was for.
@@ -273,9 +273,11 @@ Whatever the shape, the test is the cheap half and should land first: it goes re
 
 ---
 
-## P1 — the two playlist screens cannot be composed by a test
+## P1 — ✅ the two playlist screens cannot be composed by a test
 
-**OPEN, added 2026-09-09.** `PlaylistsScreen` and `PlaylistScreen` in
+**FIXED 2026-12-22**, the way the last paragraph asks for: both are split, `PlaylistScreenTest`
+composes them, and the floors in the root `build.gradle.kts` say what that measured. **Added
+2026-09-09.** `PlaylistsScreen` and `PlaylistScreen` in
 `feature/library/.../PlaylistScreens.kt` take a `PlaylistsViewModel` / `PlaylistViewModel` and call
 methods on it directly. Every other screen in this codebase is split into a stateful entry point and
 a stateless overload — `LibraryScreen`, `FolderScreen`, `QueueScreen`, `PlayerScreen` — and these two
@@ -324,29 +326,17 @@ deliberately omits it, and the omission is recorded at the floor rather than lef
 
   The lesson is the one this repository keeps paying for: **the markers in a staleness
   record go stale faster than the thing they describe.** Check the pixels, not the note.
-- **OPEN:** two players use two chassis; album and book detail are two layouts for one job;
-  `BookScreen.kt:176-209` puts two pills of different heights side by side, with a restart
-  action co-equal to the primary one.
+- **OPEN:** two players use two chassis; album and book detail are two layouts for one job.
+- ✅ The two pills on `BookScreen` are the same height now. The restart action is still beside the
+  primary one, and is only there for a book that was started.
 - ✅ `CoverArt.kt` no longer hardcodes a corner radius; it uses the shape scale.
 - **Investigated, no change:** "progress bars are 5dp and 6dp" is two different components
   with documented reasons -- `ProgressRule` is a 3dp hand-drawn rule with no semantics node,
   `BookPlayerScreen` uses a 6dp `LinearProgressIndicator`.
-- **OPEN, found by the absence-assertion sweep 2026-09-05:** `:feature:library` has **no
-  `src/androidTest` at all**, so nothing anywhere renders `AlbumScreen`. Its three states --
-  `Loading`, `NotFound`, `Content` -- are reachable only through an `:app` journey that drives
-  the healthy one, and `AlbumUiState.Loading/NotFound` is a thing the "genuinely good" section
-  below singles out for praise. `AlbumViewModelTest` covers the state machine; the `when` that
-  turns a state into a screen is covered by nothing.
-
-  The sweep's fix (sharing `NOT_FOUND_LABEL` so the journey asserts the absence of whatever the
-  screen really says) removes the way that assertion could silently stop meaning anything. It
-  does not make the message *renderable* by any test, and no gate here can tell those apart.
-
-  What it costs to close: the same shape `:feature:book` already has -- split a stateless
-  `AlbumContent(uiState, ...)` out of the `hiltViewModel()` wrapper, add the six androidTest
-  dependencies `feature/book/build.gradle.kts` documents, and add `:feature:library` to
-  `e2e.yml`'s module list (`ConventionTest` will demand that second part on its own). Belongs
-  with the ungated-class work rather than here.
+- ✅ FIXED 2026-12-22 — **nothing rendered `AlbumScreen`.** `:feature:library` had no device tests at
+  all, so the `when` that turns `Loading`, `NotFound` and `Content` into a screen was covered by
+  nothing. It has them now, and `AlbumContentTest` draws all three states through a stateless
+  `AlbumContent`.
 
 - **Partly fixed 2026-09-05 — a teardown that throws hides the failure that caused it.**
   `CLAUDE.md` records this against `GaplessTest`, and a full `:app` device run on 2026-09-05 hit it
@@ -377,22 +367,26 @@ deliberately omits it, and the omission is recorded at the floor rather than lef
 
 ---
 
-## P2 — seen while finishing 0.3.0, not fixed
+## P2 — seen while finishing 0.3.0, all closed
 
-**OPEN, added 2026-10-11.** Three things noticed on `muplay37` while driving the 0.3.0 build, none
-of them fixed or yet located in code. They went out in v0.3.0.
+Added 2026-10-11: three things noticed on `muplay37` while driving the 0.3.0 build. They went out in
+v0.3.0. All were closed on 2026-12-22.
 
-- **The transport shows Pause after the queue has played to the end.** With the player stopped
-  at the end of the queue, the central control still offers *Pause*, where *Play* (start again)
-  is what a user can actually do. Probably a decision made from `playWhenReady` where it should
-  come from the playback state. Write the test first: a queue played to its end, then read the
-  control's label with no wait.
-- **`ProgramCurve` draws its labels over the progress marker at the very start.** At x = 0 the
-  marker and the axis labels overlap slightly
-  (`feature/binaural/.../waves/ProgramCurve.kt`). Cosmetic.
-- **Skip silence, changed while a book is playing, was not checked on a device.** The switch is
-  covered on the JVM tier and the book player was driven on `muplay37`, but nobody listened for the
-  change taking effect mid-playback. Check it before calling it done.
+- ✅ FIXED — **After the queue had played to its end, Play did not start it again.** The bullet used
+  to say that the control shows *Pause* there. Measured on `muplay37` with a queue played to its end
+  and the state read at once: `isPlaying` is already false, and every transport in the app draws its
+  label from `isPlaying`, so it offers *Play*. That half was not reproduced. What was wrong is what
+  *Play* then did: Media3 seeks an ended player to the start of its **last** item, so an album or a
+  book of many files played its last file again. `MuPlayer.seekToDefaultPosition` now goes to the
+  first one. Held by `MuPlaybackServiceTest.aQueuePlayedToItsEndOffersPlayAndPlayStartsItFromTheTop`,
+  which was red before the fix.
+- ✅ FIXED — **`ProgramCurve` drew its labels over the progress marker at the very start.** They begin
+  to the right of it, and a label that would stand on the one below it is left out.
+- ✅ CHECKED — **Skip silence, changed while a book is playing, takes effect in the silence it is
+  in.** Nothing had to change. The device test
+  `BookSpeedControllerTest.turningSilenceSkippingOnWhileABookPlaysShortensTheSilenceItIsIn` plays a
+  file with sixteen seconds of silence in it: with the switch off two of those seconds take their own
+  time, and after it is turned on the remaining thirteen take under half.
 
 ---
 

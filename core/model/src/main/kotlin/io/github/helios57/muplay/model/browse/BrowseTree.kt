@@ -5,6 +5,7 @@ import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.BookSummary
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
+import io.github.helios57.muplay.model.Playlist
 import io.github.helios57.muplay.model.Song
 
 /**
@@ -28,6 +29,7 @@ object BrowseTree {
   const val ALBUMS_TITLE: String = "Albums"
   const val ARTISTS_TITLE: String = "Artists"
   const val LIBRARIES_TITLE: String = "Libraries"
+  const val PLAYLISTS_TITLE: String = "Playlists"
 
   /**
    * The root's children.
@@ -103,14 +105,42 @@ object BrowseTree {
     }
 
   /**
-   * The Albums tab: one shuffle per Music library first, in library id order, then the albums.
+   * The Albums tab: one shuffle per Music library first, in library id order, then the playlists
+   * folder if there is anything in it, then the albums.
    *
    * Shuffle is first because it is the one thing a driver should be able to reach without reading,
    * and library id order because a driver who learns "the first row is Shuffle Music" must be right
    * every time rather than most of the time.
+   *
+   * Playlists are a row here and not a tab, because a car draws four tabs and an install with both
+   * books and music has them already. Above the albums, where it is found without scrolling.
    */
-  fun albumsNodes(musicLibraries: List<MusicLibrary>, albums: List<Album>): List<BrowseNode> =
-    musicLibraries.sortedBy(MusicLibrary::id).map(::shuffleNode) + albums.map(::albumNode)
+  fun albumsNodes(
+    musicLibraries: List<MusicLibrary>,
+    albums: List<Album>,
+    hasPlaylists: Boolean = false,
+  ): List<BrowseNode> =
+    musicLibraries.sortedBy(MusicLibrary::id).map(::shuffleNode) +
+      listOfNotNull(playlistsFolder().takeIf { hasPlaylists }) +
+      albums.map(::albumNode)
+
+  fun playlistsFolder(): BrowseNode =
+    folder(BrowseId.Playlists, PLAYLISTS_TITLE, BrowseMediaType.FOLDER_PLAYLISTS, BrowseStyle.LIST)
+
+  /** Playlists, in the order given (the server's). See [BrowseId.Playlist] for why none opens. */
+  fun playlistNodes(playlists: List<Playlist>): List<BrowseNode> =
+    playlists.map { playlist ->
+      BrowseNode(
+        id = BrowseId.Playlist(playlist.id),
+        title = playlist.name,
+        subtitle = BrowseText.songCountLabel(playlist.songCount),
+        isBrowsable = false,
+        isPlayable = true,
+        mediaType = BrowseMediaType.PLAYLIST,
+        artworkId = playlist.coverArtId,
+        durationMs = playlist.durationSeconds * 1_000L,
+      )
+    }
 
   /** Artists, in the order given (the mirror's, which Plan 2 defines as alphabetical). */
   fun artistNodes(artists: List<Artist>): List<BrowseNode> =
@@ -154,7 +184,7 @@ object BrowseTree {
     }
 
   /**
-   * A search result list: books, then albums, then artists, then tracks.
+   * A search result list: books, then albums, then artists, then playlists, then tracks.
    *
    * **The order is a decision, not a tie-break.** In an app whose reason to exist is audiobook
    * resume, a typed or spoken title is far more likely to be a book than an album, and the first
@@ -171,8 +201,10 @@ object BrowseTree {
     albums: List<Album>,
     artists: List<Artist>,
     songs: List<Song>,
+    playlists: List<Playlist> = emptyList(),
   ): List<BrowseNode> =
-    bookNodes(books) + artistChildren(albums) + artistNodes(artists) + songNodes(songs)
+    bookNodes(books) + artistChildren(albums) + artistNodes(artists) + playlistNodes(playlists) +
+      songNodes(songs)
 
   /** Every library, by id, with its role spelled out -- the phone-only Libraries tab. */
   fun libraryNodes(libraries: List<MusicLibrary>): List<BrowseNode> =

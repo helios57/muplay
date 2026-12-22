@@ -126,7 +126,7 @@ class BrowseItemsTest {
 
   @Test
   fun everyMediaTypeMapsToADistinctMedia3Constant() {
-    // Nine enum members, nine constants, asserted as an exact ordered list. A `when` with a wrong
+    // Eleven enum members, eleven constants, asserted as an exact ordered list. A `when` with a wrong
     // arm, or an `else ->` that swallowed a member, fails here rather than showing a book as a
     // song in a car three screens away.
     assertThat(io.github.helios57.muplay.model.browse.BrowseMediaType.entries.map(BrowseItems::mediaTypeOf))
@@ -135,15 +135,17 @@ class BrowseItemsTest {
         MediaMetadata.MEDIA_TYPE_ALBUM,
         MediaMetadata.MEDIA_TYPE_ARTIST,
         MediaMetadata.MEDIA_TYPE_MUSIC,
+        MediaMetadata.MEDIA_TYPE_PLAYLIST,
         MediaMetadata.MEDIA_TYPE_AUDIO_BOOK,
         MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER,
         MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
         MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS,
+        MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,
         MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
       )
     // And they really are distinct -- a mapping that returned MEDIA_TYPE_MIXED for everything would
-    // otherwise need nine separate assertions to catch.
-    assertThat(BrowseMediaType.entries.map(BrowseItems::mediaTypeOf).toSet()).hasSize(9)
+    // otherwise need eleven separate assertions to catch.
+    assertThat(BrowseMediaType.entries.map(BrowseItems::mediaTypeOf).toSet()).hasSize(11)
   }
 
   @Test

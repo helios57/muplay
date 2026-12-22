@@ -26,6 +26,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import io.github.helios57.muplay.library.OUT_OF_SCOPE_SUFFIX
 import io.github.helios57.muplay.model.LibraryRole
+import io.github.helios57.muplay.database.CredentialStoreEntryPoint
 import io.github.helios57.muplay.setup.LibraryRepositoryEntryPoint
 import io.github.helios57.muplay.ui.NAV_TAB_TAG_PREFIX
 import dagger.hilt.android.EntryPointAccessors
@@ -111,8 +112,8 @@ class StoreScreenshotsTest {
 
   /**
    * The reset has to happen before the Activity is created — see `FirstRunJourneyTest`'s own note
-   * on why this is a `RuleChain` and not an `@Before`. Untagging every library is what makes
-   * `StartDestinationViewModel` choose `Setup`, which is the first screenshot.
+   * on why this is a `RuleChain` and not an `@Before`. Signing out and untagging every library is
+   * what makes the app open on the sign-in form, which is the first screenshot.
    */
   @get:Rule(order = 1)
   val rules: RuleChain = RuleChain.outerRule(StartOnSetup()).around(composeRule)
@@ -121,8 +122,15 @@ class StoreScreenshotsTest {
     override fun before() = runBlocking {
       val repository = libraryRepository()
       repository.allIds().forEach { id -> repository.setRole(id, LibraryRole.UNASSIGNED) }
+      credentialStore().clear()
     }
   }
+
+  private fun credentialStore() =
+    EntryPointAccessors.fromApplication(
+      InstrumentationRegistry.getInstrumentation().targetContext.applicationContext,
+      CredentialStoreEntryPoint::class.java,
+    ).credentialStore()
 
   private fun libraryRepository() =
     EntryPointAccessors.fromApplication(

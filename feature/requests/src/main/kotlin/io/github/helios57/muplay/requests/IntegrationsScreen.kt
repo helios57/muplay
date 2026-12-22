@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -17,6 +18,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -159,6 +163,7 @@ private fun SetupForm(
       onValueChange = onUrlChange,
       singleLine = true,
       isError = form.urlText.isNotEmpty() && form.urlError != null,
+      keyboardOptions = verbatim(KeyboardType.Uri, ImeAction.Next),
       label = { Text("${form.service.displayName} address") },
       modifier = Modifier.fillMaxWidth().testTag("setup:url"),
     )
@@ -178,6 +183,9 @@ private fun SetupForm(
       // Masked. An API key here is instance-wide and admin-equivalent on both services; it does not
       // belong on a screen somebody is holding up in a room.
       visualTransformation = PasswordVisualTransformation(),
+      // The mask hides it from the room and not from the keyboard, which learns what is typed into
+      // an ordinary field and offers it again elsewhere.
+      keyboardOptions = verbatim(KeyboardType.Password, ImeAction.Done),
       label = { Text("API key") },
       modifier = Modifier.fillMaxWidth().testTag("setup:key"),
     )
@@ -204,3 +212,11 @@ private fun SetupForm(
     }
   }
 }
+
+/** Text that is used exactly as typed. */
+private fun verbatim(type: KeyboardType, action: ImeAction) = KeyboardOptions(
+  capitalization = KeyboardCapitalization.None,
+  autoCorrectEnabled = false,
+  keyboardType = type,
+  imeAction = action,
+)

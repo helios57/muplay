@@ -1581,7 +1581,7 @@ class ConventionTest {
     val sources = module.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
     assertThat(sources).describedAs("Kotlin sources under ${module.path}").isNotEmpty()
 
-    val castImport = Regex("""^import\s+app\.muplay\.cast""", RegexOption.MULTILINE)
+    val castImport = Regex("""^import\s+io\.github\.helios57\.muplay\.cast""", RegexOption.MULTILINE)
     val offendingSources = sources
       .filter { castImport.containsMatchIn(it.readText()) }
       .map { it.path }
@@ -2762,7 +2762,49 @@ class ConventionTest {
       .containsExactly("app/src/main/kotlin/io/github/helios57/muplay/ui/MuPlayApp.kt")
   }
 
+  /**
+   * The JVM modules are compiled against a JDK and run on a phone. Android lint's NewApi check, which
+   * finds this in every other module, does not read them, and their tests run on that same JDK.
+   *
+   * `HttpWire` read a speaker's answer with `InputStream.readNBytes`, which Android has since version
+   * 13. Below that every cast died with a `NoSuchMethodError`, and nothing here was red.
+   *
+   * These are the ones that have an obvious use here, not all there are.
+   */
+  @Test
+  fun `no jvm module calls a java method the oldest supported phone does not have`() {
+    val root = repoRoot()
+    val modules = root.walkTopDown()
+      .onEnter { it.name != "build" && it.name != ".git" && it.name != ".claude" && it.name != "build-logic" }
+      .filter { it.name == "build.gradle.kts" && kotlinCode(it.readText()).contains("muplay.jvm.library") }
+      .map { it.parentFile }
+      .toList()
+    assertThat(modules.map { it.name }).describedAs("JVM modules").contains("cast", "network", "model")
+
+    val sources = modules.flatMap { module ->
+      File(module, "src/main").walkTopDown().filter { it.extension == "kt" }
+    }
+    val tooNew = sources.flatMap { file ->
+      val code = kotlinCode(file.readText())
+      NEWER_THAN_THE_OLDEST_PHONE.filterKeys { it.containsMatchIn(code) }.values
+        .map { "${file.relativeTo(root).invariantSeparatorsPath}: $it" }
+    }
+
+    assertThat(tooNew).describedAs("minSdk is 26, and a JDK has these where that phone does not").isEmpty()
+  }
+
   private companion object {
+    /** What to look for, and what it is. */
+    val NEWER_THAN_THE_OLDEST_PHONE = mapOf(
+      Regex("""\breadNBytes\s*\(""") to "InputStream.readNBytes, Android 13",
+      Regex("""\breadAllBytes\s*\(""") to "InputStream.readAllBytes, Android 13",
+      Regex("""\bskipNBytes\s*\(""") to "InputStream.skipNBytes, Android 14",
+      Regex("""\btransferTo\s*\(""") to "InputStream.transferTo, Android 13",
+      Regex("""URL(De|En)coder\s*\.\s*(de|en)code\s*\([^)]*\bUTF_8\s*[,)]""") to
+        "URLDecoder/URLEncoder with a Charset, Android 13; the overload with a charset's name is old",
+      Regex("""\bjava\.net\.http\b""") to "java.net.http, never on Android",
+    )
+
     val DECLARED_PERMISSION =
       Regex("""<uses-permission[^>]*android:name="([^"]+)"""")
 

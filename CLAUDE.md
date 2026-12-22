@@ -2413,3 +2413,71 @@ use. It then fired on every `val current` in the tree and reported `["Scrobbling
 capability, which read like a real over-claim and cost several runs to trace. Scope a mechanical
 rename to the module that owns the identifier (`src/main` and its own tests), and `git diff` the
 `src/test` files it touched before running anything.
+
+## Lint never reads the JVM modules, so a call Android does not have ships green
+
+Measured 2026-12-22. `HttpWire` read a speaker's answer with `InputStream.readNBytes`. A JDK has it
+since 11 and Android since **13**, `minSdk` is 26, and on everything below 13 every cast died with a
+`NoSuchMethodError`. Nothing was red: `:core:{binaural,cast,model,network,testing}` apply
+`muplay.jvm.library`, Android lint's `NewApi` check reads Android modules only, and their tests run on
+the same JDK they are compiled against. The emulator here is API 37 and has the method too.
+
+`ConventionTest`'s `no jvm module calls a java method the oldest supported phone does not have` bans
+the few that are likely to come up. It is a list, not a proof. What finds all of them is reading the
+method references out of the APK's dex files and comparing them with
+`$ANDROID_HOME/platforms/android-*/data/api-versions.xml`.
+
+## A coroutine `Mutex` around disk work deadlocks a test that blocks the main thread
+
+Measured 2026-12-22. `QueueStore.save` held a `Mutex` across `withContext(Dispatchers.IO)`, called
+from the service's scope on the main thread. The coroutine has to come back to the main thread to let
+go of the lock, and `QueueKeeperTest` was sitting there in `runBlocking { store.load() }`, waiting for
+it. The whole `:core:media` suite hung for five minutes with nothing in the report. `onDestroy` can
+do the same in the app, because it blocks on a last write.
+
+For "one at a time and in order", give the work a dispatcher of its own instead:
+`Dispatchers.IO.limitedParallelism(1)`. Nothing is held while waiting for the main thread. What
+names the cause is a thread dump: `adb shell kill -3 <pid>`, then the trace in `logcat` or
+`/data/anr`.
+
+## Media3 plays the empty list you answer `onSetMediaItems` with
+
+Read from 1.11.0's bytecode, 2026-12-22. A future that **fails** leaves the player as it is; one that
+completes with **no items** replaces the running queue with nothing. So "that was not found" and
+"there is no network" must be failures. Answering them with an empty list stopped the music of
+somebody who asked their car for an album in a tunnel. `MuPlayLibraryCallback.queueOrRefusal` is the
+one place that decides it.
+
+## `am instrument` leaves the app signed in, and the next `:app` suite starts from that
+
+Measured 2026-12-22. `connectedDebugAndroidTest` uninstalls the app when it ends; a run by hand with
+`adb shell am instrument` does not. One `MuPlaybackServiceTest` by hand left an app that was signed in
+with no library tagged, and a full `:app` run after it failed 14 of 14 with *"the app to decide
+between setup and the library ... still not satisfied after 30000 ms"*. That state opens on "Your
+server has a new library", with no "Server URL" field on it. `reachLibraryScreen()` answers it now,
+and `NewLibraryJourneyTest` holds it. Still: after a run by hand, uninstall
+`io.github.helios57.muplay` and `io.github.helios57.muplay.test`.
+
+Two more reds of that day had one cause between them, a queue some earlier class had left. It was
+still playing the same song 27 s in, so "wait for the position to reach 500 ms" was met before the
+new queue had begun. And a class that switched repeat on left it on for every class after it. The
+player outlives a test class: clear it in `@Before` and put its modes back in `@After`.
+
+## A `StateFlow` counts your own collector, and `MediaController.release()` calls you back at once
+
+Measured 2026-12-22, two defects in `PlaybackConnection` that had one cause. The position ticker was
+meant to run only while a screen watches, and asked `_state.subscriptionCount` -- while collecting
+`_state` itself to learn whether anything played. It was its own watcher: the position was read four
+times a second for as long as music played, screen off or not. The same count then told
+`onDisconnected` that somebody was still looking, so **releasing a connection opened a new one**, and
+the service it was bound to could never end. Take "is it playing" from a flow of its own and count
+only the subscribers of the one the screens read.
+
+`release()` runs `onDisconnected` before it returns. Clear the field that says "this is the live
+controller" first, or the callback takes its own release for a lost session.
+
+What hid it: a test that stops the service and asserts that "it comes back with the queue" is green
+when the service never went away. `MuPlaybackServiceTest.stopTheService()` waits until
+`getRunningServices` no longer lists it. The first thing it found was a queue that had been emptied
+and came back after a restart, because the write that forgets it is delayed by half a second and
+`onDestroy` did not make up for it.

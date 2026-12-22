@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -32,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
@@ -196,6 +198,186 @@ class UpnpPlayerTest {
   }
 
   @Test
+  fun aVolumeKeyIsOneStepOnTheSpeakerAndMuteGoesBackToWhereItWas() {
+    // The hardware keys do not send a number. The session turns them into these calls, and a command
+    // `SimpleBasePlayer` advertises without a handler throws on the main thread: the app closed.
+    val player = player()
+    onMain { player.setMediaItems(items.toMutableList(), 0, 0L); player.prepare() }
+    awaitLoadSettled()
+    onMain { player.setDeviceVolume(SPEAKER_VOLUME, 0) }
+    awaitVolume(SPEAKER_VOLUME)
+
+    onMain { player.increaseDeviceVolume(0) }
+    awaitVolume(SPEAKER_VOLUME + 4)
+    onMain { player.decreaseDeviceVolume(0) }
+    awaitVolume(SPEAKER_VOLUME)
+
+    onMain { player.setDeviceMuted(true, 0) }
+    awaitVolume(0)
+    awaitCondition("Media3 to call it muted") { onMain { player.isDeviceMuted } }
+    onMain { player.setDeviceMuted(false, 0) }
+    awaitVolume(SPEAKER_VOLUME)
+  }
+
+  @Test
+  fun aSpeakerThatWasSilentAllAlongIsUnmutedByOneStep() {
+    val player = player()
+    onMain { player.setMediaItems(items.toMutableList(), 0, 0L); player.prepare() }
+    awaitLoadSettled()
+    onMain { player.setDeviceVolume(0, 0) }
+    awaitVolume(0)
+    awaitCondition("Media3 to call it muted") { onMain { player.isDeviceMuted } }
+
+    // Muting what is silent already must not be remembered as "go back to zero".
+    onMain { player.setDeviceMuted(true, 0) }
+    onMain { player.setDeviceMuted(false, 0) }
+
+    awaitVolume(4)
+    // ...and un-muting what can be heard changes nothing.
+    awaitCondition("Media3 to call it audible") { onMain { !player.isDeviceMuted } }
+    val sent = fake.soapRequests.count { it.action == "SetVolume" }
+    onMain { player.setDeviceMuted(false, 0) }
+    runBlocking { player.awaitCommands() }
+    assertThat(fake.soapRequests.count { it.action == "SetVolume" }).isEqualTo(sent)
+  }
+
+  @Test
+  fun theQueueCanBeEditedWhileASpeakerPlaysAndTheTrackPlayingIsLeftAlone() {
+    // Add to queue, play next, remove and reorder all end up here. Two commands back to back, too:
+    // each names positions in the queue the one before it left.
+    val player = player()
+    onMain { player.setMediaItems(items.toMutableList(), 0, 0L); player.prepare(); player.play() }
+    awaitCondition("Media3 to see it playing") { onMain { player.isPlaying } }
+
+    onMain {
+      player.addMediaItem(0, items[1])
+      player.moveMediaItem(1, 2)
+    }
+
+    awaitCondition("the edits to settle") { queueOf(player) == listOf(1, 1, 0).map { songs[it].id } }
+    awaitCondition("the current item to have moved with them") {
+      onMain { player.currentMediaItemIndex } == 2
+    }
+    onMain { player.removeMediaItem(0) }
+    awaitCondition("the item to be gone") { queueOf(player) == listOf(1, 0).map { songs[it].id } }
+    awaitCondition("the index to follow") { onMain { player.currentMediaItemIndex } == 1 }
+    assertThat(onMain { player.isPlaying }).isTrue()
+    assertThat(fake.soapRequests.count { it.action == "SetAVTransportURI" }).isEqualTo(1)
+  }
+
+  @Test
+  fun removingTheTrackThatPlaysGoesOnWithTheNextOne() {
+    val player = player()
+    onMain { player.setMediaItems(items.toMutableList(), 0, 0L); player.prepare(); player.play() }
+    awaitCondition("Media3 to see it playing") { onMain { player.isPlaying } }
+
+    onMain { player.removeMediaItem(0) }
+
+    awaitCondition("the second track to reach the speaker") { lastSetUriMetadata().contains(songs[1].id) }
+    awaitCondition("Media3 to see it playing") { onMain { player.isPlaying } }
+    assertThat(queueOf(player)).containsExactly(songs[1].id)
+  }
+
+  @Test
+  fun newDetailsForTheTrackThatPlaysDoNotStartItAgain() {
+    val player = player()
+    onMain { player.setMediaItems(items.toMutableList(), 0, 0L); player.prepare(); player.play() }
+    awaitCondition("Media3 to see it playing") { onMain { player.isPlaying } }
+    val renamed = items[0].buildUpon()
+      .setMediaMetadata(items[0].mediaMetadata.buildUpon().setTitle("Renamed").build())
+      .build()
+
+    onMain { player.replaceMediaItem(0, renamed) }
+
+    awaitCondition("the new title") { onMain { player.mediaMetadata.title.toString() } == "Renamed" }
+    assertThat(onMain { player.isPlaying }).isTrue()
+    // Media3 shows the new title before the speaker has been told anything. Commands are carried out
+    // in order, so once a later one has arrived, whatever the edit sends has been sent.
+    onMain { player.pause() }
+    awaitCondition("the pause to reach the speaker") { fake.currentTransportState() == "PAUSED_PLAYBACK" }
+    assertThat(onMain { player.currentMediaItemIndex }).isZero()
+    assertThat(fake.soapRequests.count { it.action == "SetAVTransportURI" }).isEqualTo(1)
+  }
+
+  @Test
+  fun severalTracksCanBeReplacedAtOnceWhileTheOneThatPlaysGoesOn() {
+    // One track stays, one makes way for another, one is new, and one has nothing to play from. The
+    // last is left out of the queue on both sides, or every position after it would be off by one.
+    val player = player()
+    onMain { player.setMediaItems(items.toMutableList(), 0, 0L); player.prepare(); player.play() }
+    awaitCondition("Media3 to see it playing") { onMain { player.isPlaying } }
+    val another = items[1].buildUpon().setMediaId("another").build()
+    val nothingToPlay = MediaItem.Builder().setMediaId("nothing-to-play").build()
+
+    onMain { player.replaceMediaItems(0, 2, listOf(items[0], another, nothingToPlay, items[1])) }
+
+    awaitCondition("the queue to be the new one") {
+      queueOf(player) == listOf(songs[0].id, "another", songs[1].id)
+    }
+    assertThat(onMain { player.isPlaying }).isTrue()
+    assertThat(onMain { player.currentMediaItemIndex }).isZero()
+    runBlocking { player.awaitCommands() }
+    assertThat(fake.soapRequests.count { it.action == "SetAVTransportURI" }).isEqualTo(1)
+  }
+
+  @Test
+  fun aSpeakerThatRunsDryIsShownAsLoadingAndPlaysOnByItself() {
+    // Media3 calls that buffering: the screen shows a spinner and the pause button stays, because
+    // the music goes on as soon as the speaker has caught up.
+    val player = player()
+    onMain { player.setMediaItems(items.toMutableList(), 0, 0L); player.prepare(); player.play() }
+    awaitCondition("Media3 to see it playing") { onMain { player.isPlaying } }
+
+    fake.transitionTo("TRANSITIONING")
+
+    awaitCondition("Media3 to see it loading") {
+      onMain { player.playbackState } == Player.STATE_BUFFERING
+    }
+    assertThat(onMain { player.playWhenReady }).isTrue()
+    assertThat(onMain { player.playerError }).isNull()
+    fake.transitionTo("PLAYING")
+    awaitCondition("Media3 to see it playing again") { onMain { player.isPlaying } }
+  }
+
+  @Test
+  fun waitingForTheCommandsOfAPlayerThatGotNoneIsOverAtOnce() {
+    // What moving the music back to the phone does, also when nothing was ever sent to the speaker.
+    val player = player()
+
+    runBlocking { withTimeout(AWAIT_MS) { player.awaitCommands() } }
+
+    assertThat(fake.soapRequests).isEmpty()
+  }
+
+  @Test
+  fun clearingTheQueueStopsTheSpeaker() {
+    // What signing out does, casting or not.
+    val player = player()
+    onMain { player.setMediaItems(items.toMutableList(), 0, 0L); player.prepare(); player.play() }
+    awaitCondition("Media3 to see it playing") { onMain { player.isPlaying } }
+
+    onMain { player.clearMediaItems() }
+
+    awaitCondition("the speaker to stop") { fake.currentTransportState() == "STOPPED" }
+    assertThat(onMain { player.mediaItemCount }).isZero()
+    assertThat(onMain { player.playerError }).isNull()
+  }
+
+  @Test
+  fun rewindAndFastForwardAreOfferedAndReachTheSpeaker() {
+    // The two buttons the notification shows for a book.
+    val player = player()
+    onMain { player.setMediaItems(items.toMutableList(), 0, START_POSITION_MS); player.prepare() }
+    awaitLoadSettled()
+    val back = onMain { player.seekBackIncrement }
+
+    assertThat(onMain { player.isCommandAvailable(Player.COMMAND_SEEK_FORWARD) }).isTrue()
+    onMain { player.seekBack() }
+
+    awaitCondition("the rewind to reach the speaker") { lastSeekTargetMs() == START_POSITION_MS - back }
+  }
+
+  @Test
   fun speedIsReportedAsOneAndCannotBeAskedFor() {
     // `AVTransport::Play` takes `Speed="1"`, and no renderer this app targets implements anything
     // else. A book's per-item speed is real and is honoured locally; while cast it cannot be, and
@@ -300,6 +482,15 @@ class UpnpPlayerTest {
     onMain { player.setMediaItems(mutableListOf(unknown), 0, 0L) }
 
     assertThat(onMain { player.duration }).isEqualTo(C.TIME_UNSET)
+
+    // A server that could not read the length says zero, which is the same "not known".
+    val zero = unknown.buildUpon()
+      .setMediaId("length-zero")
+      .setMediaMetadata(MediaMetadata.Builder().setDurationMs(0L).build())
+      .build()
+    onMain { player.setMediaItems(mutableListOf(zero), 0, 0L) }
+    awaitCondition("the second queue") { queueOf(player) == listOf("length-zero") }
+    assertThat(onMain { player.duration }).isEqualTo(C.TIME_UNSET)
   }
 
   @Test
@@ -359,6 +550,23 @@ class UpnpPlayerTest {
     awaitCondition("the published token to be revoked") { registry.resolve(servedPath) == null }
   }
 
+  @Test
+  fun releasingWhileTheSpeakerHasFetchedNothingYetDoesNotSitThatWaitOut() {
+    // What switching to another speaker does to this one. The `Stop` waits behind the command that
+    // is waiting for a fetch, and came when that wait ran out.
+    val player = player()
+    fake.fetchesMedia = false
+    onMain { player.setMediaItems(items.toMutableList(), 0, 0L); player.prepare(); player.play() }
+    awaitCondition("the renderer to be told to play") { fake.soapRequests.any { it.action == "Play" } }
+
+    onMain { player.release() }
+    this.player = null
+
+    awaitCondition("the renderer to be stopped", CastRouter.DEFAULT_PROOF_TIMEOUT_MS / 2) {
+      fake.soapRequests.any { it.action == "Stop" }
+    }
+  }
+
   // ---- harness --------------------------------------------------------------------------------
 
   private fun player(): UpnpPlayer = onMain {
@@ -395,6 +603,14 @@ class UpnpPlayerTest {
       val loaded = actions.lastIndexOf("SetAVTransportURI")
       loaded >= 0 && actions.drop(loaded).contains("GetTransportInfo")
     }
+  }
+
+  private fun awaitVolume(percent: Int) = awaitCondition("the speaker's volume to be $percent") {
+    fake.soapRequests.lastOrNull { it.action == "SetVolume" }?.arguments?.last()?.second == "$percent"
+  }
+
+  private fun queueOf(player: UpnpPlayer): List<String> = onMain {
+    (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
   }
 
   private fun lastSeekTargetMs(): Long {

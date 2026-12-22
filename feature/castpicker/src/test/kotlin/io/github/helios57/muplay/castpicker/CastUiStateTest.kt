@@ -102,8 +102,7 @@ class CastUiStateTest {
     // Two observations of one boolean across three rows, so `isConnected` cannot be a constant.
     val state = castUiState(
       discovery(generic("uuid:a", "A", "X"), generic("uuid:b", "B", "X"), generic("uuid:c", "C", "X")),
-      CastSessionState.Playing("B"),
-      connectedUdn = "uuid:b",
+      CastSessionState.Playing("B", "uuid:b"),
     ) as CastUiState.Devices
 
     assertThat(state.devices.map { it.isConnected }).containsExactly(false, true, false)
@@ -124,30 +123,62 @@ class CastUiStateTest {
   // ---- which device is connected --------------------------------------------------------------
 
   @Test
-  fun `the connected udn is resolved from the session's device name`() {
-    val found = discovery(generic("uuid:a", "Küche", "X"), generic("uuid:b", "Study", "X"))
+  fun `two speakers with one name are told apart, and only the one playing is connected`() {
+    val state = castUiState(
+      discovery(
+        generic("uuid:left", "Living Room", "One", host = "10.0.0.21"),
+        generic("uuid:right", "Living Room", null, host = "10.0.0.22"),
+        generic("uuid:c", "Study", "Amp", host = "10.0.0.23"),
+      ),
+      CastSessionState.Playing("Living Room", "uuid:right"),
+    ) as CastUiState.Devices
 
-    assertThat(connectedUdn(found, CastSessionState.Playing("Study"))).isEqualTo("uuid:b")
-    assertThat(connectedUdn(found, CastSessionState.Connecting("Küche"))).isEqualTo("uuid:a")
+    assertThat(state.devices.map { it.isConnected }).containsExactly(false, true, false)
+    // An address only where there is nothing better: it means nothing to a listener otherwise.
+    assertThat(state.devices.map { it.subtitle }).containsExactly("One \u00b7 10.0.0.21", "10.0.0.22", "Amp")
   }
 
   @Test
-  fun `a session on a device that is not on this list resolves to nothing rather than to the first`() {
-    // The failure this rules out is `devices.firstOrNull()`, which marks the wrong speaker
-    // connected on every network where the real one has gone.
-    val found = discovery(generic("uuid:a", "Küche", "X"))
+  fun `the speaker in use is there before a search has finished`() {
+    // Opening the picker to stop the music, or to turn it down, must not take a three-second search.
+    val state = castUiState(
+      discovery = null,
+      CastSessionState.Playing("Küche", "uuid:a"),
+      volumePercent = 42,
+      isSearching = true,
+    ) as CastUiState.Devices
 
-    assertThat(connectedUdn(found, CastSessionState.Playing("Bedroom"))).isNull()
-    assertThat(connectedUdn(discovery = null, CastSessionState.Playing("Küche"))).isNull()
+    assertThat(state.devices.single().name).isEqualTo("Küche")
+    assertThat(state.devices.single().isConnected).isTrue()
+    assertThat(state.volumePercent).isEqualTo(42)
+    assertThat(state.isSearching).isTrue()
+  }
+
+  @Test
+  fun `the speaker in use stays listed when a search misses it, and is not called unreachable`() {
+    val state = castUiState(
+      discovery(
+        generic("uuid:b", "Study", "X"),
+        unreachable = listOf(
+          RememberedRenderer("uuid:a", "Küche", "http://10.0.0.9/d.xml"),
+          RememberedRenderer("uuid:z", "Bedroom", "http://10.0.0.8/d.xml"),
+        ),
+      ),
+      CastSessionState.Connecting("Küche", "uuid:a"),
+    ) as CastUiState.Devices
+
+    assertThat(state.devices.filter { it.isConnected }.map { it.name }).containsExactly("Küche")
+    assertThat(state.devices).hasSize(2)
+    assertThat(state.unreachable).containsExactly("Bedroom")
   }
 
   @Test
   fun `nothing is connected while idle, failed or lost`() {
-    val found = discovery(generic("uuid:a", "Küche", "X"))
-
-    assertThat(connectedUdn(found, CastSessionState.Idle)).isNull()
-    assertThat(connectedUdn(found, CastSessionState.Failed("Küche", "refused"))).isNull()
-    assertThat(connectedUdn(found, CastSessionState.Lost("Küche", 42_000L, "track-1"))).isNull()
+    assertThat(castDeviceName(CastSessionState.Playing("Küche", "uuid:a"))).isEqualTo("Küche")
+    assertThat(castDeviceName(CastSessionState.Connecting("Study", "uuid:b"))).isEqualTo("Study")
+    assertThat(castDeviceName(CastSessionState.Idle)).isNull()
+    assertThat(castDeviceName(CastSessionState.Failed("Küche", "refused"))).isNull()
+    assertThat(castDeviceName(CastSessionState.Lost("Küche", 42_000L, "track-1"))).isNull()
   }
 
   @Test
@@ -167,10 +198,10 @@ class CastUiStateTest {
     // CAST_SPEED_LIMIT_NOTICE exists to refuse for playback speed.
     val found = discovery(generic("uuid:a", "Küche", "X"))
 
-    val connected = castUiState(found, CastSessionState.Playing("Küche"), "uuid:a", volumePercent = 42)
+    val connected = castUiState(found, CastSessionState.Playing("Küche", "uuid:a"), volumePercent = 42)
     assertThat((connected as CastUiState.Devices).volumePercent).isEqualTo(42)
 
-    val idle = castUiState(found, CastSessionState.Idle, connectedUdn = null, volumePercent = 42)
+    val idle = castUiState(found, CastSessionState.Idle, volumePercent = 42)
     assertThat((idle as CastUiState.Devices).volumePercent).isNull()
   }
 
@@ -178,7 +209,7 @@ class CastUiStateTest {
   fun `a connected speaker with no reported volume carries none`() {
     val found = discovery(generic("uuid:a", "Küche", "X"))
 
-    val state = castUiState(found, CastSessionState.Playing("Küche"), "uuid:a", volumePercent = null)
+    val state = castUiState(found, CastSessionState.Playing("Küche", "uuid:a"), volumePercent = null)
 
     assertThat((state as CastUiState.Devices).volumePercent).isNull()
   }
@@ -221,7 +252,7 @@ class CastUiStateTest {
     assertThat(messages[0]).contains("Küche").contains("Ungroup")
     assertThat(messages[1]).contains("Küche").contains("could not reach this phone")
     assertThat(messages[2]).contains("Küche").contains("This phone could not reach")
-    assertThat(messages[3]).contains("Küche").contains("moved back to this phone")
+    assertThat(messages[3]).contains("Küche").contains("paused on this phone")
   }
 
   @Test
@@ -265,8 +296,8 @@ class CastUiStateTest {
   fun `an idle, connecting or playing session has no failure`() {
     // The other direction, so `castFailure` cannot be a constant.
     assertThat(castFailure(CastSessionState.Idle)).isNull()
-    assertThat(castFailure(CastSessionState.Playing("Küche"))).isNull()
-    assertThat(castFailure(CastSessionState.Connecting("Küche"))).isNull()
+    assertThat(castFailure(CastSessionState.Playing("Küche", "uuid:a"))).isNull()
+    assertThat(castFailure(CastSessionState.Connecting("Küche", "uuid:a"))).isNull()
   }
 
   @Test

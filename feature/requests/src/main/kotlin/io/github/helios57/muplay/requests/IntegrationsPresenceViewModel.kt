@@ -21,18 +21,17 @@ import kotlinx.coroutines.flow.stateIn
  * the kind that measure zero on `:app`'s bundle floor -- which only the emulator job can evaluate --
  * and here they are gated on the fast tier alongside everything else this feature decides.
  *
- * The initial value is **`false`**, so the requests destination is absent for the frame before
- * DataStore has answered rather than appearing and then vanishing. Fail-closed is the right
- * direction for a destination: absent-then-present is a screen arriving, present-then-absent is a
- * `NavDisplay` with a key it has no entry for.
+ * **`null` until the store has answered.** The first composition after the system killed the process
+ * can already have the requests screen on its restored back stack, and "no" at that moment is an
+ * answer nobody has: it took away the screen the user had been looking at.
  */
 @HiltViewModel
 class IntegrationsPresenceViewModel @Inject constructor(
   services: ConfiguredServices,
 ) : ViewModel() {
 
-  val anyConfigured: StateFlow<Boolean> =
+  val anyConfigured: StateFlow<Boolean?> =
     services.configured()
       .map { it.isNotEmpty() }
-      .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+      .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 }

@@ -33,6 +33,12 @@ interface MediaRequestDao {
   )
   suspend fun updateStatus(id: String, status: String, statusDetail: String?, updatedAtEpochMs: Long)
 
+  @Query(
+    "UPDATE media_requests SET status = :to, statusDetail = NULL, updatedAtEpochMs = :updatedAtEpochMs " +
+      "WHERE status = :from",
+  )
+  suspend fun replaceStatus(from: String, to: String, updatedAtEpochMs: Long)
+
   @Query("DELETE FROM media_requests WHERE id = :id")
   suspend fun delete(id: String)
 }

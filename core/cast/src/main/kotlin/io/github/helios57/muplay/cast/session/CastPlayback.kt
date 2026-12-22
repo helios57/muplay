@@ -3,6 +3,9 @@ package io.github.helios57.muplay.cast.session
 /** The four states a Media3 `Player` reports, named without depending on Media3. */
 enum class CastPlaybackState { IDLE, BUFFERING, READY, ENDED }
 
+/** What follows the end of a track. Media3's three repeat modes, named without depending on it. */
+enum class CastRepeat { OFF, ALL, ONE }
+
 /**
  * **Everything a `Player` needs to report, as one immutable value.**
  *
@@ -40,6 +43,7 @@ data class CastPlayback(
   val volumePercent: Int,
   /** Whether the device's own service description declares a **time** seek mode. */
   val canSeek: Boolean,
+  val repeat: CastRepeat,
   val failure: CastFailure?,
 ) {
 
@@ -90,6 +94,7 @@ data class CastPlayback(
       durationMs = 0L,
       volumePercent = CastSession.DEFAULT_VOLUME_PERCENT,
       canSeek = false,
+      repeat = CastRepeat.OFF,
       failure = null,
     )
   }

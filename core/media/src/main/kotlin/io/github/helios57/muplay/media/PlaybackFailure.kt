@@ -64,14 +64,16 @@ enum class PlaybackFailure {
      * stale the next time Media3 adds a code, and the failure mode of a stale list here is a
      * specific error silently becoming [Unknown].
      *
-     * The two that are called out by name are the two a user can act on: a bad password and a
-     * missing file both arrive as `ERROR_CODE_IO_BAD_HTTP_STATUS`, and neither is a network
+     * The ones called out by name are the ones where the server did answer: a bad password and a
+     * missing file both arrive as `ERROR_CODE_IO_BAD_HTTP_STATUS`, an error document sent in place
+     * of the song as `ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE`, and none of them is a network
      * problem however much the 2000s range says otherwise.
      */
     fun of(errorCode: Int?): PlaybackFailure? = when (errorCode) {
       null -> null
       PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
       PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+      PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
       -> Server
       PlaybackException.ERROR_CODE_REMOTE_ERROR -> Server
       in IO_RANGE -> Connection

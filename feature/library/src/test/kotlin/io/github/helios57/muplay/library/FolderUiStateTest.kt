@@ -31,6 +31,7 @@ class FolderUiStateTest {
     val state = folderContent(
       listing = FolderListing(path = "", folders = listOf(folder), tracks = emptyList()),
       pathedSongCount = 3,
+      areBooks = false,
     )
 
     assertThat(state.folders).containsExactly(folder)
@@ -48,6 +49,7 @@ class FolderUiStateTest {
         tracks = listOf(song("s1", "Fourth Author/Multi Part Book/01.mp3")),
       ),
       pathedSongCount = 3,
+      areBooks = false,
     )
 
     assertThat(state.title).isEqualTo("Multi Part Book")
@@ -62,6 +64,7 @@ class FolderUiStateTest {
     val state = folderContent(
       listing = FolderListing(path = "", folders = emptyList(), tracks = emptyList()),
       pathedSongCount = 0,
+      areBooks = false,
     )
 
     assertThat(state.emptyReason).isEqualTo(FolderEmptyReason.AwaitingSync)
@@ -72,6 +75,7 @@ class FolderUiStateTest {
     val state = folderContent(
       listing = FolderListing(path = "", folders = emptyList(), tracks = emptyList()),
       pathedSongCount = 12,
+      areBooks = false,
     )
 
     assertThat(state.emptyReason).isEqualTo(FolderEmptyReason.Empty)
@@ -84,6 +88,7 @@ class FolderUiStateTest {
     val state = folderContent(
       listing = FolderListing(path = "Fourth Author", folders = listOf(folder), tracks = emptyList()),
       pathedSongCount = 3,
+      areBooks = false,
     )
 
     assertThat(state.emptyReason).isNull()
@@ -95,6 +100,7 @@ class FolderUiStateTest {
     val nothing = folderContent(
       listing = FolderListing(path = "Empty", folders = emptyList(), tracks = emptyList()),
       pathedSongCount = 12,
+      areBooks = false,
     )
     assertThat(nothing.canShuffle)
       .describedAs("a shuffle control that starts nothing is a button that does not work")
@@ -107,6 +113,7 @@ class FolderUiStateTest {
         tracks = listOf(song("s1", "Fourth/a.mp3")),
       ),
       pathedSongCount = 12,
+      areBooks = false,
     )
     assertThat(tracks.canShuffle).isTrue
   }
@@ -119,6 +126,7 @@ class FolderUiStateTest {
     val state = folderContent(
       listing = FolderListing(path = "", folders = listOf(folder), tracks = emptyList()),
       pathedSongCount = 3,
+      areBooks = false,
     )
 
     assertThat(state.canShuffle).isTrue
@@ -136,6 +144,14 @@ class FolderUiStateTest {
     // It names the control that fixes it, and the tab that control is on.
     assertThat(awaiting).contains("Refresh")
     assertThat(awaiting).contains("Albums")
+  }
+
+  @Test
+  fun `the files of a book are not offered to the queue`() {
+    val listing = FolderListing(path = "", folders = listOf(folder), tracks = emptyList())
+
+    assertThat(folderContent(listing, 3, areBooks = true).canQueue).isFalse()
+    assertThat(folderContent(listing, 3, areBooks = false).canQueue).isTrue()
   }
 
   @Test

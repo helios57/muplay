@@ -10,17 +10,17 @@ package io.github.helios57.muplay.media
  * that makes it concrete -- it is an ordinary race a user can lose (an album whose songs the mirror
  * has not delivered yet), it changes nothing, and it says nothing.
  *
- * [trackCount] is carried rather than the sentence, because a sentence is the UI layer's and this
+ * A count is carried rather than the sentence, because a sentence is the UI layer's and this
  * module has no strings in it. `:feature:player`'s `queueEditMessage` is where it becomes words.
  */
 sealed interface QueueEdit {
 
-  /** How many tracks the edit put on the queue. Always one or more. */
-  val trackCount: Int
-
   /** Appended to the end of the queue. */
-  data class Appended(override val trackCount: Int) : QueueEdit
+  data class Appended(val trackCount: Int) : QueueEdit
 
   /** Inserted directly after whatever is playing. */
-  data class InsertedNext(override val trackCount: Int) : QueueEdit
+  data class InsertedNext(val trackCount: Int) : QueueEdit
+
+  /** Nothing was queued, because everything that was asked for belongs to an audiobook. */
+  data object OnlyBooks : QueueEdit
 }

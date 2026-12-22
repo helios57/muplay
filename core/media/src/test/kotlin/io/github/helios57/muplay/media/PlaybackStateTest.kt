@@ -1,6 +1,7 @@
 package io.github.helios57.muplay.media
 
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import io.github.helios57.muplay.cast.net.CredentialQuery
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -178,4 +179,26 @@ class PlaybackStateTest {
     assertThat(printed).doesNotContain("<redacted>")
   }
 
+
+  @Test
+  fun `a track that is still loading counts as playing, so the button offers to pause it`() {
+    // Media3's own `isPlaying` is false while it buffers. On a slow connection the button then
+    // offered "play" for something that was about to start, and tapping it changed nothing.
+    assertThat(PlaybackState.isPlayingOf(true, Player.STATE_BUFFERING, Player.PLAYBACK_SUPPRESSION_REASON_NONE)).isTrue
+    assertThat(PlaybackState.isPlayingOf(true, Player.STATE_READY, Player.PLAYBACK_SUPPRESSION_REASON_NONE)).isTrue
+  }
+
+  @Test
+  fun `paused, stopped, finished and held back by a call are not playing`() {
+    val none = Player.PLAYBACK_SUPPRESSION_REASON_NONE
+    assertThat(PlaybackState.isPlayingOf(false, Player.STATE_READY, none)).isFalse
+    assertThat(PlaybackState.isPlayingOf(false, Player.STATE_BUFFERING, none)).isFalse
+    assertThat(PlaybackState.isPlayingOf(true, Player.STATE_IDLE, none)).isFalse
+    assertThat(PlaybackState.isPlayingOf(true, Player.STATE_ENDED, none)).isFalse
+    assertThat(
+      PlaybackState.isPlayingOf(
+        true, Player.STATE_READY, Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS,
+      ),
+    ).isFalse
+  }
 }

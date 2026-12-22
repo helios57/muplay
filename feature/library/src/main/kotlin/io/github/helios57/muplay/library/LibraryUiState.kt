@@ -1,8 +1,10 @@
 package io.github.helios57.muplay.library
 
 import io.github.helios57.muplay.model.Album
+import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
+import io.github.helios57.muplay.model.SearchResults
 import io.github.helios57.muplay.model.ShuffleResult
 import io.github.helios57.muplay.model.Song
 
@@ -24,8 +26,11 @@ sealed interface LibraryUiState {
   /**
    * @property selectedLibraryId always names a library present in [libraries] — see
    *   [libraryContent], which repairs a stale selection rather than rendering an empty screen.
-   * @property albums either the whole selected library or the search results, depending on
-   *   [query]. One list, so the screen has no branch of its own to get wrong.
+   * @property albums the whole selected library, or the albums a search found, or those of the
+   *   artist opened from one. One list, so the screen has no branch of its own to get wrong.
+   * @property found what a search found besides [albums], or `null` when the whole library is
+   *   shown -- which includes the moment between typing the first letter and its answer, so that
+   *   the shelf is replaced by the results and not by a blank.
    * @property discardedOutOfScope how many songs the last shuffle dropped because the mirror did
    *   not place them in the selected library. Normally zero.
    * @property syncMessage what the last [LibraryViewModel.refresh] found, or `null` when there is
@@ -37,7 +42,7 @@ sealed interface LibraryUiState {
    *   control that produces it. It is rendered from [LibraryNotice], not built by hand, and the
    *   second half of that rule is why [LibraryNotice.toMessage] is told whether a mirror exists:
    *   the old wording offered *"your last synced library"* on a first run that had none.
-   * @property emptyReason why [albums] is empty, or `null` when it is not. Four different
+   * @property emptyReason why there is nothing to list, or `null` when there is. Four different
    *   situations used to render one `"Nothing here yet."` — see [LibraryEmptyReason].
    */
   data class Content(
@@ -45,12 +50,29 @@ sealed interface LibraryUiState {
     val selectedLibraryId: Int,
     val query: String,
     val albums: List<Album>,
+    val found: FoundRows?,
     val shuffled: List<Song>,
     val discardedOutOfScope: Int,
     val syncMessage: String?,
     val emptyReason: LibraryEmptyReason?,
   ) : LibraryUiState
 }
+
+/**
+ * The rows of a search other than its albums.
+ *
+ * @property artist the artist whose albums are being shown instead of the results, or `null`.
+ */
+data class FoundRows(val songs: List<Song>, val artists: List<Artist>, val artist: Artist?)
+
+/** The last search that was answered: what for, what came back, and the artist opened from it. */
+data class SearchAnswer(
+  val query: String,
+  val results: SearchResults,
+  val artist: ArtistAlbums?,
+)
+
+data class ArtistAlbums(val artist: Artist, val albums: List<Album>)
 
 /**
  * Whether tapping [albumId] should open the book screen rather than the album screen: true for an
@@ -60,8 +82,27 @@ sealed interface LibraryUiState {
 fun LibraryUiState.opensAsBook(albumId: String): Boolean {
   val content = this as? LibraryUiState.Content ?: return false
   val libraryId = content.albums.firstOrNull { it.id == albumId }?.libraryId ?: return false
-  return content.libraries.firstOrNull { it.id == libraryId }?.role == LibraryRole.AUDIOBOOKS
+  return content.isBooks(libraryId)
 }
+
+/**
+ * The book to open for the found song at [index], or `null` when it is a song to play.
+ *
+ * A file of an audiobook is found like any other title, and playing the *search result* from it
+ * would run through chapters in the order they matched. The book's own screen has them in order,
+ * and knows where the listener stopped.
+ */
+fun LibraryUiState.bookOfFoundSong(index: Int): String? {
+  val content = this as? LibraryUiState.Content ?: return null
+  val song = content.found?.songs.orEmpty().getOrNull(index) ?: return null
+  return song.albumId.takeIf { content.isBooks(song.libraryId) }
+}
+
+/** Not a file of a book: see `QueueEditor`, which would refuse it. */
+internal fun LibraryUiState.Content.canQueue(song: Song): Boolean = !isBooks(song.libraryId)
+
+private fun LibraryUiState.Content.isBooks(libraryId: Int): Boolean =
+  libraries.firstOrNull { it.id == libraryId }?.role == LibraryRole.AUDIOBOOKS
 
 /**
  * Every rule the browse screen follows, as one pure function.
@@ -75,7 +116,7 @@ internal fun libraryContent(
   selectedLibraryId: Int?,
   query: String,
   albums: List<Album>,
-  searchAlbums: List<Album>,
+  search: SearchAnswer?,
   shuffle: ShuffleResult?,
   notice: LibraryNotice,
 ): LibraryUiState {
@@ -84,8 +125,13 @@ internal fun libraryContent(
   // A selection can go stale between syncs -- a library removed on the server leaves the screen
   // pointed at an id nothing matches, which would render as a permanently empty list.
   val selected = libraries.firstOrNull { it.id == selectedLibraryId }?.id ?: libraries.first().id
-  val searching = query.isNotBlank()
-  val shown = if (searching) searchAlbums else albums
+  val answer = search?.takeIf { query.isNotBlank() }
+  val opened = answer?.artist
+  val shown = when {
+    answer == null -> albums
+    opened == null -> answer.results.albums
+    else -> opened.albums
+  }
 
   // `albums`, not `shown`: whether a *mirror* exists is a question about what was synced, and a
   // search that matches nothing must not be allowed to answer "there is no library behind this".
@@ -96,30 +142,47 @@ internal fun libraryContent(
     selectedLibraryId = selected,
     query = query,
     albums = shown,
+    found = answer?.let { found(it.results, opened?.artist) },
     shuffled = shuffle?.songs.orEmpty(),
     discardedOutOfScope = shuffle?.discardedOutOfScope ?: 0,
     syncMessage = notice.toMessage(hasMirror),
-    emptyReason = emptyReasonFor(shown, searching, query, notice),
+    emptyReason = emptyReasonFor(shown, answer, notice),
   )
 }
 
+/** An opened artist stands alone: the songs and the other artists are behind the back control. */
+private fun found(results: SearchResults, artist: Artist?): FoundRows =
+  if (artist == null) FoundRows(results.songs, results.artists, null)
+  else FoundRows(emptyList(), emptyList(), artist)
+
 /**
- * Which of the four empties this is, or `null` when the list has something in it.
+ * Which of the four empties this is, or `null` when there is something to list.
  *
  * The order is the whole content of the decision. A search that matched nothing is a search
  * result whatever the sync did, so it comes first; and [LibraryEmptyReason.Empty] — the only
  * member that asserts the library really is empty — is reachable only once every reason to doubt
- * it has been ruled out.
+ * it has been ruled out. The search is named by [SearchAnswer.query] and not by what is in the
+ * search box, which may already be a letter ahead of the answer.
  */
 private fun emptyReasonFor(
   shown: List<Album>,
-  searching: Boolean,
-  query: String,
+  answer: SearchAnswer?,
   notice: LibraryNotice,
 ): LibraryEmptyReason? = when {
   shown.isNotEmpty() -> null
-  searching -> LibraryEmptyReason.SearchNoMatch(query)
+  answer != null ->
+    if (answer.results.isEmpty) LibraryEmptyReason.SearchNoMatch(answer.query) else null
   notice is LibraryNotice.Syncing -> LibraryEmptyReason.Syncing(notice.progress)
   notice is LibraryNotice.Failed -> LibraryEmptyReason.SyncFailed(notice.failure)
   else -> LibraryEmptyReason.Empty
 }
+
+/** "1 album", "12 albums". */
+internal fun albumCountLabel(count: Int): String = if (count == 1) "1 album" else "$count albums"
+
+/** Says how many are hidden and not how many there are: the search itself stops at fifty. */
+internal fun moreSongsLabel(hidden: Int): String =
+  if (hidden == 1) "Show 1 more song" else "Show $hidden more songs"
+
+internal fun moreArtistsLabel(hidden: Int): String =
+  if (hidden == 1) "Show 1 more artist" else "Show $hidden more artists"

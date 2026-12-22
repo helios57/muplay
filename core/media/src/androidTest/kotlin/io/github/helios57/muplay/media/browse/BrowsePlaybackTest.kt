@@ -17,6 +17,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.helios57.muplay.database.ShuffleRepository
 import io.github.helios57.muplay.model.ShufflePlan
 import io.github.helios57.muplay.model.Song
+import com.google.common.util.concurrent.ListenableFuture
+import java.util.concurrent.ExecutionException
+import io.github.helios57.muplay.media.browse.MuPlayLibraryCallback.Companion.NOTHING_TO_PLAY
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -171,8 +174,8 @@ class BrowsePlaybackTest {
     // exactly one mechanism -- the library role -- and an id a controller can type must not
     // bypass it. `bk-empty` is the other empty answer: a book row whose files the mirror has not
     // reached yet.
-    assertThat(setMediaItem("muplay/book/al-abbey").mediaIds).isEmpty()
-    assertThat(setMediaItem("muplay/book/bk-empty").mediaIds).isEmpty()
+    assertThat(refusalOf("muplay/book/al-abbey")).isEqualTo(NOTHING_TO_PLAY)
+    assertThat(refusalOf("muplay/book/bk-empty")).isEqualTo(NOTHING_TO_PLAY)
     // The control that keeps the two above from being vacuous: a real book id is playable.
     assertThat(setMediaItem("muplay/book/bk-nine").mediaIds).isNotEmpty
   }
@@ -247,10 +250,41 @@ class BrowsePlaybackTest {
 
   @Test
   fun aShuffleThatDrawsNothingIsNotPlayable() {
-    // No seeded draw for either library. An empty queue reaches a player as an
-    // IllegalArgumentException inside a ListenableFuture; nothing at all reaches a car as
-    // "there is nothing here".
-    assertThat(setMediaItem("muplay/shuffle/${BrowseGraph.MUSIC_LIBRARY_ID}").mediaIds).isEmpty()
+    // No seeded draw for either library, which is also what a car without a network gets. An empty
+    // queue would be given to the player, and take away the one that is playing.
+    assertThat(refusalOf("muplay/shuffle/${BrowseGraph.MUSIC_LIBRARY_ID}")).isEqualTo(NOTHING_TO_PLAY)
+  }
+
+  // ---- playlists ----------------------------------------------------------------------------------
+
+  @Test
+  fun aPlaylistRowPlaysItsSongsInItsOwnOrderFromTheTop() {
+    // Neither album order nor alphabetical, and from two albums.
+    graph.havePlaylists("Running" to listOf("tr-r1", "tr-a2", "tr-a1"))
+
+    val played = setMediaItem("muplay/playlist/pl-running")
+
+    assertThat(played.mediaIds).containsExactly("tr-r1", "tr-a2", "tr-a1")
+    assertThat(played.startIndex).isEqualTo(0)
+  }
+
+  @Test
+  fun aPlaylistThisPhoneDoesNotHaveIsNotPlayable() {
+    graph.havePlaylists("Running" to listOf("tr-r1"), "Empty" to emptyList())
+
+    assertThat(refusalOf("muplay/playlist/pl-gone")).isEqualTo(NOTHING_TO_PLAY)
+    assertThat(refusalOf("muplay/playlist/pl-empty")).isEqualTo(NOTHING_TO_PLAY)
+  }
+
+  @Test
+  fun aPlaylistCanBeAskedForByName() {
+    // "running" is in no song, album or book here, so without the playlists this answered with the
+    // first album on the shelf.
+    graph.havePlaylists("Running mix" to listOf("tr-r1", "tr-a2"))
+
+    val spoken = runBlocking { callback.spokenQueue("running") }
+
+    assertThat(spoken?.mediaItems?.map { it.mediaId }).containsExactly("tr-r1", "tr-a2")
   }
 
   // ---- what is not playable at all ---------------------------------------------------------------
@@ -263,17 +297,16 @@ class BrowsePlaybackTest {
     )
     // Mapped and asserted as an exact list rather than with `allMatch`, which is vacuously true on
     // an empty collection -- this plan's own rule 3.
-    assertThat(browsable.map { setMediaItem(it).mediaIds.size })
-      .containsExactly(0, 0, 0, 0, 0, 0, 0, 0)
+    assertThat(browsable.map(::refusalOf)).isEqualTo(browsable.map { NOTHING_TO_PLAY })
     // The control: the same call shape, on an id that *is* playable.
     assertThat(setMediaItem("muplay/album/al-abbey").mediaIds).hasSize(3)
   }
 
   @Test
   fun anIdThisBuildDoesNotRecogniseIsNotPlayable() {
-    assertThat(setMediaItem("muplay/nonsense/7").mediaIds).isEmpty()
-    assertThat(setMediaItem("muplay/album/does-not-exist").mediaIds).isEmpty()
-    assertThat(setMediaItem("no-such-song").mediaIds).isEmpty()
+    assertThat(refusalOf("muplay/nonsense/7")).isEqualTo(NOTHING_TO_PLAY)
+    assertThat(refusalOf("muplay/album/does-not-exist")).isEqualTo(NOTHING_TO_PLAY)
+    assertThat(refusalOf("no-such-song")).isEqualTo(NOTHING_TO_PLAY)
   }
 
   // ---- the Assistant, reaching an app that is already connected ---------------------------------
@@ -329,7 +362,7 @@ class BrowsePlaybackTest {
    * is deliberately full, and emptying it would change every other test in this file.
    */
   @Test
-  fun aSpokenQueryAnEmptyLibraryCannotAnswerIsAnEmptyQueueAndNotAnError() {
+  fun aSpokenQueryAnEmptyLibraryCannotAnswerIsRefused() {
     val empty = BrowseGraph.create(
       context,
       withProgress = false,
@@ -345,14 +378,8 @@ class BrowsePlaybackTest {
         )
         .build()
 
-      val played = played(
-        emptyCallback.onSetMediaItems(session, controller(), listOf(spoken), 0, 0L)
-          .get(TIMEOUT_SECONDS, TimeUnit.SECONDS),
-      )
-
-      assertThat(played.mediaIds).isEmpty()
-      assertThat(played.startIndex).isZero
-      assertThat(played.startPositionMs).isEqualTo(C.TIME_UNSET)
+      assertThat(refusalOf(emptyCallback.onSetMediaItems(session, controller(), listOf(spoken), 0, 0L)))
+        .isEqualTo(NOTHING_TO_PLAY)
     } finally {
       emptyCallback.release()
       empty.close()
@@ -433,7 +460,8 @@ class BrowsePlaybackTest {
   fun everyAnswerCarriesAnUnsetStartPosition() {
     // A **control**, and it is labelled as one: spec section 3's guarantee is enforced by
     // `MuPlayer`, which discards whatever arrives here. This asserts that this file does not try,
-    // on all three shapes of answer -- a browse row, a caller's own queue, and nothing at all.
+    // on both shapes of answer -- a browse row and a caller's own queue. (There is no third: a
+    // request nothing is found for is refused, so it carries no position.)
     // Passing `startPositionMs` through instead would change no other assertion in this repository.
     val own = runBlocking { graph.queueRepository.mediaItems(queueOf("al-abbey", startIndex = 0)) }
 
@@ -441,23 +469,17 @@ class BrowsePlaybackTest {
       listOf(
         setMediaItem("muplay/album/al-abbey").startPositionMs,
         onSetMediaItems(own, startIndex = 1, startPositionMs = 42_000L).startPositionMs,
-        setMediaItem("muplay/artists").startPositionMs,
       ),
-    ).containsExactly(C.TIME_UNSET, C.TIME_UNSET, C.TIME_UNSET)
+    ).containsExactly(C.TIME_UNSET, C.TIME_UNSET)
   }
 
   @Test
-  fun aRepositoryFailureBecomesAnEmptyQueueRatherThanAnExceptionOnTheFuture() {
+  fun aRepositoryFailureIsRefusedAndAddsNothing() {
     // The database is closed under the repository, which is what a real failure looks like from
-    // here. An exception on the future reaches Media3 as an `ExecutionException` it logs and
-    // swallows: nothing plays, and the session is left in a state a controller cannot retry from.
+    // here. The refusal says only that there is nothing to play: the failure itself may hold a URL.
     graph.database.close()
 
-    val played = setMediaItem("muplay/album/al-abbey")
-    assertThat(played.mediaIds).isEmpty()
-    assertThat(played.startIndex).isEqualTo(0)
-    assertThat(played.startPositionMs).isEqualTo(C.TIME_UNSET)
-
+    assertThat(refusalOf("muplay/album/al-abbey")).isEqualTo(NOTHING_TO_PLAY)
     assertThat(addMediaItems(listOf(MediaItem.Builder().setMediaId("tr-a1").build()))).isEmpty()
   }
 
@@ -469,6 +491,25 @@ class BrowsePlaybackTest {
     val startIndex: Int,
     val startPositionMs: Long,
   )
+
+  /** Why a tapped row was refused, or null when it was answered with a queue, an empty one included. */
+  private fun refusalOf(mediaId: String): String? = refusalOf(
+    callback.onSetMediaItems(
+      session,
+      controller(),
+      listOf(MediaItem.Builder().setMediaId(mediaId).build()),
+      0,
+      0L,
+    ),
+  )
+
+  private fun refusalOf(answer: ListenableFuture<MediaSession.MediaItemsWithStartPosition>): String? =
+    try {
+      answer.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+      null
+    } catch (refused: ExecutionException) {
+      refused.cause?.message
+    }
 
   /** One tapped browse row: a single item carrying nothing but its id, exactly as a car sends it. */
   private fun setMediaItem(

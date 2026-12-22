@@ -3,17 +3,24 @@ package io.github.helios57.muplay.book
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.helios57.muplay.database.AudiobookRepository
+import io.github.helios57.muplay.database.BookmarkRepository
+import io.github.helios57.muplay.database.BookmarkStore
 import io.github.helios57.muplay.database.BrowseRepository
+import io.github.helios57.muplay.database.ListeningSettings
 import io.github.helios57.muplay.media.AudiobookSnapshot
 import io.github.helios57.muplay.media.BookChapter
 import io.github.helios57.muplay.media.BookTimeline
 import io.github.helios57.muplay.media.PlaybackConnection
 import io.github.helios57.muplay.media.PlaybackState
+import io.github.helios57.muplay.media.isPlayingOrLoading
 import io.github.helios57.muplay.media.SleepTimerController
 import io.github.helios57.muplay.model.BookSettings
 import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.Bookmark
+import io.github.helios57.muplay.model.SkipLengths
 import io.github.helios57.muplay.model.SleepTimerRequest
 import io.github.helios57.muplay.model.SleepTimerState
+import io.github.helios57.muplay.model.StopMark
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
@@ -24,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -42,7 +50,14 @@ interface BookPlayerControls {
 
   val playback: StateFlow<PlaybackState>
 
+  /** The current item alone. Watching [playback] keeps the position being read; this does not. */
+  val mediaId: Flow<String?>
+
   val sleepTimer: StateFlow<SleepTimerState>
+
+  val skipLengths: Flow<SkipLengths>
+
+  val bookmarks: BookmarkStore
 
   /** Connects to the session. Without it [playback] never emits and the screen stays blank. */
   suspend fun connect()
@@ -69,9 +84,11 @@ interface BookPlayerControls {
   /** The position **inside the current item**, which is what `BookTimeline` compares against. */
   suspend fun currentPositionMs(): Long
 
-  suspend fun seekTo(positionMs: Long)
-
-  suspend fun seekTo(itemIndex: Int, positionMs: Long)
+  /**
+   * A place in the book: which file, and how far into it. The only seek there is. One without a
+   * file seeked in whatever was loaded, and one with a queue index in whatever was queued there.
+   */
+  suspend fun seekTo(mediaId: String, positionMs: Long)
 
   suspend fun setSpeed(speed: Float)
 
@@ -81,12 +98,19 @@ interface BookPlayerControls {
 
   fun cancelSleepTimer()
 
+  fun extendSleepTimer()
+
+  suspend fun setSkipLengths(lengths: SkipLengths)
+
   /** Which book a playing media id belongs to, or `null` if it is not an audiobook at all. */
   suspend fun bookIdFor(mediaId: String): String?
 
   suspend fun book(bookId: String): BookSummary?
 
   suspend fun timeline(bookId: String): List<BookChapter>
+
+  /** What is known of [timeline] without a request: see `BookTimelineReader.fileChapters`. */
+  suspend fun fileChapters(bookId: String): List<BookChapter>
 
   fun observeSettings(bookId: String): Flow<BookSettings>
 
@@ -98,7 +122,7 @@ interface BookPlayerControls {
  * The audiobook player.
  *
  * Everything the screen *shows* is [bookPlayerUiState], which is pure and gated on the fast tier.
- * What lives here is the part that cannot be pure: resolving which book is playing, and the seven
+ * What lives here is the part that cannot be pure: resolving which book is playing, and the
  * actions.
  */
 @HiltViewModel
@@ -112,16 +136,22 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
     audiobookSnapshot: AudiobookSnapshot,
     timelineReader: BookTimelineReader,
     sleepTimerController: SleepTimerController,
+    launcher: BookPlaybackLauncher,
+    listeningSettings: ListeningSettings,
+    bookmarkRepository: BookmarkRepository,
   ) : this(
     object : BookPlayerControls {
       override val playback: StateFlow<PlaybackState> = playbackConnection.state
+      override val mediaId: Flow<String?> = playbackConnection.mediaId
       override val sleepTimer: StateFlow<SleepTimerState> = sleepTimerController.state
+      override val skipLengths: Flow<SkipLengths> = listeningSettings.skipLengths
+      override val bookmarks: BookmarkStore = bookmarkRepository
 
       override suspend fun connect() {
         playbackConnection.controller()
       }
 
-      override suspend fun isPlaying(): Boolean = playbackConnection.controller().isPlaying
+      override suspend fun isPlaying(): Boolean = playbackConnection.controller().isPlayingOrLoading()
 
       override suspend fun play() = playbackConnection.controller().play()
 
@@ -141,11 +171,8 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
       override suspend fun currentPositionMs(): Long =
         playbackConnection.controller().currentPosition
 
-      override suspend fun seekTo(positionMs: Long) =
-        playbackConnection.controller().seekTo(positionMs)
-
-      override suspend fun seekTo(itemIndex: Int, positionMs: Long) =
-        playbackConnection.controller().seekTo(itemIndex, positionMs)
+      override suspend fun seekTo(mediaId: String, positionMs: Long) =
+        launcher.seekTo(mediaId, positionMs)
 
       override suspend fun setSpeed(speed: Float) =
         playbackConnection.controller().setPlaybackSpeed(speed)
@@ -159,15 +186,27 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
 
       override fun cancelSleepTimer() = sleepTimerController.cancel()
 
+      override fun extendSleepTimer() = sleepTimerController.extend()
+
+      override suspend fun setSkipLengths(lengths: SkipLengths) =
+        listeningSettings.setSkipLengths(lengths)
+
       // Through `AudiobookSnapshot`, which is the same in-memory map the resume policy reads --
-      // so the player and the policy cannot disagree about which book is playing.
-      override suspend fun bookIdFor(mediaId: String): String? =
-        audiobookSnapshot.itemFor(mediaId)?.bookId
+      // so the player and the policy cannot disagree about which book is playing. Asked once per
+      // file, so it has to wait for that map: an answer from before it was read is "not a book",
+      // and the screen then said "Nothing playing" over a playing book until its next file.
+      override suspend fun bookIdFor(mediaId: String): String? {
+        audiobookSnapshot.awaitLoaded()
+        return audiobookSnapshot.itemFor(mediaId)?.bookId
+      }
 
       override suspend fun book(bookId: String): BookSummary? = audiobookRepository.book(bookId)
 
       override suspend fun timeline(bookId: String): List<BookChapter> =
         timelineReader.timeline(bookId)
+
+      override suspend fun fileChapters(bookId: String): List<BookChapter> =
+        timelineReader.fileChapters(bookId)
 
       override fun observeSettings(bookId: String): Flow<BookSettings> =
         audiobookRepository.observeSettings(bookId)
@@ -180,13 +219,21 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
   private val book = MutableStateFlow<BookSummary?>(null)
   private val timeline = MutableStateFlow<List<BookChapter>>(emptyList())
   private val settings = MutableStateFlow(BookSettings.default(""))
+  private val bookmarks = BookmarkEditor(controls.bookmarks, viewModelScope)
+
+  /** The book [timeline] belongs to. */
+  private var shownBookId: String? = null
+
+  /** False while a book's chapters are being read. */
+  private val chaptersRead = MutableStateFlow(true)
+
+  private val loaded: Flow<LoadedBook> =
+    combine(book, timeline, settings, controls.skipLengths, bookmarks.edits, ::loadedBook)
 
   val uiState: StateFlow<BookPlayerUiState> = combine(
     controls.playback,
-    book,
-    timeline,
-    settings,
     controls.sleepTimer,
+    loaded,
     ::bookPlayerUiState,
   ).stateIn(
     scope = viewModelScope,
@@ -203,8 +250,8 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
     // a plain `collect` would leave the previous book's settings collector alive and the two would
     // fight over `settings.value` every time a listener moved between books.
     viewModelScope.launch {
-      controls.playback
-        .map { it.mediaId }
+      // For as long as the app lives, so not off [BookPlayerControls.playback].
+      controls.mediaId
         .distinctUntilChanged()
         .collectLatest { mediaId -> loadBookFor(mediaId) }
     }
@@ -218,14 +265,23 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
    */
   private suspend fun loadBookFor(mediaId: String?) {
     val bookId = mediaId?.let { controls.bookIdFor(it) }
+    bookmarks.show(bookId)
     if (bookId == null) {
       book.value = null
       timeline.value = emptyList()
       settings.value = BookSettings.default("")
+      shownBookId = null
+      chaptersRead.value = true
       return
     }
+    chaptersRead.value = false
+    // Per book, not per file: this runs again at every file boundary, and the chapters already
+    // read are the better answer.
+    if (shownBookId != bookId) timeline.value = controls.fileChapters(bookId)
+    shownBookId = bookId
     book.value = controls.book(bookId)
-    timeline.value = readTimeline(bookId)
+    readTimeline(bookId)?.let { timeline.value = it }
+    chaptersRead.value = true
     controls.observeSettings(bookId).collect { settings.value = it }
   }
 
@@ -239,26 +295,25 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
    * So a book that started playing while the server was asleep used to **crash MuPlay** from this
    * line, with the audio already running.
    *
-   * An empty timeline, and not a state of its own, because this screen already has one and
-   * `bookPlayerUiState` is already gated on it: with no chapters it shows the transport, the
-   * cover, the title and the item's own duration, and hides the chapter marks. Everything a
-   * listener needs to keep listening survives, which is the same ruling `BookUiState.Chapters`
-   * makes on the book screen -- there it is worth a sentence and a retry because a chapter *list*
-   * is the point of that screen; here nothing would be added by saying it.
+   * `null`, which leaves the timeline as it was: the files of the book, or the chapters an earlier
+   * read of the same book found. Not a state of its own, because everything a listener needs to
+   * keep listening survives, which is the same ruling `BookUiState.Chapters` makes on the book
+   * screen -- there it is worth a sentence and a retry because a chapter *list* is the point of
+   * that screen; here nothing would be added by saying it.
    *
    * The settings collection below is deliberately outside this: it is a Room flow that does not
    * fail, and folding it in would tie a listener's speed to their server being awake.
    *
    * `CancellationException` is rethrown first, as `SyncEngine.syncIfStale` does for the same
    * reason -- `collectLatest` cancels this body every time the media id changes, and swallowing
-   * that would publish an empty timeline over the book that replaced it.
+   * that would go on and publish this book's settings over the book that replaced it.
    */
-  private suspend fun readTimeline(bookId: String): List<BookChapter> = try {
+  private suspend fun readTimeline(bookId: String): List<BookChapter>? = try {
     controls.timeline(bookId)
   } catch (e: CancellationException) {
     throw e
   } catch (e: Exception) {
-    emptyList()
+    null
   }
 
   /**
@@ -286,11 +341,32 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
   }
 
   fun seekTo(chapter: BookChapter) {
-    viewModelScope.launch { controls.seekTo(chapter.itemIndex, chapter.startInItemMs) }
+    viewModelScope.launch { controls.seekTo(chapter.mediaId, chapter.startInItemMs) }
+  }
+
+  fun seekTo(bookmark: Bookmark) {
+    viewModelScope.launch { controls.seekTo(bookmark.mediaId, bookmark.positionMs) }
   }
 
   /**
-   * Plus or minus thirty seconds, clamped at zero.
+   * The chapter's slider, let go at [positionMs] into [chapter].
+   *
+   * The chapter is the one the slider was drawn for. The next one can begin under a finger that is
+   * still down, and the point it chose was in the old one. `null` is "no chapters known", when the
+   * slider is the file.
+   */
+  fun seekInChapter(chapter: BookChapter?, positionMs: Long) {
+    viewModelScope.launch {
+      if (chapter == null) {
+        controls.currentMediaId()?.let { controls.seekTo(it, positionMs) }
+      } else {
+        controls.seekTo(chapter.mediaId, chapter.startInItemMs + positionMs)
+      }
+    }
+  }
+
+  /**
+   * The skip buttons, across the edge of a file and held to the ends of the book.
    *
    * Reads [BookPlayerControls.currentPositionMs] rather than `uiState`, because `uiState` carries
    * the position **inside the chapter** and a book's chapter rarely starts at zero. Nudging from
@@ -299,8 +375,15 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
    */
   fun nudge(byMs: Long) {
     viewModelScope.launch {
-      controls.seekTo((controls.currentPositionMs() + byMs).coerceAtLeast(0L))
+      val mediaId = controls.currentMediaId() ?: return@launch
+      val target =
+        BookTimeline.offset(timeline.value, mediaId, controls.currentPositionMs(), byMs)
+      controls.seekTo(target.mediaId, target.positionInItemMs)
     }
+  }
+
+  fun setSkipLengths(lengths: SkipLengths) {
+    viewModelScope.launch { controls.setSkipLengths(lengths) }
   }
 
   /**
@@ -318,7 +401,7 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
   /** A point on the whole-book scrubber, which can be in another file than the one playing. */
   fun seekBook(bookMs: Long) {
     val seek = BookTimeline.locate(timeline.value, bookMs) ?: return
-    viewModelScope.launch { controls.seekTo(seek.itemIndex, seek.positionInItemMs) }
+    viewModelScope.launch { controls.seekTo(seek.mediaId, seek.positionInItemMs) }
   }
 
   fun setSkipSilence(enabled: Boolean) {
@@ -332,6 +415,28 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
 
   fun cancelSleepTimer() = controls.cancelSleepTimer()
 
+  fun extendSleepTimer() = controls.extendSleepTimer()
+
+  /**
+   * Marks where the player is **now**. The note is typed afterwards with the book still talking, and
+   * the place the listener meant is the one they tapped at.
+   */
+  fun beginBookmark() {
+    val bookId = (book.value ?: return).bookId
+    viewModelScope.launch {
+      val mediaId = controls.currentMediaId() ?: return@launch
+      bookmarks.begin(BookmarkDraft(bookId, mediaId, controls.currentPositionMs()))
+    }
+  }
+
+  fun saveBookmark(note: String) = bookmarks.save(note)
+
+  fun discardBookmark() = bookmarks.discard()
+
+  fun deleteBookmark(bookmark: Bookmark) = bookmarks.delete(bookmark)
+
+  fun undoDeleteBookmark() = bookmarks.undoDelete()
+
   suspend fun coverArtUrl(coverArtId: String, sizePx: Int): String =
     controls.coverArtUrl(coverArtId, sizePx)
 
@@ -343,16 +448,25 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
    * fires, so a book that advanced to its next file would keep counting toward a mark belonging to
    * the file before it.
    *
-   * Both early returns are real. Nothing playing, and a book whose chapters have not been
-   * extracted -- an HTTP round trip -- are both states a listener can tap this in.
+   * It waits for the chapters when they are still being read, and stops at the end of the file when
+   * there are none to be had. It used to do nothing in both cases and say nothing about it, on the
+   * one control whose failure is noticed the next morning.
    */
   fun endOfChapterTimer() {
     viewModelScope.launch {
+      chaptersRead.first { it }
       val mediaId = controls.currentMediaId() ?: return@launch
-      val positionInItemMs = controls.currentPositionMs()
-      val chapter = BookTimeline.chapterAt(timeline.value, mediaId, positionInItemMs) ?: return@launch
+      val chapters = timeline.value
+      val chapter = BookTimeline.chapterAt(chapters, mediaId, controls.currentPositionMs())
+      val endMs = chapter?.endInItemMs ?: controls.playback.value.durationMs
+      // Nothing has measured the file yet, so its end is not known either.
+      if (endMs <= 0L) return@launch
       controls.startSleepTimer(
-        SleepTimerRequest.UntilPosition(chapter.mediaId, chapter.endInItemMs),
+        SleepTimerRequest.UntilPosition(
+          mediaId = mediaId,
+          positionMs = endMs,
+          chapterEnds = chapters.map { StopMark(it.mediaId, it.endInItemMs) },
+        ),
       )
     }
   }
@@ -373,7 +487,7 @@ class BookPlayerViewModel(private val controls: BookPlayerControls) : ViewModel(
       val positionInItemMs = controls.currentPositionMs()
       val current = BookTimeline.chapterAt(timeline.value, mediaId, positionInItemMs)
       val target = pick(timeline.value, current, positionInItemMs) ?: return@launch
-      controls.seekTo(target.itemIndex, target.startInItemMs)
+      controls.seekTo(target.mediaId, target.startInItemMs)
     }
   }
 

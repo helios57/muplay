@@ -26,6 +26,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -131,7 +132,7 @@ object CastPickerModule {
 internal class DirectoryCastDiscovery @Inject constructor(
   private val directory: RendererDirectory,
 ) : CastDiscovery {
-  override suspend fun discover(): DiscoveryResult = directory.discover()
+  override fun discover(): Flow<DiscoveryResult> = directory.discover()
 }
 
 /**

@@ -1,12 +1,16 @@
 package io.github.helios57.muplay.media
 
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.helios57.muplay.database.AudiobookRepository
 import io.github.helios57.muplay.database.LibraryRepository
 import io.github.helios57.muplay.database.MuPlayDatabase
 import io.github.helios57.muplay.database.entity.LibraryEntity
+import io.github.helios57.muplay.database.entity.MediaProgressEntity
+import io.github.helios57.muplay.database.entity.SongEntity
 import io.github.helios57.muplay.model.Album
 import io.github.helios57.muplay.model.AlbumListType
 import io.github.helios57.muplay.model.AlbumWithSongs
@@ -22,8 +26,12 @@ import io.github.helios57.muplay.model.Song
 import io.github.helios57.muplay.model.StreamFormat
 import io.github.helios57.muplay.network.SubsonicSource
 import java.io.File
+import java.time.Clock
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withTimeout
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
@@ -146,13 +154,25 @@ class QueueRepositoryTest {
     }
   }
 
-  private fun repository(source: SubsonicSource): QueueRepository {
+  /** Never started, which is how a cold process finds it. */
+  private val snapshot by lazy {
+    AudiobookSnapshot(
+      AudiobookRepository(db.audiobookDao(), db.mediaProgressDao(), db.bookSettingsDao(), Clock.systemUTC()),
+      db.mediaProgressDao(),
+      db.bookSettingsDao(),
+    )
+  }
+
+  private fun repository(
+    source: SubsonicSource,
+    transcodeSeek: TranscodeSeekSupport = TranscodeSeekSupport.None,
+  ): QueueRepository {
     val (provider, file) = fixedSubsonicSourceProvider(
       ApplicationProvider.getApplicationContext(),
       source,
     )
     storeFile = file
-    return QueueRepository(provider, LibraryRepository(db.libraryDao(), provider))
+    return QueueRepository(provider, LibraryRepository(db.libraryDao(), provider), snapshot, transcodeSeek)
   }
 
   @After
@@ -213,6 +233,31 @@ class QueueRepositoryTest {
     val items = repository(source).mediaItems(queue)
 
     assertThat(items.map { it.mediaId }).containsExactly("c", "a", "b")
+  }
+
+  @Test
+  fun aBooksPlaceIsLoadedBeforeItsQueueReachesThePlayer() = runTest {
+    // The queue a cold start restores, or one asked for by voice or from a car, used to be set
+    // before the snapshot had loaded. The resume policy then knew no books and started this one at
+    // zero, and the writer put that zero over the listener's place.
+    db.browseDao().replaceLibraryContents(
+      libraryId = 2,
+      artists = emptyList(),
+      albums = emptyList(),
+      songs = listOf(
+        SongEntity(
+          id = "part", libraryId = 2, albumId = "book", artistId = null, title = "Part",
+          albumName = "Book", artistName = "Author", trackNumber = 1, discNumber = 1,
+          durationSeconds = 600, suffix = "mp3", coverArtId = null, sortTitle = "part",
+        ),
+      ),
+    )
+    db.mediaProgressDao().upsert(MediaProgressEntity("part", 123_000L, false, 1L, 1f, false, 0f))
+
+    repository(RecordingSource())
+      .mediaItems(PlaybackQueue.of(listOf(song("part", "mp3", null).copy(libraryId = 2))))
+
+    assertThat(snapshot.itemFor("part")?.positionMs).isEqualTo(123_000L)
   }
 
   @Test
@@ -402,5 +447,78 @@ class QueueRepositoryTest {
       MediaMetadata.MEDIA_TYPE_MUSIC,
       MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER,
     )
+  }
+
+  /** Counts how often the server was asked what it can do. */
+  private class CountingSupport : TranscodeSeekSupport by TranscodeSeekSupport.None {
+    val asked = AtomicInteger()
+
+    override suspend fun refreshIfUnknown() {
+      asked.incrementAndGet()
+    }
+  }
+
+  /**
+   * Only a transcode needs to know whether the server can start one part-way, and every queue is
+   * built here: a tap, a car, a spoken request, the queue a restart puts back.
+   */
+  @Test
+  fun aQueueWithATranscodeInItAsksTheServerWhatItCanDo() = runTest {
+    val support = CountingSupport()
+    val repository = repository(RecordingSource(), support)
+
+    repository.mediaItems(PlaybackQueue.of(listOf(song("a", "mp3", null), song("b", "flac", null))))
+    assertThat(support.asked.get()).isZero
+
+    repository.mediaItems(PlaybackQueue.of(listOf(song("a", "mp3", null), song("c", "opus", null))))
+    assertThat(support.asked.get()).isEqualTo(1)
+  }
+
+  /**
+   * A song starts even while the server is still being asked: with the server out of reach that
+   * question takes a connect timeout to fail, and a song on the phone needs no answer.
+   */
+  @Test
+  fun aServerThatNeverAnswersDoesNotHoldUpTheQueue(): Unit = runBlocking {
+    val unanswered = object : TranscodeSeekSupport by TranscodeSeekSupport.None {
+      override suspend fun refreshIfUnknown() = awaitCancellation()
+    }
+
+    val items = withTimeout(10_000L) {
+      repository(RecordingSource(), unanswered).mediaItems(PlaybackQueue.of(listOf(song("c", "opus", null))))
+    }
+
+    assertThat(items.map { it.mediaId }).containsExactly("c")
+  }
+
+  @Test
+  fun aSavedQueueGoesOnInTheSongItStoppedAtAndNowhereElse() = runTest {
+    val saved = SavedQueue(
+      listOf(song("a", "mp3", null), song("b", "mp3", null), song("c", "mp3", null)),
+      currentIndex = 1,
+      positionMs = 42_000L,
+      repeatMode = Player.REPEAT_MODE_OFF,
+      shuffle = false,
+    )
+
+    val items = repository(RecordingSource()).mediaItems(saved)
+
+    assertThat(items.map { it.mediaId to MediaItems.resumeAtMsOf(it) })
+      .containsExactly("a" to 0L, "b" to 42_000L, "c" to 0L)
+  }
+
+  @Test
+  fun aSavedBookIsLeftToTheResumePolicy() = runTest {
+    val saved = SavedQueue(
+      listOf(song("b", "mp3", null).copy(libraryId = 2)),
+      currentIndex = 0,
+      positionMs = 42_000L,
+      repeatMode = Player.REPEAT_MODE_OFF,
+      shuffle = false,
+    )
+
+    val items = repository(RecordingSource()).mediaItems(saved)
+
+    assertThat(items.map(MediaItems::resumeAtMsOf)).containsExactly(0L)
   }
 }

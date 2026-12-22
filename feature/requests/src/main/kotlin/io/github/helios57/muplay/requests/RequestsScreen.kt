@@ -17,7 +17,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.integrations.IntegrationService
@@ -45,6 +49,13 @@ fun RequestsScreen(
   viewModel: RequestsViewModel = hiltViewModel(),
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+  // Every time the screen comes into view, including back from the background: that is when somebody
+  // wants to know what has arrived since.
+  LifecycleStartEffect(viewModel) {
+    viewModel.refresh()
+    onStopOrDispose {}
+  }
 
   RequestsScreen(
     uiState = uiState,
@@ -116,6 +127,8 @@ internal fun RequestsScreen(
       CandidateRow(
         candidate = candidate,
         requested = ready.hasRequested(candidate),
+        asking = candidate.requestId in ready.asking,
+        refusal = ready.refusals[candidate.requestId],
         onRequest = { onRequest(candidate) },
       )
     }
@@ -144,7 +157,13 @@ internal fun searchLabel(services: Set<IntegrationService>): String =
   "Search " + IntegrationService.entries.filter { it in services }.joinToString(" and ") { it.displayName }
 
 @Composable
-private fun CandidateRow(candidate: RequestCandidate, requested: Boolean, onRequest: () -> Unit) {
+private fun CandidateRow(
+  candidate: RequestCandidate,
+  requested: Boolean,
+  asking: Boolean,
+  refusal: String?,
+  onRequest: () -> Unit,
+) {
   Row(
     modifier = Modifier.fillMaxWidth().testTag("requests:candidate:${candidate.externalId}"),
     horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
@@ -157,10 +176,30 @@ private fun CandidateRow(candidate: RequestCandidate, requested: Boolean, onRequ
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+      // Here rather than at the top of the list, which may be scrolled out of sight.
+      refusal?.let {
+        Text(
+          text = it,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+          modifier = Modifier
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag("requests:refusal:${candidate.externalId}"),
+        )
+      }
     }
     // Still a button rather than a disabled control: Lidarr recognises its own duplicate and
     // Bindery upserts, so asking twice is harmless -- the label is information, not a refusal.
-    TextButton(onClick = onRequest) { Text(if (requested) "Asked already" else "Request") }
+    // Disabled only while it is being asked for.
+    TextButton(onClick = onRequest, enabled = !asking) {
+      Text(
+        when {
+          asking -> "Asking…"
+          requested -> "Asked already"
+          else -> "Request"
+        },
+      )
+    }
   }
 }
 

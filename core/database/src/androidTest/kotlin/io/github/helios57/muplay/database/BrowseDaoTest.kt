@@ -253,6 +253,80 @@ class BrowseDaoTest {
     assertThat(dao.observeArtists(1).first()).isEmpty()
   }
 
+  @Test
+  fun aLibraryThatDidNotChangeIsNotWrittenAgain() = runTest {
+    // A server scans on a timer, and each scan had every row of the library deleted and inserted
+    // again: seconds of the only writer, and every open list read anew, for nothing.
+    val artists = listOf(artist("artist-1", "Test Artist", 1))
+    val albums = listOf(album("album-1", "Test Album", 1), album("album-2", "Second Album", 1))
+    val songs = (1..3).map { song("song-$it", "Track $it", 1, "album-1", it) }
+    dao.replaceLibraryContents(1, artists, albums, songs)
+    val before = rowsWritten()
+
+    dao.replaceLibraryContents(1, artists, albums, songs)
+    assertThat(rowsWritten() - before).isZero()
+
+    // One renamed track is one row deleted and one inserted, and the rest are left alone.
+    val renamed = songs.map { if (it.id == "song-2") it.copy(title = "Renamed") else it }
+    dao.replaceLibraryContents(1, artists, albums, renamed)
+    assertThat(rowsWritten() - before).isBetween(1L, 2L)
+    assertThat(dao.observeSongs("album-1").first().map { it.title })
+      .containsExactly("Track 1", "Renamed", "Track 3")
+  }
+
+  @Test
+  fun anAlbumThatMovedToAnotherLibraryMovesWithItsSongs() = runTest {
+    seedTwoLibraries()
+    val moved = dao.observeAlbums(1).first().single()
+    val songs = dao.observeSongs(moved.id).first()
+
+    dao.replaceLibraryContents(
+      libraryId = 2,
+      artists = emptyList(),
+      albums = listOf(moved.copy(libraryId = 2)),
+      songs = songs.map { it.copy(libraryId = 2) },
+    )
+    dao.replaceLibraryContents(1, emptyList(), emptyList(), emptyList())
+
+    assertThat(dao.observeAlbums(1).first()).isEmpty()
+    assertThat(dao.observeAlbums(2).first().map { it.id }).containsExactly(moved.id)
+    assertThat(dao.observeSongs(moved.id).first().map { it.libraryId }).isNotEmpty().containsOnly(2)
+  }
+
+  @Test
+  fun aSongListedTwiceIsStoredAsItWasListedLast() = runTest {
+    val first = song("song-1", "First", 1, "album-1", 1)
+    val last = first.copy(title = "Last")
+
+    // Twice: the second time the last one is what is stored already, and must not lose to the first.
+    repeat(2) {
+      dao.replaceLibraryContents(1, emptyList(), emptyList(), listOf(first, last))
+      assertThat(dao.observeSongs("album-1").first().map { it.title }).containsExactly("Last")
+    }
+  }
+
+  @Test
+  fun aLibraryOfMoreRowsThanOneStatementTakesIsReplacedWhole() = runTest {
+    // 999 values on an old phone, and 32,766 since Android 12: more than this device takes, or the
+    // test could not fail here.
+    val songs = (1..33_000).map { song("song-$it", "Track $it", 1, "album-1", it) }
+    assertThat(dao.replaceLibraryContents(1, emptyList(), emptyList(), songs).songsAfter)
+      .isEqualTo(33_000)
+
+    val result = dao.replaceLibraryContents(1, emptyList(), emptyList(), songs.takeLast(20))
+
+    assertThat(result.songsAfter).isEqualTo(20)
+    assertThat(dao.observeSongs("album-1").first().map { it.id })
+      .containsExactlyInAnyOrderElementsOf(songs.takeLast(20).map { it.id })
+  }
+
+  /** Rows inserted, updated and deleted since this in-memory database was opened. */
+  private fun rowsWritten(): Long =
+    db.openHelper.writableDatabase.query("SELECT total_changes()").use {
+      it.moveToFirst()
+      it.getLong(0)
+    }
+
   /**
    * Spec section 3, as an assertion: the queue is a list of pointers and progress is a property
    * of the item. A reconcile wipes and re-inserts the whole song table for a library; if that
@@ -275,24 +349,25 @@ class BrowseDaoTest {
   fun searchIsScopedAndCaseInsensitive() = runTest {
     seedTwoLibraries()
 
-    assertThat(dao.searchSongs(1, "%track%", 10).map { it.title })
+    assertThat(dao.searchSongs(MirrorSearch.songs(1, "track", 10)!!).map { it.title })
       .containsExactlyInAnyOrder("Track 1", "Track 2")
-    assertThat(dao.searchSongs(2, "%track%", 10)).isEmpty()
-    assertThat(dao.searchAlbums(1, "%album%", 10).map { it.name }).containsExactly("Test Album")
-    assertThat(dao.searchArtists(2, "%author%", 10).map { it.name }).containsExactly("Test Author")
+    assertThat(dao.searchSongs(MirrorSearch.songs(2, "track", 10)!!)).isEmpty()
+    assertThat(dao.searchAlbums(MirrorSearch.albums(1, "album", 10)!!).map { it.name }).containsExactly("Test Album")
+    assertThat(dao.searchArtists(MirrorSearch.artists(2, "author", 10)!!).map { it.name }).containsExactly("Test Author")
   }
 
   @Test
   fun searchRespectsItsLimit() = runTest {
     seedTwoLibraries()
 
-    assertThat(dao.searchSongs(1, "%track%", 1)).hasSize(1)
+    assertThat(dao.searchSongs(MirrorSearch.songs(1, "track", 1)!!)).hasSize(1)
   }
 
   /**
    * `searchIsScopedAndCaseInsensitive` above deliberately uses `containsExactlyInAnyOrder` for
    * its one two-row case, so none of the three search queries' `ORDER BY` was ever pinned. Three
-   * matching rows each, inserted out of sort order, `containsExactly` this time.
+   * equally good matches each, inserted out of sort order, `containsExactly` this time. Which
+   * match is the better one is `BrowseRepositoryTest`'s.
    */
   @Test
   fun searchSongsOrdersBySortTitle() = runTest {
@@ -307,7 +382,7 @@ class BrowseDaoTest {
       ),
     )
 
-    assertThat(dao.searchSongs(1, "%track%", 10).map { it.id })
+    assertThat(dao.searchSongs(MirrorSearch.songs(1, "track", 10)!!).map { it.id })
       .containsExactly("song-alpha", "song-mango", "song-zeta")
   }
 
@@ -324,7 +399,7 @@ class BrowseDaoTest {
       songs = emptyList(),
     )
 
-    assertThat(dao.searchArtists(1, "%match%", 10).map { it.id })
+    assertThat(dao.searchArtists(MirrorSearch.artists(1, "match", 10)!!).map { it.id })
       .containsExactly("artist-alpha", "artist-mango", "artist-zeta")
   }
 
@@ -341,7 +416,7 @@ class BrowseDaoTest {
       songs = emptyList(),
     )
 
-    assertThat(dao.searchAlbums(1, "%match%", 10).map { it.id })
+    assertThat(dao.searchAlbums(MirrorSearch.albums(1, "match", 10)!!).map { it.id })
       .containsExactly("album-alpha", "album-mango", "album-zeta")
   }
 

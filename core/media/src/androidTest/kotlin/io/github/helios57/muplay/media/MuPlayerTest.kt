@@ -3,11 +3,19 @@ package io.github.helios57.muplay.media
 import android.content.Context
 import androidx.media3.common.IllegalSeekPositionException
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.helios57.muplay.model.SkipLengths
 import java.io.File
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -30,7 +38,8 @@ import org.junit.runner.RunWith
  * state is satisfied by playback reaching that state on its own. Nothing in this file waits, and
  * nothing in it plays: `setMediaItem(s)` is masked synchronously by ExoPlayer, so the index and the
  * position are readable on the very next line. A player that is never prepared cannot drift into
- * the state being asserted.
+ * the state being asserted. (One test at the end does play three seconds of sound, because the end
+ * of a file is what it is about.)
  *
  * ### Why the fake policy answers a non-zero position
  *
@@ -237,6 +246,44 @@ class MuPlayerTest {
    * name.
    */
   @Test
+  fun aRestoredSongGoesOnWhereItWasAndOnlyThatOnce() {
+    val queue = listOf(item("a"), MediaItems.resumingAt(item("b"), 42_000L), item("c"))
+    val inner = rawPlayer()
+    val muPlayer = onMain { MuPlayer(inner, NeverResume) }
+
+    onMain { muPlayer.setMediaItems(queue.toMutableList(), 1, 0L) }
+
+    assertThat(onMain { inner.currentMediaItemIndex to inner.currentPosition }).isEqualTo(1 to 42_000L)
+    // A handover, or the same queue set again, copies the items out of the player. That is a new
+    // start, and a song begins at its beginning.
+    val copied = onMain { (0 until 3).map(muPlayer::getMediaItemAt) }
+    onMain { muPlayer.setMediaItems(copied.toMutableList(), 1, 0L) }
+    assertThat(onMain { inner.currentMediaItemIndex to inner.currentPosition }).isEqualTo(1 to 0L)
+  }
+
+  @Test
+  fun aRestoredSongThatIsNotTheOneAskedForDecidesNothing() {
+    val queue = listOf(item("a"), MediaItems.resumingAt(item("b"), 42_000L))
+    val inner = rawPlayer()
+
+    onMain { MuPlayer(inner, NeverResume).setMediaItems(queue.toMutableList(), 0, 0L) }
+
+    assertThat(onMain { inner.currentMediaItemIndex to inner.currentPosition }).isEqualTo(0 to 0L)
+  }
+
+  @Test
+  fun thePolicysPlaceGoesBeforeTheOneOnTheItem() {
+    val inner = rawPlayer()
+
+    onMain {
+      MuPlayer(inner, RecordingPolicy(ResumeTarget(0, 7_000L)))
+        .setMediaItem(MediaItems.resumingAt(item("a"), 42_000L))
+    }
+
+    assertThat(onMain { inner.currentPosition }).isEqualTo(7_000L)
+  }
+
+  @Test
   fun clearingTheQueueThroughTheSeamIsAnsweredRatherThanThrownOn() {
     val inner = rawPlayer()
     val muPlayer = onMain { MuPlayer(inner, NeverResume) }
@@ -301,6 +348,26 @@ class MuPlayerTest {
   }
 
   @Test
+  fun aBookIsNeitherRepeatedNorShuffledWhateverTheMusicBeforeItWas() {
+    val muPlayer = rawPlayer().let { inner -> onMain { MuPlayer(inner, NeverResume) } }
+    val chapter = item("chapter").buildUpon().setMediaMetadata(
+      MediaMetadata.Builder().setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER).build(),
+    ).build()
+    onMain {
+      muPlayer.repeatMode = Player.REPEAT_MODE_ALL
+      muPlayer.shuffleModeEnabled = true
+    }
+
+    onMain { muPlayer.setMediaItems(items.toMutableList()) }
+    assertThat(onMain { muPlayer.repeatMode }).isEqualTo(Player.REPEAT_MODE_ALL)
+    assertThat(onMain { muPlayer.shuffleModeEnabled }).isTrue
+
+    onMain { muPlayer.setMediaItems(mutableListOf(chapter)) }
+    assertThat(onMain { muPlayer.repeatMode }).isEqualTo(Player.REPEAT_MODE_OFF)
+    assertThat(onMain { muPlayer.shuffleModeEnabled }).isFalse
+  }
+
+  @Test
   fun everythingElseStillForwards() {
     // A ForwardingPlayer that broke ordinary delegation would be worse than no seam at all.
     val inner = rawPlayer()
@@ -317,5 +384,178 @@ class MuPlayerTest {
     // Reads go through untouched in both directions: the seam overrides six setters and nothing
     // else, so what the inner player reports is what the session reports.
     assertThat(onMain { muPlayer.currentMediaItemIndex }).isEqualTo(onMain { inner.currentMediaItemIndex })
+  }
+
+  // ---- starting again --------------------------------------------------------------------------
+
+  private var nowMs = 1_700_000_000_000L
+
+  private val clock = object : Clock() {
+    override fun instant(): Instant = Instant.ofEpochMilli(nowMs)
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: ZoneId?): Clock = this
+  }
+
+  private fun item(id: String, mediaType: Int) = item(id).buildUpon()
+    .setMediaMetadata(MediaMetadata.Builder().setMediaType(mediaType).build())
+    .build()
+
+  /** A loaded player that was playing, paused at 100 s and left for an hour. */
+  private fun leftForAnHour(mediaType: Int): MuPlayer {
+    val inner = rawPlayer()
+    val muPlayer = onMain {
+      MuPlayer(
+        inner,
+        RecordingPolicy(ResumeTarget(0, 100_000L)),
+        pauseRewind = PauseRewind(clock),
+      )
+    }
+    onMain {
+      muPlayer.playWhenReady = true
+      muPlayer.setMediaItem(item("a", mediaType))
+      muPlayer.pause()
+    }
+    nowMs += 3_600_000L
+    return muPlayer
+  }
+
+  @Test
+  fun aBookLeftPausedForAnHourResumesTenSecondsEarlier() {
+    val muPlayer = leftForAnHour(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER)
+
+    assertThat(onMain { muPlayer.play(); muPlayer.currentPosition }).isEqualTo(90_000L)
+    // Once per pause: a second Play on a playing book is not another ten seconds.
+    assertThat(onMain { muPlayer.play(); muPlayer.currentPosition }).isEqualTo(90_000L)
+  }
+
+  @Test
+  fun theRewindAlsoCoversAHeadsetThatSetsPlayWhenReady() {
+    val muPlayer = leftForAnHour(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER)
+
+    assertThat(onMain { muPlayer.playWhenReady = true; muPlayer.currentPosition }).isEqualTo(90_000L)
+  }
+
+  @Test
+  fun musicLeftPausedForAnHourResumesWhereItWas() {
+    val muPlayer = leftForAnHour(MediaMetadata.MEDIA_TYPE_MUSIC)
+
+    assertThat(onMain { muPlayer.play(); muPlayer.currentPosition }).isEqualTo(100_000L)
+  }
+
+  @Test
+  fun aPlacePickedWhilePausedIsExactlyWhereABookResumes() {
+    val muPlayer = leftForAnHour(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER)
+
+    val position = onMain {
+      muPlayer.seekTo(50_000L)
+      muPlayer.play()
+      muPlayer.currentPosition
+    }
+
+    assertThat(position).isEqualTo(50_000L)
+  }
+
+  @Test
+  fun theSkipButtonsGoTheChosenDistanceInABookAndTheUsualOneInMusic() {
+    val inner = rawPlayer()
+    val muPlayer = onMain { MuPlayer(inner, NeverResume) }
+
+    val (back, forward) = onMain {
+      muPlayer.bookSkips = SkipLengths(backSeconds = 15, forwardSeconds = 60)
+      muPlayer.setMediaItem(item("a", MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER))
+      muPlayer.seekBackIncrement to muPlayer.seekForwardIncrement
+    }
+    assertThat(back to forward).isEqualTo(15_000L to 60_000L)
+
+    onMain { muPlayer.seekForward() }
+    assertThat(onMain { muPlayer.currentPosition }).isEqualTo(60_000L)
+    onMain { muPlayer.seekBack() }
+    assertThat(onMain { muPlayer.currentPosition }).isEqualTo(45_000L)
+    // Not past the start.
+    onMain { repeat(4) { muPlayer.seekBack() } }
+    assertThat(onMain { muPlayer.currentPosition }).isZero
+
+    val music = onMain {
+      muPlayer.setMediaItem(item("b", MediaMetadata.MEDIA_TYPE_MUSIC))
+      muPlayer.seekBackIncrement to muPlayer.seekForwardIncrement
+    }
+    assertThat(music).isEqualTo(onMain { inner.seekBackIncrement to inner.seekForwardIncrement })
+  }
+
+  @Test
+  fun theSkipButtonsGoTheUsualDistanceWhenNothingSaysItIsABook() {
+    val inner = rawPlayer()
+    val muPlayer = onMain { MuPlayer(inner, NeverResume) }
+    val usual = onMain { inner.seekBackIncrement to inner.seekForwardIncrement }
+
+    onMain { muPlayer.bookSkips = SkipLengths(backSeconds = 60, forwardSeconds = 60) }
+    val nothingLoaded = onMain { muPlayer.seekBackIncrement to muPlayer.seekForwardIncrement }
+    onMain { muPlayer.setMediaItem(item("a")) }
+    val untyped = onMain { muPlayer.seekBackIncrement to muPlayer.seekForwardIncrement }
+
+    assertThat(listOf(nothingLoaded, untyped)).containsExactly(usual, usual)
+  }
+
+  @Test
+  fun aPlayerWithoutARewindResumesABookWhereItWas() {
+    // What a speaker gets: `CastSessionManager` builds its player without one.
+    val inner = rawPlayer()
+    val muPlayer = onMain { MuPlayer(inner, RecordingPolicy(ResumeTarget(0, 100_000L))) }
+
+    val position = onMain {
+      muPlayer.playWhenReady = true
+      muPlayer.setMediaItem(item("a", MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER))
+      muPlayer.pause()
+      nowMs += 3_600_000L
+      muPlayer.play()
+      muPlayer.currentPosition
+    }
+
+    assertThat(position).isEqualTo(100_000L)
+  }
+
+  @Test
+  fun playOnAnEmptyQueueThatHasEndedIsHarmless() {
+    val inner = rawPlayer()
+    val muPlayer = onMain { MuPlayer(inner, NeverResume) }
+    onMain { muPlayer.prepare() }
+    check(onMain { muPlayer.playbackState } == Player.STATE_ENDED) { "an empty queue did not end" }
+
+    onMain { muPlayer.seekToDefaultPosition() }
+
+    assertThat(onMain { muPlayer.currentMediaItemIndex }).isZero
+    assertThat(onMain { muPlayer.mediaItemCount }).isZero
+  }
+
+  @Test
+  fun aSkipNearTheEndStopsAtTheEndAndPlayThenStartsTheOnlyFileAgain() {
+    val server = MockWebServer()
+    server.dispatcher = wavDispatcher(toneSilenceTone(silenceSeconds = 1))
+    server.start()
+    try {
+      val inner = rawPlayer()
+      val muPlayer = onMain { MuPlayer(inner, NeverResume) }
+      val harness = PlayerHarness(muPlayer)
+      onMain {
+        muPlayer.setMediaItem(
+          MediaItem.Builder().setMediaId("a").setCustomCacheKey("a")
+            .setUri(server.url("/a.wav").toString()).build(),
+        )
+        muPlayer.prepare()
+      }
+      harness.awaitState(Player.STATE_READY)
+
+      val afterTheSkip = onMain { muPlayer.seekForward(); muPlayer.currentPosition }
+      onMain { muPlayer.play() }
+      harness.awaitEnded()
+      val afterPlay = onMain { muPlayer.seekToDefaultPosition(); muPlayer.currentPosition }
+
+      harness.assertNoPlaybackError()
+      // ExoPlayer puts a seek to the very end one tick before it.
+      assertThat(afterTheSkip).isBetween(2_990L, 3_000L)
+      assertThat(afterPlay).isZero
+    } finally {
+      server.close()
+    }
   }
 }

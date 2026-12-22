@@ -3,6 +3,7 @@ package io.github.helios57.muplay.database
 import io.github.helios57.muplay.database.dao.AudiobookDao
 import io.github.helios57.muplay.database.dao.BookSettingsDao
 import io.github.helios57.muplay.database.dao.MediaProgressDao
+import io.github.helios57.muplay.database.entity.AlbumEntity
 import io.github.helios57.muplay.database.entity.BookSettingsEntity
 import io.github.helios57.muplay.database.entity.MediaProgressEntity
 import io.github.helios57.muplay.database.entity.SongEntity
@@ -14,10 +15,15 @@ import io.github.helios57.muplay.model.Song
 import java.time.Clock
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Everything the application knows about audiobooks, in one place.
@@ -48,6 +54,9 @@ class AudiobookRepository @Inject constructor(
   private val clock: Clock,
 ) : Bookshelf {
 
+  /** [setSpeed] and [setSkipSilence] each read a row and write it back whole. One at a time. */
+  private val settingsLock = Mutex()
+
   /**
    * The whole shelf, in shelf order, re-emitted whenever the mirror or `media_progress` changes.
    *
@@ -68,18 +77,35 @@ class AudiobookRepository @Inject constructor(
    * renders the shelf yet, and Task 9 is where a flicker would first be visible.
    */
   fun bookshelf(): Flow<List<BookSummary>> = combine(
-    audiobookDao.observeBookAlbums(LibraryRole.AUDIOBOOKS),
-    audiobookDao.observeSongsInRole(LibraryRole.AUDIOBOOKS),
+    booksWithFiles(),
     mediaProgressDao.observeAll(),
-  ) { albums, songs, progress ->
-    val filesByBook = songs.groupBy { it.albumId ?: it.id }
+  ) { books, progress ->
     val progressById = progress.associateBy { it.mediaId }
     BookSummaries.order(
-      albums.map { album ->
-        BookSummaries.summarise(album, filesByBook[album.id].orEmpty(), progressById)
-      },
+      books.map { (album, files) -> BookSummaries.summarise(album, files, progressById) },
     )
   }
+    // A position is written every five seconds, for music too. Most of those writes change no row.
+    .distinctUntilChanged()
+    // The collector is a screen, so without this a large shelf was rebuilt on the main thread.
+    .flowOn(Dispatchers.Default)
+
+  /** Every book with its files. Apart from progress, so a tick does not regroup the library. */
+  private fun booksWithFiles(): Flow<List<Pair<AlbumEntity, List<SongEntity>>>> = combine(
+    audiobookDao.observeBookAlbums(LibraryRole.AUDIOBOOKS),
+    audiobookDao.observeSongsInRole(LibraryRole.AUDIOBOOKS),
+  ) { albums, songs ->
+    val filesByBook = songs.groupBy { it.albumId ?: it.id }
+    albums.map { album -> album to filesByBook[album.id].orEmpty() }
+  }
+
+  /**
+   * The speed of every book that has one stored, by book id. The shelf's "time left" is in hours of
+   * listening, and at 1.5x a six-hour book is four of them.
+   */
+  fun observeSpeeds(): Flow<Map<String, Float>> = bookSettingsDao.observeAll()
+    .map { rows -> rows.associate { it.bookId to BookSettings.clampSpeed(it.speed) } }
+    .distinctUntilChanged()
 
   /**
    * [Bookshelf]'s snapshot read, answered from [bookshelf] rather than by a second set of queries.
@@ -142,7 +168,7 @@ class AudiobookRepository @Inject constructor(
    * silence skipping off every time the listener touched the speed control, and nothing would
    * report it.
    */
-  suspend fun setSpeed(bookId: String, speed: Float) {
+  suspend fun setSpeed(bookId: String, speed: Float) = settingsLock.withLock {
     val existing = bookSettingsDao.find(bookId)
     bookSettingsDao.upsert(
       BookSettingsEntity(
@@ -154,7 +180,7 @@ class AudiobookRepository @Inject constructor(
   }
 
   /** The same read-modify-write, from the other side; see [setSpeed]. */
-  suspend fun setSkipSilence(bookId: String, enabled: Boolean) {
+  suspend fun setSkipSilence(bookId: String, enabled: Boolean) = settingsLock.withLock {
     val existing = bookSettingsDao.find(bookId)
     bookSettingsDao.upsert(
       BookSettingsEntity(
@@ -179,10 +205,18 @@ class AudiobookRepository @Inject constructor(
    * deletes nothing for a multi-file book, and is invisible on a single-file one.
    */
   suspend fun restart(bookId: String) =
-    mediaProgressDao.clear(filesOf(bookId).map { it.id })
+    fileIds(bookId).chunked(MAX_IDS_PER_QUERY).forEach { mediaProgressDao.clear(it) }
+
+  /** Every file of the book, for a caller that has to keep the player off their rows. */
+  suspend fun fileIds(bookId: String): List<String> = filesOf(bookId).map { it.id }
 
   /**
-   * Mark every file of a book heard to its end.
+   * Mark a book finished by hand, **keeping the listener's place**.
+   *
+   * Only the last file's flag decides whether a book is finished ([BookFinish]), so only that row
+   * is written, and its position is left alone. This used to write every file's duration over its
+   * position: one wrong tap on a sixty-hour book lost the place for good, and "Mark as not
+   * finished" could only offer the first or the last page.
    *
    * The columns this plan does not own -- `speed`, `skipSilence`, `gainDb` -- are read back and
    * preserved rather than defaulted, which is the same discipline `ProgressWriter` applies, for
@@ -190,39 +224,41 @@ class AudiobookRepository @Inject constructor(
    * this class's business.
    */
   suspend fun markFinished(bookId: String) {
-    val files = BookSummaries.playOrder(filesOf(bookId))
-    val existing = progressFor(files.map { it.id })
-    val now = clock.millis()
-    for (file in files) {
-      val row = existing[file.id]
-      mediaProgressDao.upsert(
-        MediaProgressEntity(
-          mediaId = file.id,
-          positionMs = file.durationSeconds * 1_000L,
-          isFinished = true,
-          lastPlayedAtEpochMs = now,
-          speed = row?.speed ?: BookSettings.DEFAULT_SPEED,
-          skipSilence = row?.skipSilence ?: false,
-          gainDb = row?.gainDb ?: 0.0f,
-        ),
-      )
-    }
+    val last = BookSummaries.playOrder(filesOf(bookId)).lastOrNull() ?: return
+    val row = mediaProgressDao.find(last.id)
+    mediaProgressDao.upsert(
+      MediaProgressEntity(
+        mediaId = last.id,
+        positionMs = row?.positionMs ?: 0L,
+        isFinished = true,
+        lastPlayedAtEpochMs = clock.millis(),
+        speed = row?.speed ?: BookSettings.DEFAULT_SPEED,
+        skipSilence = row?.skipSilence ?: false,
+        gainDb = row?.gainDb ?: 0.0f,
+      ),
+    )
   }
 
   /**
    * The reverse of [markFinished]: the listener says "I have not finished this".
    *
    * Clears the flag on every file and leaves `lastPlayedAtEpochMs` alone -- "unfinished" is not
-   * "just played" -- but **a position at the very end of its file goes back to the start of it**.
-   * [markFinished] writes each file's duration as its position, so without this the book would
-   * come back as "in progress" with a resume point on the last second of its last file, and
-   * pressing Resume would end it, and finish it, again.
+   * "just played". Two rows need more than that:
+   *
+   * - **one with no position** says only that [markFinished] ran on a last file never opened. It is
+   *   deleted, so the file the listener really was in is the newest again;
+   * - **one at the very end of its file** goes back to the start of it. That is a book heard to its
+   *   end, and pressing Resume a second before the end would finish it again.
    */
   suspend fun markUnfinished(bookId: String) {
     val files = filesOf(bookId)
     val existing = progressFor(files.map { it.id })
     for (file in files) {
-      val row = existing[file.id] ?: continue
+      val row = existing[file.id]?.takeIf { it.isFinished } ?: continue
+      if (row.positionMs == 0L) {
+        mediaProgressDao.clear(listOf(file.id))
+        continue
+      }
       val atTheEnd = row.positionMs >= file.durationSeconds * 1_000L - END_TOLERANCE_MS
       mediaProgressDao.upsert(
         row.copy(isFinished = false, positionMs = if (atTheEnd) 0L else row.positionMs),
@@ -256,7 +292,9 @@ class AudiobookRepository @Inject constructor(
     audiobookDao.files(bookId, LibraryRole.AUDIOBOOKS)
 
   private suspend fun progressFor(mediaIds: List<String>): Map<String, MediaProgressEntity> =
-    mediaProgressDao.findIn(mediaIds).associateBy { it.mediaId }
+    mediaIds.chunked(MAX_IDS_PER_QUERY)
+      .flatMap { mediaProgressDao.findIn(it) }
+      .associateBy { it.mediaId }
 
   /**
    * Clamped on the way **out** as well as on the way in, so a row that got past the setters -- a
@@ -272,6 +310,9 @@ class AudiobookRepository @Inject constructor(
   companion object {
     /** A position this close to a file's end counts as "at the end" for [markUnfinished]. */
     private const val END_TOLERANCE_MS = 1_000L
+
+    /** SQLite before Android 11 refuses a statement with more than 999 variables. */
+    private const val MAX_IDS_PER_QUERY = 900
 
     /**
      * A book is an album; a file with no album is its own book.

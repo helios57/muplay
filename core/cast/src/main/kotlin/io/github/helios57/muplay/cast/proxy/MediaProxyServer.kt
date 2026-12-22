@@ -6,6 +6,7 @@ import io.github.helios57.muplay.cast.http.HttpWire
 import io.github.helios57.muplay.cast.http.MalformedHttpException
 import io.github.helios57.muplay.cast.net.LocalNetworkOnly
 import java.io.Closeable
+import java.io.IOException
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -101,7 +102,7 @@ class MediaProxyServer(
   fun urlFor(media: Published, host: String): String = "http://$host:$port${media.path}"
 
   /**
-   * Blocks until a renderer has fetched [token], or the timeout expires.
+   * Blocks until a renderer has asked for [token], or the timeout expires.
    *
    * This is Task 7's **proof** that the chosen route works. Nothing else in this system can answer
    * "can that speaker reach this phone" -- a subnet comparison guesses, and a guess that is wrong
@@ -110,9 +111,33 @@ class MediaProxyServer(
    * Only a `GET` or a `HEAD` that resolved to a published item counts. A `POST`, a request for an
    * unknown token and a malformed request line do not: this answers *"did the renderer fetch the
    * media"*, and anything else arriving on the socket answers a different question.
+   *
+   * The asking counts, not the answer. A renderer reads a track at the speed it plays it, so the
+   * last byte of a long one leaves this phone long after every timeout.
+   *
+   * A token that is revoked meanwhile ends the wait: every fetch of it gets a 404 from then on.
    */
-  fun awaitRequest(token: String, timeoutMs: Long): Boolean =
-    latchFor(token).await(timeoutMs, TimeUnit.MILLISECONDS)
+  fun awaitRequest(token: String, timeoutMs: Long): Boolean {
+    val fetched = latchFor(token)
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+    while (true) {
+      val leftMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+      if (fetched.await(leftMs.coerceIn(0L, REVOKED_CHECK_MS), TimeUnit.MILLISECONDS)) return true
+      if (leftMs <= 0L || !registry.holds(token)) return false
+    }
+  }
+
+  /**
+   * Has the origin make [upstreamUrl] ready, so that a renderer asking for it later is not kept
+   * waiting. Blocks. A failure is not reported: the renderer's own request will meet it.
+   */
+  fun prepare(upstreamUrl: String) {
+    try {
+      upstream.totalLength(upstreamUrl)
+    } catch (unavailable: IOException) {
+      // See above.
+    }
+  }
 
   override fun close() {
     server.close()
@@ -136,9 +161,9 @@ class MediaProxyServer(
     }
 
     val media = registry.resolve(head.target)
+    if (media != null && head.method in BODY_METHODS) latchFor(media.token).countDown()
     val status = respond(head, media, output)
     log += ProxyRequest(head.method, media?.token, head.headers[RANGE], status)
-    if (media != null && head.method in BODY_METHODS) latchFor(media.token).countDown()
     output.flush()
   }
 
@@ -192,9 +217,9 @@ class MediaProxyServer(
       output.write(HttpWire.renderResponseHead(503, "Service Unavailable", throttledHeaders(throttled)))
       return 503
     } ?: run {
-      // A live transcode has no length (spec section 4). Serving it as a 200 with no Content-Length
-      // gives the renderer no way to know when the track ends, and Sonos cuts it short. 502 is the
-      // honest answer: this proxy cannot serve what the origin will not measure.
+      // A refusal, or a transcode that was still not whole after a long wait. Serving it as a 200
+      // with no Content-Length gives the renderer no way to know when the track ends, and Sonos cuts
+      // it short. 502 is the honest answer: this proxy cannot serve what the origin will not measure.
       output.write(HttpWire.renderResponseHead(502, "Bad Gateway", closeHeaders()))
       return 502
     }
@@ -380,6 +405,10 @@ class MediaProxyServer(
   companion object {
     private const val BIND_ALL = "0.0.0.0"
     private const val BACKLOG = 16
+
+    /** How soon [awaitRequest] notices that nobody can fetch the token any more. */
+    private const val REVOKED_CHECK_MS = 100L
+
     private const val RANGE = "Range"
     private const val BYTES_UNIT = "bytes"
 

@@ -291,25 +291,52 @@ class BookTimelineTest {
     // Parts of 4 s, 6 s and 5 s: book second 7 is three seconds into Part Two.
     val timeline = BookTimeline.of(multiFile, emptyMap())
 
-    assertThat(BookTimeline.locate(timeline, 7_000)).isEqualTo(BookTimeline.Seek(1, 3_000))
-    assertThat(BookTimeline.locate(timeline, 0)).isEqualTo(BookTimeline.Seek(0, 0))
+    assertThat(BookTimeline.locate(timeline, 7_000)).isEqualTo(BookTimeline.Seek("p2", 3_000))
+    assertThat(BookTimeline.locate(timeline, 0)).isEqualTo(BookTimeline.Seek("p1", 0))
     // A boundary belongs to the file that starts there, as it does for chapters.
-    assertThat(BookTimeline.locate(timeline, 4_000)).isEqualTo(BookTimeline.Seek(1, 0))
+    assertThat(BookTimeline.locate(timeline, 4_000)).isEqualTo(BookTimeline.Seek("p2", 0))
   }
 
   @Test
-  fun `a whole-book position inside a single file's chapters stays in item zero`() {
+  fun `a whole-book position inside a single file's chapters stays in that file`() {
     val timeline = BookTimeline.of(singleFile, secondBookChapters)
 
-    assertThat(BookTimeline.locate(timeline, 12_500)).isEqualTo(BookTimeline.Seek(0, 12_500))
+    assertThat(BookTimeline.locate(timeline, 12_500)).isEqualTo(BookTimeline.Seek("m4b", 12_500))
   }
 
   @Test
   fun `a position past either end is held to the book`() {
     val timeline = BookTimeline.of(multiFile, emptyMap())
 
-    assertThat(BookTimeline.locate(timeline, -50)).isEqualTo(BookTimeline.Seek(0, 0))
-    assertThat(BookTimeline.locate(timeline, 99_000)).isEqualTo(BookTimeline.Seek(2, 5_000))
+    assertThat(BookTimeline.locate(timeline, -50)).isEqualTo(BookTimeline.Seek("p1", 0))
+    assertThat(BookTimeline.locate(timeline, 99_000)).isEqualTo(BookTimeline.Seek("p3", 5_000))
     assertThat(BookTimeline.locate(emptyList(), 1_000)).isNull()
+  }
+
+  @Test
+  fun `a skip past the edge of a file lands in the file beside it`() {
+    // One second into Part Two. Three back is two seconds before the end of Part One, and the same
+    // distance forward from its last second is two seconds into Part Three.
+    val timeline = BookTimeline.of(multiFile, emptyMap())
+
+    assertThat(BookTimeline.offset(timeline, "p2", 1_000, -3_000)).isEqualTo(BookTimeline.Seek("p1", 2_000))
+    assertThat(BookTimeline.offset(timeline, "p2", 5_000, 3_000)).isEqualTo(BookTimeline.Seek("p3", 2_000))
+    // And one that stays inside the file moves by exactly what was asked.
+    assertThat(BookTimeline.offset(timeline, "p2", 1_000, 3_000)).isEqualTo(BookTimeline.Seek("p2", 4_000))
+  }
+
+  @Test
+  fun `a skip past either end of the book is held to the book`() {
+    val timeline = BookTimeline.of(multiFile, emptyMap())
+
+    assertThat(BookTimeline.offset(timeline, "p1", 1_000, -3_000)).isEqualTo(BookTimeline.Seek("p1", 0))
+    assertThat(BookTimeline.offset(timeline, "p3", 4_000, 30_000)).isEqualTo(BookTimeline.Seek("p3", 5_000))
+  }
+
+  @Test
+  fun `a skip in a file the timeline does not know stays in that file`() {
+    // The chapters are read over HTTP, so the timeline is empty for the first moments of a book.
+    assertThat(BookTimeline.offset(emptyList(), "p2", 1_000, 30_000)).isEqualTo(BookTimeline.Seek("p2", 31_000))
+    assertThat(BookTimeline.offset(emptyList(), "p2", 1_000, -30_000)).isEqualTo(BookTimeline.Seek("p2", 0))
   }
 }

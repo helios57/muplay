@@ -1,12 +1,18 @@
 package io.github.helios57.muplay.book
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -15,6 +21,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.helios57.muplay.media.BookChapter
 import io.github.helios57.muplay.model.BookSettings
+import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.Bookmark
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -43,29 +51,47 @@ class BookContentTest {
 
   private val actions = mutableListOf<String>()
   private val playedChapters = mutableListOf<BookChapter>()
+  private val playedBookmarks = mutableListOf<Bookmark>()
+  private val deletedBookmarks = mutableListOf<Bookmark>()
   private val speeds = mutableListOf<Float>()
   private val skipSilence = mutableListOf<Boolean>()
 
   private fun show(state: BookUiState) {
-    composeRule.setContent {
-      BookContent(
-        state = state,
-        onResume = { actions += "resume" },
-        onRestart = { actions += "restart" },
-        onPlayChapter = { playedChapters += it },
-        onSpeed = { speeds += it },
-        onSkipSilence = { skipSilence += it },
-        onRetryChapters = { actions += "retryChapters" },
-        coverArtUrl = NO_COVER,
-        onSetFinished = { actions += "finished=$it" },
-      )
-    }
+    composeRule.setContent { Book(state) }
+  }
+
+  @Composable
+  private fun Book(state: BookUiState) {
+    BookContent(
+      state = state,
+      onResume = { actions += "resume" },
+      onRestart = { actions += "restart" },
+      onSetFinished = { actions += "finished=$it" },
+      onMarkNotStarted = { actions += "notStarted" },
+      onPlayChapter = { playedChapters += it },
+      onPlayBookmark = { playedBookmarks += it },
+      onDeleteBookmark = { deletedBookmarks += it },
+      onUndoDeleteBookmark = { actions += "undoDeleteBookmark" },
+      onSpeed = { speeds += it },
+      onSkipSilence = { skipSilence += it },
+      onRetryChapters = { actions += "retryChapters" },
+      coverArtUrl = NO_COVER,
+    )
   }
 
   private fun content(
     chapters: BookUiState.Chapters = BookUiState.Chapters.Ready(chapters()),
     settings: BookSettings = bookSettings(),
-  ) = BookUiState.Content(book = startedBook(), chapters = chapters, settings = settings)
+    book: BookSummary = startedBook(),
+    bookmarks: List<Bookmark> = emptyList(),
+    offersBookmarkUndo: Boolean = false,
+  ) = BookUiState.Content(
+    book = book,
+    chapters = chapters,
+    settings = settings,
+    bookmarks = bookmarkRows(bookmarks, chapters()),
+    offersBookmarkUndo = offersBookmarkUndo,
+  )
 
   /**
    * Brings [text] into the composition before asserting on it.
@@ -125,7 +151,8 @@ class BookContentTest {
 
     val titleY = topOf(STARTED_TITLE)
     val authorY = topOf(STARTED_AUTHOR)
-    val remainingY = topOf(formatRemaining(BOOK_DURATION_MS - STARTED_POSITION_MS))
+    // Three hours of the book, at the fixture's 1.5x.
+    val remainingY = topOf("2 h 0 m left")
 
     assertThat(titleY).isLessThan(authorY)
     assertThat(authorY).isLessThan(remainingY)
@@ -273,19 +300,7 @@ class BookContentTest {
   /** A finished book offers to be heard again from the start, not to replay its last seconds. */
   @Test
   fun aFinishedBookOffersListenAgainAndCanBeMarkedNotFinished() {
-    composeRule.setContent {
-      BookContent(
-        state = content().copy(book = startedBook().copy(isFinished = true)),
-        onResume = { actions += "resume" },
-        onRestart = { actions += "restart" },
-        onPlayChapter = {},
-        onSpeed = {},
-        onSkipSilence = {},
-        onRetryChapters = {},
-        coverArtUrl = NO_COVER,
-        onSetFinished = { actions += "finished=$it" },
-      )
-    }
+    show(content(book = startedBook().copy(isFinished = true)))
 
     composeRule.onNodeWithText(RESUME_LABEL).assertDoesNotExist()
     composeRule.onNodeWithText(START_OVER_LABEL).assertDoesNotExist()
@@ -294,6 +309,87 @@ class BookContentTest {
     composeRule.onNodeWithText(MARK_UNFINISHED_LABEL).performClick()
 
     assertThat(actions).containsExactly("restart", "finished=false")
+  }
+
+  /** It forgets the place, so it asks, and only the confirmation does it. */
+  @Test
+  fun markingABookAsNotStartedAsksFirst() {
+    show(content())
+
+    composeRule.onNodeWithText(MARK_NOT_STARTED_LABEL).performClick()
+    composeRule.onNodeWithText(NOT_STARTED_CONFIRM_TITLE).assertIsDisplayed()
+    composeRule.onNodeWithText(CANCEL_LABEL).performClick()
+    assertThat(actions).isEmpty()
+
+    composeRule.onNodeWithText(MARK_NOT_STARTED_LABEL).performClick()
+    composeRule.onNodeWithText(NOT_STARTED_CONFIRM).performClick()
+    assertThat(actions).containsExactly("notStarted")
+  }
+
+  @Test
+  fun aBookNobodyHasOpenedCanBeMarkedFinishedAndHasNothingToForget() {
+    show(content(book = unstartedBook()))
+
+    composeRule.onNodeWithText(MARK_NOT_STARTED_LABEL).assertDoesNotExist()
+    composeRule.onNodeWithText(MARK_FINISHED_LABEL).performClick()
+
+    assertThat(actions).containsExactly("finished=true")
+  }
+
+  /** Phones are turned while a dialog is up, and the question must still be there. */
+  @Test
+  fun theQuestionBeforeForgettingAPlaceSurvivesARotation() {
+    val restoration = StateRestorationTester(composeRule)
+    restoration.setContent { Book(content()) }
+    composeRule.onNodeWithText(MARK_NOT_STARTED_LABEL).performClick()
+
+    restoration.emulateSavedInstanceStateRestore()
+
+    composeRule.onNodeWithText(NOT_STARTED_CONFIRM).performClick()
+    assertThat(actions).containsExactly("notStarted")
+  }
+
+  @Test
+  fun aBookmarkPlaysFromItsPlaceAndItsOwnCrossDeletesIt() {
+    show(content(bookmarks = bookmarks()))
+
+    scrollTo(NOTED_BOOKMARK)
+    composeRule.onNodeWithText(NOTED_BOOKMARK).performClick()
+    val second = bookmarkRows(bookmarks(), chapters())[1]
+    scrollToControl(deleteBookmarkLabel(second))
+    composeRule.onNodeWithContentDescription(deleteBookmarkLabel(second)).performClick()
+
+    assertThat(playedBookmarks).containsExactly(bookmarks()[0])
+    assertThat(deletedBookmarks).containsExactly(bookmarks()[1])
+    assertThat(playedChapters).isEmpty()
+  }
+
+  /** The note may matter even when the file is gone, so the row is kept and only its tap is off. */
+  @Test
+  fun aBookmarkInAFileThatIsGoneIsReadableAndPlaysNothing() {
+    val gone = bookmarks()[0].copy(mediaId = "deleted")
+    show(content(bookmarks = listOf(gone)))
+
+    scrollTo(NOTED_BOOKMARK)
+    composeRule.onNodeWithText(NOTED_BOOKMARK).assertIsNotEnabled()
+    composeRule.onNodeWithText(BOOKMARK_FILE_GONE_LABEL).assertIsDisplayed()
+  }
+
+  @Test
+  fun theBookmarkSectionIsThereOnlyWithABookmarkOrAnUndo() {
+    var state by mutableStateOf(content())
+    composeRule.setContent { Book(state) }
+    scrollTo(CHAPTERS_HEADING)
+    composeRule.onNodeWithText(BOOKMARKS_LABEL).assertDoesNotExist()
+
+    // The last one has just been deleted.
+    state = content(offersBookmarkUndo = true)
+    composeRule.waitForIdle()
+    scrollTo(UNDO_LABEL)
+    composeRule.onNodeWithText(BOOKMARKS_LABEL).assertIsDisplayed()
+    composeRule.onNodeWithText(UNDO_LABEL).performClick()
+
+    assertThat(actions).containsExactly("undoDeleteBookmark")
   }
 
   /** The speed shown is the book's own stored speed, to one decimal place with a dot. */

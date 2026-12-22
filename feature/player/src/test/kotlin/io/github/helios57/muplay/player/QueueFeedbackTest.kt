@@ -44,6 +44,12 @@ class QueueFeedbackTest {
     assertThat(queueEditMessage(QueueEdit.InsertedNext(3))).isEqualTo("3 tracks playing next")
   }
 
+  @Test
+  fun `a book that was not queued is explained`() {
+    assertThat(queueEditMessage(QueueEdit.OnlyBooks))
+      .isEqualTo("Audiobooks play on their own, not from the queue")
+  }
+
   /**
    * The two edits say different things. Without this the whole mapping could collapse to one
    * sentence and every other assertion here would still pass, since each names only its own arm.

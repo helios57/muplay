@@ -52,7 +52,12 @@ class BinauralPlayer @Inject constructor(
   @Synchronized
   override fun play(profile: BinauralProfile) {
     session?.requestRelease(SWITCH_FADE_SECONDS)
-    session = Session(profile).also { it.start() }
+    session = Session(profile).also {
+      // Said here and not only by the thread once it runs: the service stops itself when it finds
+      // nothing playing, and it can look before the thread has rendered its first block.
+      published.value = it.opening()
+      it.start()
+    }
     context.startForegroundService(Intent(context, BinauralService::class.java))
   }
 
@@ -67,6 +72,15 @@ class BinauralPlayer @Inject constructor(
   @Synchronized
   override fun stop() {
     session?.requestRelease(STOP_FADE_SECONDS)
+  }
+
+  /**
+   * [stop], as fast as it goes without a click. For headphones that were pulled out: the tones would
+   * otherwise fade out of the loudspeaker for three seconds, at night.
+   */
+  @Synchronized
+  fun stopAtOnce() {
+    session?.requestRelease(SWITCH_FADE_SECONDS)
   }
 
   @Synchronized
@@ -87,6 +101,9 @@ class BinauralPlayer @Inject constructor(
     @Volatile
     private var pendingRelease: Double? = null
     private var releasing = false
+
+    /** The state at the very start. Only before [start]: afterwards the synth is the thread's. */
+    fun opening() = BinauralStatus.Playing(synth.profile, positionSeconds = 0.0, sample = synth.sample())
 
     fun requestProfile(profile: BinauralProfile) {
       pendingProfile = profile

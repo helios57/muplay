@@ -26,12 +26,14 @@ internal data class BookActions(
   val offersStartOver: Boolean,
   val confirmsStartOver: Boolean,
   val finishToggle: FinishToggle,
+  /** "Mark as not started". Always asks first, because it always forgets something. */
+  val offersNotStarted: Boolean,
 )
 
 internal fun bookActions(hasStarted: Boolean, isFinished: Boolean): BookActions = when {
-  isFinished -> BookActions(BookPrimary.ListenAgain, false, false, FinishToggle.MarkUnfinished)
-  hasStarted -> BookActions(BookPrimary.Resume, true, true, FinishToggle.MarkFinished)
-  else -> BookActions(BookPrimary.Play, false, false, FinishToggle.MarkFinished)
+  isFinished -> BookActions(BookPrimary.ListenAgain, false, false, FinishToggle.MarkUnfinished, true)
+  hasStarted -> BookActions(BookPrimary.Resume, true, true, FinishToggle.MarkFinished, true)
+  else -> BookActions(BookPrimary.Play, false, false, FinishToggle.MarkFinished, false)
 }
 
 /** "Finished" on a finished book, rather than "under a minute left" -- which reads as a nag. */

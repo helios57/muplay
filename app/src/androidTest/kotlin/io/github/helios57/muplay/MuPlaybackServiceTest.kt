@@ -1,6 +1,7 @@
 package io.github.helios57.muplay
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
@@ -13,6 +14,8 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.test.core.app.ApplicationProvider
@@ -24,27 +27,41 @@ import io.github.helios57.muplay.media.PlaybackConnection
 import io.github.helios57.muplay.media.ArtworkUri
 import io.github.helios57.muplay.media.PlaybackEntryPoint
 import io.github.helios57.muplay.media.PlaybackLauncher
+import io.github.helios57.muplay.media.Repeat
 import io.github.helios57.muplay.media.PlaybackNotification
 import io.github.helios57.muplay.media.MuPlaybackService
+import io.github.helios57.muplay.media.MuPlayer
 import io.github.helios57.muplay.media.PlaybackQueue
 import io.github.helios57.muplay.media.PlaybackState
+import io.github.helios57.muplay.media.QueueEdit
+import io.github.helios57.muplay.media.ResumeTarget
+import io.github.helios57.muplay.model.LibraryRole
+import io.github.helios57.muplay.model.SkipLengths
 import io.github.helios57.muplay.model.SleepTimerRequest
 import io.github.helios57.muplay.model.SleepTimerState
 import io.github.helios57.muplay.model.Song
 import io.github.helios57.muplay.model.SubsonicCredentials
 import io.github.helios57.muplay.network.SubsonicClient
+import io.github.helios57.muplay.setup.LibraryRepositoryEntryPoint
 import dagger.hilt.android.EntryPointAccessors
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.within
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -140,7 +157,16 @@ class MuPlaybackServiceTest {
       connection = PlaybackConnection(context, appArtworkUrls())
     }
     controller = runBlocking { connection.controller() }
+    watchTheState()
   }
+
+  /** A screen watches the state, and the position in it moves only while something does. */
+  private fun watchTheState() {
+    watching?.cancel()
+    watching = mainScope.launch { connection.state.collect {} }
+  }
+
+  private var watching: Job? = null
 
   /**
    * Guarded on `isInitialized`, because an un-guarded `@After` **replaces the real failure with its
@@ -162,9 +188,13 @@ class MuPlaybackServiceTest {
    */
   @After
   fun tearDown() {
+    watching?.cancel()
     if (!::connection.isInitialized) return
     InstrumentationRegistry.getInstrumentation().runOnMainSync {
       if (::controller.isInitialized) {
+        // The player outlives this class, and a queue that repeats has no last song.
+        controller.repeatMode = Player.REPEAT_MODE_OFF
+        controller.shuffleModeEnabled = false
         controller.stop()
         controller.clearMediaItems()
       }
@@ -212,6 +242,85 @@ class MuPlaybackServiceTest {
     assertThat(notification.id).isEqualTo(PlaybackNotification.NOTIFICATION_ID)
     // A media notification with no actions is one a user cannot control from the lock screen.
     assertThat(notification.notification.actions).isNotEmpty
+  }
+
+  @androidx.annotation.OptIn(UnstableApi::class)
+  @Test
+  fun aBookOnASpeakerSkipsAsFarAsTheListenerChose() {
+    val chosen = SkipLengths(backSeconds = 15, forwardSeconds = 60)
+    val settings = entryPoint().listeningSettings()
+    val before = runBlocking { settings.skipLengths.first() }
+    val speaker = onMain { MuPlayer(ABookFileOnASpeaker(), { _, index -> ResumeTarget(index, 0L) }) }
+    try {
+      runBlocking { settings.setSkipLengths(chosen) }
+      onMain { entryPoint().outputSwitch().installRemote(speaker) }
+
+      awaitState("the speaker's player to skip by $chosen") {
+        onMain { speaker.seekBackIncrement to speaker.seekForwardIncrement } == 15_000L to 60_000L
+      }
+    } finally {
+      runBlocking { settings.setSkipLengths(before) }
+      onMain {
+        entryPoint().outputSwitch().returnToLocal()
+        speaker.release()
+      }
+    }
+  }
+
+  /**
+   * An item the queue runs on into starts at its beginning, and for a book that beginning was then
+   * stored as the place the listener had reached.
+   */
+  @Test
+  fun aBookIsNotQueuedAfterMusicAndItIsSaid() {
+    val libraries = EntryPointAccessors
+      .fromApplication(context, LibraryRepositoryEntryPoint::class.java).libraryRepository()
+    val chapter = runBlocking {
+      libraries.refreshFromServer()
+      SubsonicClient(SubsonicCredentials(NAVIDROME_URL, USERNAME, PASSWORD))
+        .getRandomSongs(musicFolderId = AUDIOBOOK_LIBRARY_ID, size = 1).single()
+    }
+    val wasBooks = runBlocking { AUDIOBOOK_LIBRARY_ID in libraries.idsWithRole(LibraryRole.AUDIOBOOKS) }
+    val editor = entryPoint().queueEditor()
+    val edits = CopyOnWriteArrayList<QueueEdit>()
+    val listening = mainScope.launch(start = CoroutineStart.UNDISPATCHED) { editor.edits.collect(edits::add) }
+    try {
+      runBlocking { libraries.setRole(AUDIOBOOK_LIBRARY_ID, LibraryRole.AUDIOBOOKS) }
+      setQueueAndPlay(songs.take(1))
+
+      runBlocking { editor.enqueue(listOf(chapter)) }
+      awaitState("the refusal") { edits.toList() == listOf(QueueEdit.OnlyBooks) }
+      runBlocking { editor.playNext(listOf(chapter, songs[1])) }
+      awaitState("the song to be queued") { edits.lastOrNull() == QueueEdit.InsertedNext(1) }
+
+      awaitState("the song, and only it, to follow") {
+        onMain { List(controller.mediaItemCount) { controller.getMediaItemAt(it).mediaId } } ==
+          listOf(songs[0].id, songs[1].id)
+      }
+    } finally {
+      listening.cancel()
+      if (!wasBooks) runBlocking { libraries.setRole(AUDIOBOOK_LIBRARY_ID, LibraryRole.UNASSIGNED) }
+    }
+  }
+
+  /** A player with a book in it that makes no sound and takes no orders. */
+  @androidx.annotation.OptIn(UnstableApi::class)
+  private class ABookFileOnASpeaker : SimpleBasePlayer(Looper.getMainLooper()) {
+    private val file = MediaItem.Builder()
+      .setMediaId("a-book-file")
+      .setMediaMetadata(
+        MediaMetadata.Builder().setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER).build(),
+      )
+      .build()
+
+    override fun getState(): State = State.Builder()
+      .setAvailableCommands(
+        Player.Commands.Builder()
+          .addAll(COMMAND_GET_CURRENT_MEDIA_ITEM, COMMAND_GET_TIMELINE, COMMAND_GET_METADATA)
+          .build(),
+      )
+      .setPlaylist(listOf(MediaItemData.Builder(file.mediaId).setMediaItem(file).build()))
+      .build()
   }
 
   /**
@@ -616,6 +725,57 @@ class MuPlaybackServiceTest {
   }
 
   /**
+   * What a car, a watch or the Assistant asks for by id may not be there: the album was removed, or
+   * a shuffle needs the server and there is no network. The music that is playing plays on.
+   */
+  @Test
+  fun aRequestForSomethingThatIsNotThereLeavesTheMusicPlaying() {
+    setQueueAndPlay(songs.take(2))
+    awaitPositionAtLeast(500L)
+
+    onMain { controller.setMediaItem(MediaItem.Builder().setMediaId("muplay/album/not-there").build()) }
+    // The controller shows what it asked for until the session has answered.
+    awaitState("the session's answer") {
+      onMain { controller.currentMediaItem?.mediaId } != "muplay/album/not-there"
+    }
+
+    assertThat(onMain { controller.mediaItemCount }).isEqualTo(2)
+    assertThat(onMain { controller.currentMediaItem?.mediaId }).isEqualTo(songs[0].id)
+    assertThat(onMain { controller.isPlaying }).isTrue
+  }
+
+  /** Two taps, the first on something that takes longer to get ready: the second is what plays. */
+  @Test
+  fun theLastOfTwoQueuesAskedForIsTheOneThatPlays(): Unit = runBlocking {
+    val launcher = PlaybackLauncher(queueRepository(), connection)
+    val slow = List(SLOW_QUEUE) { songs[it % songs.size] }
+
+    val first = launch(Dispatchers.Default) { launcher.play(slow, 0) }
+    // Long enough for the first to have begun, and much less than it needs.
+    delay(5L)
+    launcher.play(listOf(songs[1]), 0)
+    first.join()
+
+    awaitState("the second queue") { onMain { controller.isPlaying } }
+    assertThat(onMain { controller.mediaItemCount }).isEqualTo(1)
+    assertThat(onMain { controller.currentMediaItem?.mediaId }).isEqualTo(songs[1].id)
+  }
+
+  /** The service is what counts a play: see `PlaybackEntryPoint.songPlays`. */
+  @Test
+  fun aSongHeardThroughTheServiceIsCounted() {
+    val plays = EntryPointAccessors.fromApplication(context, PlaybackEntryPoint::class.java).songPlays()
+    runBlocking { plays.clear() }
+
+    setQueueAndPlay(songs.take(1))
+    awaitPositionAtLeast(songs[0].durationSeconds * 1_000L / 2 + 500L)
+
+    awaitState("a counted play") { runBlocking { plays.all() }.isNotEmpty() }
+    assertThat(runBlocking { plays.all() }.map { it.songId to it.playCount })
+      .containsExactly(songs[0].id to 1)
+  }
+
+  /**
    * One controller per connection, however many times it is asked for.
    *
    * Not a triviality: `controller()` is what every screen in `:feature:player` will call, and a
@@ -674,7 +834,7 @@ class MuPlaybackServiceTest {
       // to 22/31, failing its floor, while this test stayed green.
       appPlaybackConnection().release()
     }
-    context.stopService(Intent(context, MuPlaybackService::class.java))
+    stopTheService()
 
     InstrumentationRegistry.getInstrumentation().runOnMainSync {
       connection = PlaybackConnection(context, appArtworkUrls())
@@ -686,6 +846,98 @@ class MuPlaybackServiceTest {
     // half-released player could not produce.
     awaitPositionAtLeast(1_000L)
     assertThat(connection.state.value.mediaId).isEqualTo(songs[1].id)
+  }
+
+  /**
+   * The position is read while a screen watches and not otherwise.
+   *
+   * Counted, because a stray player event publishes it once as well, and one song, because each
+   * one behind it is loaded and says so. The reading itself used to count as a watcher, so it went
+   * on four times a second behind a dark screen.
+   */
+  @Test
+  fun thePositionIsReadOnlyWhileAScreenWatches() {
+    setQueueAndPlay(songs.take(1))
+    awaitPositionAtLeast(500L)
+
+    val watched = positionsReadIn(1_250L)
+    watching?.cancel()
+    val unwatched = positionsReadIn(1_250L)
+    assertThat(onMain { controller.isPlaying }).isTrue
+    watchTheState()
+    val watchedAgain = positionsReadIn(1_250L)
+
+    assertThat(watched.size).describedAs("positions while watched: %s", watched).isGreaterThan(3)
+    assertThat(unwatched.size).describedAs("positions with nobody watching: %s", unwatched).isLessThan(3)
+    assertThat(watchedAgain.size).describedAs("positions watched again: %s", watchedAgain).isGreaterThan(3)
+  }
+
+  private fun positionsReadIn(millis: Long): Set<Long> {
+    val seen = mutableSetOf<Long>()
+    val end = System.currentTimeMillis() + millis
+    while (System.currentTimeMillis() < end) {
+      seen += connection.state.value.positionMs
+      Thread.sleep(POLL_MS)
+    }
+    return seen
+  }
+
+  /** Released is released: a connection that opened itself again kept the service from ever going. */
+  @Test
+  fun aReleasedConnectionDoesNotOpenItselfAgain() {
+    setQueueAndPlay(songs)
+    awaitPositionAtLeast(500L)
+    val other = newConnection()
+    val otherWatching = mainScope.launch { other.state.collect {} }
+    try {
+      runBlocking { other.controller() }
+      awaitState("the second connection to see the song") { other.state.value.mediaId == songs[0].id }
+
+      onMain { other.release() }
+      Thread.sleep(1_500L)
+
+      assertThat(onMain { controller.isPlaying }).isTrue
+      assertThat(other.state.value).isEqualTo(PlaybackState.NOTHING_PLAYING)
+    } finally {
+      otherWatching.cancel()
+      onMain { other.release() }
+    }
+  }
+
+  /**
+   * The system takes a paused service away after a few minutes, and the listener comes back to the
+   * same queue: this song, this second, still paused, with repeat and shuffle as they were.
+   */
+  @Test
+  fun aPausedQueueComesBackAtTheSecondItWasLeftAtWhenTheServiceIsGone() {
+    setQueueAndPlay(songs.take(2), startIndex = 1)
+    awaitPositionAtLeast(1_500L)
+    onMain {
+      controller.pause()
+      controller.repeatMode = Player.REPEAT_MODE_ALL
+      controller.shuffleModeEnabled = true
+    }
+    awaitState("the pause") { onMain { !controller.isPlaying } }
+    val leftAt = onMain { controller.currentPosition }
+
+    onMain {
+      connection.release()
+      appPlaybackConnection().release()
+    }
+    stopTheService()
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      connection = PlaybackConnection(context, appArtworkUrls())
+    }
+    controller = runBlocking { connection.controller() }
+    awaitState("the queue to be back") { onMain { controller.mediaItemCount } == 2 }
+    awaitState("its repeat mode to be back") { onMain { controller.repeatMode } == Player.REPEAT_MODE_ALL }
+
+    assertThat(onMain { controller.currentMediaItem?.mediaId }).isEqualTo(songs[1].id)
+    assertThat(onMain { controller.currentPosition })
+      .describedAs("the second it goes on at; it was left at %d ms", leftAt)
+      .isCloseTo(leftAt, within(250L))
+    assertThat(onMain { controller.playWhenReady }).isFalse
+    assertThat(onMain { controller.shuffleModeEnabled }).isTrue
   }
 
   /**
@@ -969,6 +1221,56 @@ class MuPlaybackServiceTest {
     }
   }
 
+  /**
+   * The end of a queue, as the transport sees it: nothing is playing, so the control says Play --
+   * and pressing it starts the queue again from the top.
+   *
+   * Through the **session**, because that is where every surface's Play ends up: the app's own
+   * button, the lock screen, a headset and a car. Media3's own answer is
+   * `seekToDefaultPosition()`, which replays only the last item; see `MuPlayer`.
+   */
+  @Test
+  fun aQueuePlayedToItsEndOffersPlayAndPlayStartsItFromTheTop() {
+    val items = setQueueAndPlay(songs.take(2), startIndex = 1)
+    awaitState("the queue to have played to its end") {
+      onMain { controller.playbackState } == Player.STATE_ENDED
+    }
+
+    // No wait: the state the button is drawn from has to be right the moment the player stops.
+    assertThat(onMain { connection.state.value.isPlaying })
+      .describedAs("isPlaying at the end of the queue, which is what draws Pause instead of Play")
+      .isFalse
+
+    runBlocking { connection.onController { it.play() } }
+    awaitState("the queue to be playing again") { onMain { controller.isPlaying } }
+    assertThat(onMain { controller.currentMediaItem?.mediaId })
+      .describedAs("which track Play started, from the end of a two-track queue")
+      .isEqualTo(items.first().mediaId)
+  }
+
+  /**
+   * Repeat, over the session the screen really talks to: the button draws from what is published
+   * here, and with the whole queue repeating its last song has a next one.
+   */
+  @Test
+  fun theWholeQueueRepeatsFromItsLastSongToItsFirst() {
+    val items = setQueueAndPlay(songs.take(2), startIndex = 1)
+    awaitState("the last song, with nothing after it") {
+      onMain { connection.state.value.run { mediaId == items[1].mediaId && !hasNext } }
+    }
+
+    runBlocking { connection.onController { it.repeatMode = Repeat.ALL.mode } }
+
+    awaitState("repeat to be said, and the last song to have a next one") {
+      onMain { connection.state.value.run { repeat == Repeat.ALL && hasNext } }
+    }
+    // Not skipped: played to its end, which is what repeat is about.
+    awaitState("the first song to follow the last") {
+      onMain { controller.currentMediaItem?.mediaId } == items[0].mediaId
+    }
+    assertThat(onMain { controller.playbackState }).isNotEqualTo(Player.STATE_ENDED)
+  }
+
   private fun setQueueAndPlay(items: List<Song>, startIndex: Int = 0): List<MediaItem> {
     runBlocking { PlaybackLauncher(queueRepository(), connection).play(items, startIndex) }
     return runBlocking { queueRepository().mediaItems(PlaybackQueue.of(items, startIndex)) }
@@ -987,6 +1289,20 @@ class MuPlaybackServiceTest {
     lateinit var fresh: PlaybackConnection
     InstrumentationRegistry.getInstrumentation().runOnMainSync { fresh = PlaybackConnection(context, appArtworkUrls()) }
     return fresh
+  }
+
+  /**
+   * Stops the service and waits until it is gone. Anything still bound to it keeps it alive, and a
+   * test about its second life then runs in its first one and passes.
+   */
+  @Suppress("DEPRECATION") // Still answers for an app's own services, which is all this asks.
+  private fun stopTheService() {
+    context.stopService(Intent(context, MuPlaybackService::class.java))
+    val services = context.getSystemService(ActivityManager::class.java)
+    awaitState("the service to be gone") {
+      services.getRunningServices(Int.MAX_VALUE)
+        .none { it.service.className == MuPlaybackService::class.java.name }
+    }
   }
 
   private fun <T> onMain(block: () -> T): T {
@@ -1099,8 +1415,10 @@ class MuPlaybackServiceTest {
    * `ConventionTest`'s `every Hilt entry point is declared in a debug source set` keeps all four
    * out of `src/main/`, where each was public API of its own module.
    */
-  private fun queueRepository() =
-    EntryPointAccessors.fromApplication(context, PlaybackEntryPoint::class.java).queueRepository()
+  private fun entryPoint() =
+    EntryPointAccessors.fromApplication(context, PlaybackEntryPoint::class.java)
+
+  private fun queueRepository() = entryPoint().queueRepository()
 
   private fun appPlaybackConnection() =
     EntryPointAccessors.fromApplication(context, PlaybackEntryPoint::class.java).playbackConnection()
@@ -1122,7 +1440,9 @@ class MuPlaybackServiceTest {
     const val USERNAME = "admin"
     const val PASSWORD = "testpass"
     const val MUSIC_LIBRARY_ID = 1
+    const val AUDIOBOOK_LIBRARY_ID = 2
     const val TIMEOUT_MS = 30_000L
+    const val SLOW_QUEUE = 3_000
 
     /**
      * The speed the listener chooses. Not 1.0, and not a value any other field of the state

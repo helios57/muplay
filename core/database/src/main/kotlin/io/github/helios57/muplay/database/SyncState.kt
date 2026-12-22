@@ -22,7 +22,7 @@ sealed interface SyncState {
      * Libraries the server refused to let this account read, by id, with the server's own
      * message. Left untouched in the mirror; see `SyncEngine.reconcile`.
      */
-    val refused: Map<Int, String?> = emptyMap(),
+    val refused: Map<Int, String?>,
   ) : SyncState
 
   /**

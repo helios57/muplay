@@ -74,7 +74,7 @@ class OfflineRepositoryTest {
     repository.save(playlist("p", "Night"), songs("s3", "s1", "s2"))
 
     assertThat(repository.songs("p").map { it.id }).containsExactly("s3", "s1", "s2")
-    assertThat(repository.pending().map { it.id }).containsExactlyInAnyOrder("s1", "s2", "s3")
+    assertThat(repository.pending().map { it.songId }).containsExactlyInAnyOrder("s1", "s2", "s3")
 
     repository.markDownloaded("s1")
     val saved = repository.observe().first().single()
@@ -84,7 +84,7 @@ class OfflineRepositoryTest {
     assertThat(saved.total).isEqualTo(3)
     assertThat(saved.downloaded).isEqualTo(1)
     assertThat(saved.isComplete).isFalse
-    assertThat(repository.pending().map { it.id }).containsExactlyInAnyOrder("s2", "s3")
+    assertThat(repository.pending().map { it.songId }).containsExactlyInAnyOrder("s2", "s3")
   }
 
   @Test
@@ -113,6 +113,69 @@ class OfflineRepositoryTest {
     assertThat(repository.downloadedIds()).isEmpty()
   }
 
+  /** What a refresh of the playlists leaves behind. */
+  private fun theServerHas(id: String, name: String, vararg ids: String): Unit = runBlocking {
+    val listed = Playlist(id, name, songCount = ids.size, durationSeconds = 7, owner = "you", coverArtId = "pl-2")
+    db.playlistDao().storeSongs(PlaylistMapper.withSongsRead(listed, "now"), PlaylistMapper.songs(id, songs(*ids)))
+  }
+
+  @Test
+  fun aKeptPlaylistFollowsWhatTheServerHasNow(): Unit = runBlocking {
+    repository.save(playlist("p", "P"), songs("s1", "s2"))
+    repository.markDownloaded("s1")
+    repository.markDownloaded("s2")
+    theServerHas("p", "Renamed", "s2", "s3")
+
+    assertThat(repository.followServer()).describedAs("the songs to delete").containsExactly("s1")
+
+    assertThat(repository.songs("p").map { it.id }).containsExactly("s2", "s3")
+    assertThat(repository.downloadedIds()).containsExactly("s2")
+    assertThat(repository.pending().map { it.songId }).containsExactly("s3")
+    val kept = checkNotNull(repository.playlist("p"))
+    assertThat(kept.name).isEqualTo("Renamed")
+    assertThat(kept.songCount).isEqualTo(2)
+    assertThat(kept.durationSeconds).isEqualTo(7)
+    assertThat(kept.owner).isEqualTo("you")
+    assertThat(kept.coverArtId).isEqualTo("pl-2")
+  }
+
+  @Test
+  fun aKeptPlaylistFollowsANewOrderAndASongThatWasTakenOutAtTheEnd(): Unit = runBlocking {
+    repository.save(playlist("p", "P"), songs("s1", "s2", "s3"))
+
+    theServerHas("p", "P", "s2", "s1", "s3")
+    assertThat(repository.followServer()).isEmpty()
+    assertThat(repository.songs("p").map { it.id }).containsExactly("s2", "s1", "s3")
+
+    theServerHas("p", "P", "s2", "s1")
+    assertThat(repository.followServer()).containsExactly("s3")
+    assertThat(repository.songs("p").map { it.id }).containsExactly("s2", "s1")
+  }
+
+  @Test
+  fun aKeptPlaylistTheServerDeletedOrThatWasNotReadYetStaysAsItIs(): Unit = runBlocking {
+    repository.save(playlist("gone", "Gone"), songs("s1"))
+    repository.save(playlist("unread", "Unread"), songs("s2"))
+    db.playlistDao().replaceListing(PlaylistMapper.listing(listOf(playlist("unread", "Unread"))))
+    theServerHas("other", "Not kept", "s4")
+
+    assertThat(repository.followServer()).isEmpty()
+
+    assertThat(repository.songs("gone").map { it.id }).containsExactly("s1")
+    assertThat(repository.songs("unread").map { it.id }).containsExactly("s2")
+    assertThat(repository.heldIds()).containsExactlyInAnyOrder("s1", "s2")
+  }
+
+  /** A query takes 999 values on an older phone and 32766 on this one. */
+  @Test
+  fun aPlaylistWithMoreSongsThanAQueryTakesValuesCanBeForgotten(): Unit = runBlocking {
+    val song = songs("s1").single()
+    repository.save(playlist("p", "Everything"), List(MORE_THAN_A_QUERY_TAKES) { song.copy(id = "big-$it") })
+
+    assertThat(repository.remove("p")).hasSize(MORE_THAN_A_QUERY_TAKES)
+    assertThat(repository.heldIds()).isEmpty()
+  }
+
   @Test
   fun aSongTheServerNoLongerHasIsNotCountedAgainstThePlaylist(): Unit = runBlocking {
     repository.save(playlist("p", "P"), songs("s1", "s2"))
@@ -128,6 +191,40 @@ class OfflineRepositoryTest {
     assertThat(repository.songs("p")).isEmpty()
   }
 
+  /** Added to the server and to the playlist since the last library sync, or before the first one. */
+  @Test
+  fun aSongTheLibraryHasNotSeenYetIsCountedAndFetched(): Unit = runBlocking {
+    val new = songs("s1").single().copy(id = "new", title = "Brand New", suffix = "opus")
+    val kept = songs("s1") + new
+    db.playlistDao().storeSongs(
+      PlaylistMapper.withSongsRead(playlist("p", "P"), "now"),
+      PlaylistMapper.songs("p", kept),
+    )
+    repository.save(playlist("p", "P"), kept)
+
+    assertThat(repository.observe().first().single().total).isEqualTo(2)
+    val pending = repository.pending().single { it.songId == "new" }
+    assertThat(pending.title).isEqualTo("Brand New")
+    assertThat(pending.suffix).isEqualTo("opus")
+
+    repository.markDownloaded("s1")
+    repository.markDownloaded("new")
+    assertThat(repository.observe().first().single().isComplete).isTrue
+  }
+
+  @Test
+  fun aSongThatCameInFromTheServerWasNotAskedForUntilThePlaylistIsSavedAgain(): Unit = runBlocking {
+    repository.save(playlist("p", "P"), songs("s1"))
+    theServerHas("p", "P", "s1", "s2")
+    repository.followServer()
+    assertThat(repository.pending().associate { it.songId to it.asked })
+      .isEqualTo(mapOf("s1" to true, "s2" to false))
+
+    repository.save(playlist("p", "P"), songs("s1", "s2"))
+
+    assertThat(repository.pending()).allMatch { it.asked }
+  }
+
   @Test
   fun clearingForgetsEverything(): Unit = runBlocking {
     repository.save(playlist("p", "P"), songs("s1"))
@@ -137,5 +234,9 @@ class OfflineRepositoryTest {
     assertThat(repository.observe().first()).isEmpty()
     assertThat(repository.pending()).isEmpty()
     assertThat(repository.playlist("p")).isNull()
+  }
+
+  private companion object {
+    const val MORE_THAN_A_QUERY_TAKES = 33_000
   }
 }

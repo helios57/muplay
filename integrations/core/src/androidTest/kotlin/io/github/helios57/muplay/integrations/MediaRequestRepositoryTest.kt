@@ -349,4 +349,19 @@ class MediaRequestRepositoryTest {
       assertThat(status).isInstanceOf(RequestStatus.Failed::class.java)
       assertThat((status as RequestStatus.Failed).reason).contains("TELEPORTED")
     }
+
+  @Test
+  fun forgettingTheArrivalsKeepsEveryRequestAndTouchesNoOther() = runTest {
+    val arrived = repository.record(IntegrationService.LIDARR, "mbid-1", "A", "x", "7")
+    val asked = repository.record(IntegrationService.BINDERY, "ol-1", "B", "y", "8")
+    repository.setStatus(arrived.id, RequestStatus.Arrived(albumId = "album-of-the-old-server"))
+    clock.advanceTo(9_000L)
+
+    repository.forgetArrivals()
+
+    val rows = repository.requests().first().associateBy { it.id }
+    assertThat(rows.getValue(arrived.id).status).isEqualTo(RequestStatus.Imported)
+    assertThat(rows.getValue(arrived.id).updatedAtEpochMs).isEqualTo(9_000L)
+    assertThat(rows.getValue(asked.id)).isEqualTo(asked)
+  }
 }

@@ -1,6 +1,7 @@
 package io.github.helios57.muplay.library
 
 import io.github.helios57.muplay.database.OfflinePlaylist
+import io.github.helios57.muplay.database.StoredPlaylists
 import io.github.helios57.muplay.database.SyncFailure
 import io.github.helios57.muplay.media.DownloadActivity
 import io.github.helios57.muplay.model.LibraryRole
@@ -9,11 +10,20 @@ import io.github.helios57.muplay.model.Playlist
 import io.github.helios57.muplay.model.PlaylistWithSongs
 import io.github.helios57.muplay.model.Song
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -24,15 +34,16 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 /**
- * Both playlist view models, whose whole job is to read live and to **say so when that fails**.
+ * Both playlist view models, whose job is to show what is stored **at once**, to ask the server
+ * behind it, and to **say so when that fails**.
  *
- * That is the difference from every other browse screen in this app: albums, folders and books are
- * served from the mirror and work offline, and playlists are not mirrored (see
- * `PlaylistRepository`). So a failure here is normal operation, not an exception -- and the defect
- * to guard is `LibraryViewModel.shuffle`'s old one, a `runCatching` whose `getOrElse` turns a
- * failure into a legitimate-looking empty success: server asleep, open Playlists, "no playlists",
- * no explanation anywhere.
+ * The folds are [playlistsContent]'s and [playlistContent]'s and tested there. What is held here is
+ * when the server is asked, and what is on the screen while it has not answered. The defect to
+ * guard is `LibraryViewModel.shuffle`'s old one, a `runCatching` whose `getOrElse` turns a failure
+ * into a legitimate-looking empty success: server asleep, open Playlists, "no playlists", no
+ * explanation anywhere.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PlaylistViewModelsTest {
 
   private fun song(id: String, libraryId: Int = 1) = Song(
@@ -77,28 +88,32 @@ class PlaylistViewModelsTest {
       selectedLibraryId.value = id
     }
 
-    var playlistsAnswer: () -> List<Playlist> = { emptyList() }
+    /** What is on the phone. A refresh writes here, as the repository's does. */
+    val listing = MutableStateFlow(StoredPlaylists(emptyList(), emptyMap()))
+    override fun stored(): Flow<StoredPlaylists> = listing
+
+    val songsOf = MutableStateFlow<Map<String, PlaylistWithSongs>>(emptyMap())
+    val storedCalls = mutableListOf<Pair<String, Int>>()
+    override fun stored(playlistId: String, fallbackLibraryId: Int): Flow<PlaylistWithSongs?> {
+      storedCalls += playlistId to fallbackLibraryId
+      return songsOf.map { it[playlistId] }
+    }
+
+    var playlistsAnswer: suspend () -> List<Playlist> = { emptyList() }
     var playlistsCallCount = 0
-    override suspend fun playlists(): List<Playlist> {
+    override suspend fun refresh(): Int {
       playlistsCallCount++
-      return playlistsAnswer()
+      val listed = playlistsAnswer()
+      listing.update { it.copy(playlists = listed) }
+      return listed.size
     }
 
-    /** What the mirror says each playlist's tracks belong to, and **how often it was asked** --
-     *  the derivation costs a request per uncached playlist, so "was it asked at all" is as much
-     *  the subject here as what it answered. */
-    var librariesOfAnswer: Map<String, Set<Int>> = emptyMap()
-    var librariesOfCallCount = 0
-    override suspend fun librariesOf(playlists: List<Playlist>): Map<String, Set<Int>> {
-      librariesOfCallCount++
-      return librariesOfAnswer
-    }
-
-    val playlistCalls = mutableListOf<Pair<String, Int>>()
-    var playlistAnswer: () -> PlaylistWithSongs = { error("not set") }
-    override suspend fun playlist(playlistId: String, fallbackLibraryId: Int): PlaylistWithSongs {
-      playlistCalls += playlistId to fallbackLibraryId
-      return playlistAnswer()
+    val playlistCalls = mutableListOf<String>()
+    var playlistAnswer: suspend () -> PlaylistWithSongs = { error("not set") }
+    override suspend fun refresh(playlistId: String) {
+      playlistCalls += playlistId
+      val answer = playlistAnswer()
+      songsOf.update { it + (playlistId to answer) }
     }
 
     val playCalls = mutableListOf<Pair<List<String>, Int>>()
@@ -160,6 +175,22 @@ class PlaylistViewModelsTest {
     return vm
   }
 
+  /**
+   * Every state [uiState] takes from here on. Collected eagerly: a collector that waits for its
+   * turn is handed only the newest state, and misses exactly the short one a blink is.
+   */
+  private fun <T> TestScope.everythingShownBy(uiState: StateFlow<T>): List<T> {
+    val shown = mutableListOf<T>()
+    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { uiState.collect { shown += it } }
+    return shown
+  }
+
+  /** A server that takes a moment to turn out to be away, as a real one does. */
+  private suspend fun noAnswer(): Nothing {
+    delay(ROUND_TRIP_MILLIS)
+    throw IOException("no route to host")
+  }
+
   @Test
   fun `the list is read once the screen exists`() = runTest {
     val source = FakePlaylistSource(listOf(music))
@@ -199,76 +230,128 @@ class PlaylistViewModelsTest {
     assertThat(state.emptyReason).isEqualTo(PlaylistsEmptyReason.NoneAtAll)
   }
 
+  // ---- What is stored is what is shown -----------------------------------------------------------
+
   @Test
-  fun `refreshing asks the server again`() = runTest {
-    // The point of not mirroring playlists: a listener who just added a track needs a way to see
-    // it that does not involve a library rescan.
+  fun `the stored playlists are on the screen while the server has not answered`() = runTest {
     val source = FakePlaylistSource(listOf(music))
-    source.playlistsAnswer = { listOf(roadTrip) }
+    source.listing.value = StoredPlaylists(listOf(roadTrip), emptyMap())
+    source.playlistsAnswer = { awaitCancellation() }
+
     val vm = warm(source)
     advanceUntilIdle()
+
+    assertThat((vm.uiState.value as PlaylistsUiState.Content).playlists).containsExactly(roadTrip)
+  }
+
+  @Test
+  fun `a refresh that finds nothing new does not touch the screen`() = runTest {
+    // No blink and no lost scroll position, which is what any state in between would cost.
+    val source = FakePlaylistSource(listOf(music))
+    source.playlistsAnswer = { listOf(roadTrip) }
+    val vm = PlaylistsViewModel(source)
+    val shown = everythingShownBy(vm.uiState)
+    advanceUntilIdle()
+    val before = shown.toList()
 
     vm.refresh()
     advanceUntilIdle()
 
     assertThat(source.playlistsCallCount).isEqualTo(2)
+    assertThat(before.last()).isInstanceOf(PlaylistsUiState.Content::class.java)
+    assertThat(shown).isEqualTo(before)
+  }
+
+  @Test
+  fun `the stored playlists stay when the server goes away, with the reason beside them`() = runTest {
+    val source = FakePlaylistSource(listOf(music))
+    source.playlistsAnswer = { listOf(roadTrip) }
+    val vm = warm(source)
+    advanceUntilIdle()
+
+    source.playlistsAnswer = { throw IOException("no route to host") }
+    vm.refresh()
+    advanceUntilIdle()
+
+    val state = vm.uiState.value as PlaylistsUiState.Content
+    assertThat(state.playlists).containsExactly(roadTrip)
+    assertThat(state.outOfDate).isEqualTo(SyncFailure.Unreachable)
+  }
+
+  @Test
+  fun `a refresh that fails again leaves the list and its notice as they are`() = runTest {
+    val source = FakePlaylistSource(listOf(music))
+    source.playlistsAnswer = { listOf(roadTrip) }
+    val vm = PlaylistsViewModel(source)
+    val shown = everythingShownBy(vm.uiState)
+    advanceUntilIdle()
+    source.playlistsAnswer = { noAnswer() }
+    vm.refresh()
+    advanceUntilIdle()
+    val before = shown.toList()
+
+    vm.refresh()
+    advanceUntilIdle()
+
+    assertThat((before.last() as PlaylistsUiState.Content).outOfDate).isEqualTo(SyncFailure.Unreachable)
+    assertThat(shown).isEqualTo(before)
+  }
+
+  @Test
+  fun `trying again with nothing to show says that it is trying`() = runTest {
+    // Otherwise the button does nothing for as long as the connection takes to time out.
+    val source = FakePlaylistSource(listOf(music))
+    source.playlistsAnswer = { noAnswer() }
+    val vm = PlaylistsViewModel(source)
+    val shown = everythingShownBy(vm.uiState)
+    advanceUntilIdle()
+
+    vm.refresh()
+    advanceUntilIdle()
+
+    val failed = PlaylistsUiState.Failed(SyncFailure.Unreachable)
+    assertThat(shown).containsExactly(PlaylistsUiState.Loading, failed, PlaylistsUiState.Loading, failed)
+  }
+
+  @Test
+  fun `asking again drops the request before it, which does not then count as failed`() = runTest {
+    val source = FakePlaylistSource(listOf(music))
+    source.playlistsAnswer = { awaitCancellation() }
+    val vm = PlaylistsViewModel(source)
+    val shown = everythingShownBy(vm.uiState)
+    advanceUntilIdle()
+
+    source.playlistsAnswer = { delay(ROUND_TRIP_MILLIS); listOf(roadTrip) }
+    vm.refresh()
+    advanceUntilIdle()
+
+    assertThat(shown).hasSize(2)
+    assertThat(shown.first()).isEqualTo(PlaylistsUiState.Loading)
+    assertThat((shown.last() as PlaylistsUiState.Content).playlists).containsExactly(roadTrip)
   }
 
   // ---- the library filter --------------------------------------------------------------------
   //
   // Asked for as *"I want to be able to filter playlists and folders by library"*. The rule itself
-  // is `playlistsContent`'s and is unit tested there; what these hold is the wiring -- that the
-  // derivation is paid for only when it can change something, and that switching library re-folds
-  // the answer rather than re-reading the server.
+  // is `playlistsContent`'s and is unit tested there; what this holds is the wiring -- that
+  // switching library re-folds what is stored rather than re-reading the server.
 
   @Test
-  fun `a two-library server places its playlists and shows only the chosen one`() = runTest {
+  fun `switching library shows that library's playlists without asking the server`() = runTest {
+    // The defect this guards: a filter wired as a re-fetch, one request per tap on a chip.
     val source = FakePlaylistSource(listOf(music, books))
     source.selectedLibraryId.value = 1
+    source.listing.value = StoredPlaylists(emptyList(), mapOf("p1" to setOf(1), "p2" to setOf(2)))
     source.playlistsAnswer = { listOf(roadTrip, bedtime) }
-    source.librariesOfAnswer = mapOf("p1" to setOf(1), "p2" to setOf(2))
-
     val vm = warm(source)
     advanceUntilIdle()
-
-    assertThat(source.librariesOfCallCount).isEqualTo(1)
     assertThat((vm.uiState.value as PlaylistsUiState.Content).playlists).containsExactly(roadTrip)
-  }
-
-  @Test
-  fun `a one-library server never pays for the derivation`() = runTest {
-    // Placing a playlist costs a `getPlaylist` for each one the repository has not cached. With one
-    // library the answer cannot change what is shown, so asking would be N requests spent on a
-    // value nothing reads -- on most installs, every time this screen opens.
-    val source = FakePlaylistSource(listOf(music))
-    source.playlistsAnswer = { listOf(roadTrip, bedtime) }
-
-    val vm = warm(source)
-    advanceUntilIdle()
-
-    assertThat(source.librariesOfCallCount).isZero
-    assertThat((vm.uiState.value as PlaylistsUiState.Content).playlists)
-      .containsExactly(roadTrip, bedtime)
-  }
-
-  @Test
-  fun `switching library re-folds the answer instead of re-reading the server`() = runTest {
-    // The defect this guards: a filter wired as a re-fetch. Every tap on a chip would issue a
-    // `getPlaylists` plus one `getPlaylist` per playlist, on a screen whose whole reason for
-    // existing is that it talks to the server live.
-    val source = FakePlaylistSource(listOf(music, books))
-    source.selectedLibraryId.value = 1
-    source.playlistsAnswer = { listOf(roadTrip, bedtime) }
-    source.librariesOfAnswer = mapOf("p1" to setOf(1), "p2" to setOf(2))
-    val vm = warm(source)
-    advanceUntilIdle()
 
     vm.selectLibrary(2)
     advanceUntilIdle()
 
     assertThat((vm.uiState.value as PlaylistsUiState.Content).playlists).containsExactly(bedtime)
     assertThat(source.playlistsCallCount).isEqualTo(1)
-    assertThat(source.librariesOfCallCount).isEqualTo(1)
   }
 
   @Test
@@ -282,7 +365,8 @@ class PlaylistViewModelsTest {
 
     // 7 is the selected library, and it reaches the source as the fallback stamp -- the value
     // `PlaylistRepository` uses only for entries the mirror has never seen.
-    assertThat(source.playlistCalls).containsExactly("p1" to 7)
+    assertThat(source.storedCalls).containsExactly("p1" to 7)
+    assertThat(source.playlistCalls).containsExactly("p1")
     assertThat(vm.uiState.value)
       .isEqualTo(PlaylistUiState.Content(roadTrip, listOf(song("a"), song("b"))))
   }
@@ -393,21 +477,61 @@ class PlaylistViewModelsTest {
   }
 
   @Test
-  fun `reopening the playlist already on screen does not read it again`() = runTest {
+  fun `a stored playlist opens at once and is brought up to date behind that`() = runTest {
+    val source = FakePlaylistSource()
+    source.songsOf.value = mapOf("p1" to PlaylistWithSongs(roadTrip, listOf(song("a"))))
+    val answer = CompletableDeferred<PlaylistWithSongs>()
+    source.playlistAnswer = { answer.await() }
+    val vm = PlaylistViewModel(source)
+
+    vm.open("p1")
+    advanceUntilIdle()
+    assertThat((vm.uiState.value as PlaylistUiState.Content).songs.map { it.id }).containsExactly("a")
+
+    answer.complete(PlaylistWithSongs(roadTrip, listOf(song("a"), song("b"))))
+    advanceUntilIdle()
+    assertThat((vm.uiState.value as PlaylistUiState.Content).songs.map { it.id }).containsExactly("a", "b")
+  }
+
+  @Test
+  fun `reopening the playlist on screen asks again without taking it away`() = runTest {
     // `open` runs from a `LaunchedEffect(playlistId)`, which re-runs on configuration change and
-    // on every return to this screen. Without the guard, rotating the phone re-fetches -- and,
-    // worse, drops the state back to Loading, so the list the user is looking at blinks away.
+    // on every return to this screen. Dropping back to Loading there makes the list blink away
+    // and forget how far it was scrolled.
     val source = FakePlaylistSource()
     source.playlistAnswer = { PlaylistWithSongs(roadTrip, listOf(song("a"))) }
     val vm = PlaylistViewModel(source)
     vm.open("p1")
     advanceUntilIdle()
+    val shown = everythingShownBy(vm.uiState)
 
     vm.open("p1")
     advanceUntilIdle()
 
-    assertThat(source.playlistCalls).containsExactly("p1" to 7)
-    assertThat(vm.uiState.value).isInstanceOf(PlaylistUiState.Content::class.java)
+    assertThat(source.playlistCalls).containsExactly("p1", "p1")
+    assertThat(shown).containsExactly(PlaylistUiState.Content(roadTrip, listOf(song("a"))))
+  }
+
+  @Test
+  fun `a late answer about the playlist opened before says nothing about this one`() = runTest {
+    val source = FakePlaylistSource()
+    source.songsOf.value = mapOf(
+      "p1" to PlaylistWithSongs(roadTrip, listOf(song("a"))),
+      "p2" to PlaylistWithSongs(bedtime, listOf(song("b"))),
+    )
+    val late = CompletableDeferred<PlaylistWithSongs>()
+    source.playlistAnswer = { late.await() }
+    val vm = PlaylistViewModel(source)
+    vm.open("p1")
+    advanceUntilIdle()
+    source.playlistAnswer = { PlaylistWithSongs(bedtime, listOf(song("b"))) }
+    vm.open("p2")
+    advanceUntilIdle()
+
+    late.completeExceptionally(IOException("timed out at last"))
+    advanceUntilIdle()
+
+    assertThat(vm.uiState.value).isEqualTo(PlaylistUiState.Content(bedtime, listOf(song("b"))))
   }
 
   @Test
@@ -424,7 +548,7 @@ class PlaylistViewModelsTest {
     vm.open("p2")
     advanceUntilIdle()
 
-    assertThat(source.playlistCalls).containsExactly("p1" to 7, "p2" to 7)
+    assertThat(source.playlistCalls).containsExactly("p1", "p2")
   }
 
   /**
@@ -698,6 +822,22 @@ class PlaylistViewModelsTest {
   }
 
   @Test
+  fun `trying again on a playlist that failed says that it is trying`() = runTest {
+    val source = FakePlaylistSource()
+    source.playlistAnswer = { noAnswer() }
+    val vm = PlaylistViewModel(source)
+    vm.open("p1")
+    val shown = everythingShownBy(vm.uiState)
+    advanceUntilIdle()
+
+    vm.retry()
+    advanceUntilIdle()
+
+    val failed = PlaylistUiState.Failed(SyncFailure.Unreachable)
+    assertThat(shown).containsExactly(PlaylistUiState.Loading, failed, PlaylistUiState.Loading, failed)
+  }
+
+  @Test
   fun `trying again with no playlist open reads nothing`() = runTest {
     val source = FakePlaylistSource()
     val vm = PlaylistViewModel(source)
@@ -719,5 +859,9 @@ class PlaylistViewModelsTest {
 
     assertThat(source.keepCalls).isEmpty()
     assertThat(source.forgetCalls).isEmpty()
+  }
+
+  private companion object {
+    const val ROUND_TRIP_MILLIS = 100L
   }
 }

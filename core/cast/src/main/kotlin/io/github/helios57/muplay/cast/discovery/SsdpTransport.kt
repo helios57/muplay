@@ -154,7 +154,9 @@ class DatagramSsdpTransport : SsdpTransport {
      * machine's own loopback never appears in a real user's picker.
      */
     fun multicastDestinations(): List<InetSocketAddress> =
-      NetworkInterface.getNetworkInterfaces().toList()
+      // `null` on a phone in aeroplane mode, and a `SocketException` on one that is losing its
+      // network as the picker opens.
+      runCatching { NetworkInterface.getNetworkInterfaces()?.toList() }.getOrNull().orEmpty()
         .filter { it.isUp && !it.isLoopback && it.supportsMulticast() }
         .map { SsdpSearch.MULTICAST_ENDPOINT }
         .ifEmpty { listOf(SsdpSearch.MULTICAST_ENDPOINT) }

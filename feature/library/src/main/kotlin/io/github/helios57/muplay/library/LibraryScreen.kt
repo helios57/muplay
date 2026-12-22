@@ -1,5 +1,6 @@
 package io.github.helios57.muplay.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,10 +12,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -23,8 +27,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
@@ -39,8 +46,10 @@ import io.github.helios57.muplay.designsystem.component.Message
 import io.github.helios57.muplay.designsystem.component.fastScrollBuckets
 import io.github.helios57.muplay.designsystem.component.listIndexOf
 import io.github.helios57.muplay.database.fraction
+import io.github.helios57.muplay.designsystem.theme.MuPlayIcons
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.model.Album
+import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.Song
 import kotlinx.coroutines.launch
 
@@ -71,10 +80,34 @@ fun LibraryScreen(
     // the distinction the control exists for and the shape the other three track lists already use.
     onShuffledPlayNext = viewModel::playShuffledNext,
     onShuffledAddToQueue = viewModel::enqueueShuffled,
+    foundActions = FoundActions(
+      onSongClick = { index ->
+        val book = uiState.bookOfFoundSong(index)
+        if (book != null) {
+          onBookClick(book)
+        } else {
+          viewModel.playFound(index)
+          onOpenPlayer()
+        }
+      },
+      onSongPlayNext = viewModel::playFoundNext,
+      onSongAddToQueue = viewModel::enqueueFound,
+      onArtistClick = viewModel::openArtist,
+      onArtistClosed = viewModel::closeArtist,
+    ),
     coverArtUrl = viewModel::coverArtUrl,
     modifier = modifier,
   )
 }
+
+/** What can be done with a search's songs and artists. Its albums are [LibraryScreen]'s own. */
+internal class FoundActions(
+  val onSongClick: (Int) -> Unit,
+  val onSongPlayNext: (Int) -> Unit,
+  val onSongAddToQueue: (Int) -> Unit,
+  val onArtistClick: (Artist) -> Unit,
+  val onArtistClosed: () -> Unit,
+)
 
 /**
  * The browse screen: pick a library, search it, shuffle it, or open an album.
@@ -149,6 +182,7 @@ internal fun LibraryScreen(
   onShuffledSongClick: (Int) -> Unit,
   onShuffledPlayNext: (Int) -> Unit,
   onShuffledAddToQueue: (Int) -> Unit,
+  foundActions: FoundActions,
   coverArtUrl: suspend (String, Int) -> String,
   modifier: Modifier = Modifier,
 ) {
@@ -169,13 +203,21 @@ internal fun LibraryScreen(
   // benefit: the primary action used to sit under ~300dp of always-visible furniture, at the far
   // end of a thumb's reach on the one screen used while walking.
   // The rows the A-Z bar indexes, and the only rows it may index: an album shelf is ordered by the
-  // mirror's `sortName`, everything above it on this screen is not a shelf, and a search or an
-  // empty state replaces the shelf entirely. `emptyReason != null` is precisely "there are no
-  // albums drawn", so taking the list from there rather than from `albums` keeps the bar's idea of
-  // the list identical to the list.
-  val shelf = (uiState as? LibraryUiState.Content)?.takeIf { it.emptyReason == null }?.albums.orEmpty()
+  // mirror's `sortName`, everything above it on this screen is not a shelf, and a search -- whose
+  // answer is ordered by how well it matches -- or an empty state replaces the shelf entirely.
+  // `emptyReason != null` is precisely "there are no albums drawn", so taking the list from there
+  // rather than from `albums` keeps the bar's idea of the list identical to the list.
+  val content = uiState as? LibraryUiState.Content
+  val shelf = content?.takeIf { it.emptyReason == null && it.found == null }?.albums.orEmpty()
+  // Folded up again by the next letter: "all 40 songs" was about the search before it.
+  var allSongs by rememberSaveable(content?.query) { mutableStateOf(false) }
+  var allArtists by rememberSaveable(content?.query) { mutableStateOf(false) }
   val listState = rememberLazyListState()
   val scope = rememberCoroutineScope()
+
+  // An artist's albums stand in for the results on this very screen, so back has to mean "to the
+  // results" there; without this it would leave the library, or the app.
+  BackHandler(enabled = content?.found?.artist != null, onBack = foundActions.onArtistClosed)
 
   Box(modifier = modifier) {
     LazyColumn(
@@ -202,7 +244,8 @@ internal fun LibraryScreen(
             item { LibraryChips(state = filter, onLibrarySelected = onLibrarySelected) }
           }
 
-          item {
+          // Keyed, so that the field keeps its focus and the keyboard whatever comes and goes around it.
+          item(key = "search") {
             OutlinedTextField(
               value = uiState.query,
               onValueChange = onQueryChanged,
@@ -213,28 +256,32 @@ internal fun LibraryScreen(
             )
           }
 
-          // The primary action, and the only filled control on the screen: full width so its label
-          // sets on one line. It used to be a third of a row, which is what wrapped
-          // "Shuffle this library" onto two lines in the published store screenshot.
-          item {
-            Button(
-              onClick = onShuffle,
-              shape = MaterialTheme.shapes.medium,
-              contentPadding = PaddingValues(vertical = MuPlaySpacing.md),
-              modifier = Modifier.fillMaxWidth().heightIn(min = MuPlaySpacing.minTouchTarget),
-            ) {
-              Text(text = SHUFFLE_LABEL, style = MaterialTheme.typography.titleSmall)
+          // Both of these act on the whole library, and a search is looking for one thing in it: the
+          // results belong directly under the box they are being typed into.
+          if (uiState.found == null) {
+            // The primary action, and the only filled control on the screen: full width so its label
+            // sets on one line. It used to be a third of a row, which is what wrapped
+            // "Shuffle this library" onto two lines in the published store screenshot.
+            item {
+              Button(
+                onClick = onShuffle,
+                shape = MaterialTheme.shapes.medium,
+                contentPadding = PaddingValues(vertical = MuPlaySpacing.md),
+                modifier = Modifier.fillMaxWidth().heightIn(min = MuPlaySpacing.minTouchTarget),
+              ) {
+                Text(text = SHUFFLE_LABEL, style = MaterialTheme.typography.titleSmall)
+              }
             }
-          }
 
-          // Refresh, and only Refresh. The Books card and the Settings button that used to share
-          // this space are now the navigation bar's Books tab and the top bar's settings control:
-          // neither was a library action, and having them here was most of what made this screen
-          // read as a pile rather than as a place. What is left is the one thing a user does *to
-          // this library* -- pick up a change made on the server since the app started.
-          item {
-            Row(horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm)) {
-              TextButton(onClick = onRefresh) { Text(REFRESH_LABEL) }
+            // Refresh, and only Refresh. The Books card and the Settings button that used to share
+            // this space are now the navigation bar's Books tab and the top bar's settings control:
+            // neither was a library action, and having them here was most of what made this screen
+            // read as a pile rather than as a place. What is left is the one thing a user does *to
+            // this library* -- pick up a change made on the server since the app started.
+            item {
+              Row(horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm)) {
+                TextButton(onClick = onRefresh) { Text(REFRESH_LABEL) }
+              }
             }
           }
 
@@ -252,7 +299,7 @@ internal fun LibraryScreen(
             }
           }
 
-          if (uiState.shuffled.isNotEmpty()) {
+          if (uiState.found == null && uiState.shuffled.isNotEmpty()) {
             item { SectionHeader(SHUFFLE_HEADING) }
             // `itemsIndexed`, and the index is the row's own position in the very list this screen
             // is rendering -- so "the third row" and "the third song of the shuffle" cannot drift
@@ -264,8 +311,10 @@ internal fun LibraryScreen(
             // track and an album shared one. That exact collision crashed the requests screen once
             // (`Key "LIDARR:mb-album-1" was already used`), so the prefixes are not decoration.
             itemsIndexed(uiState.shuffled, key = { _, song -> "shuffled:" + song.id }) { index, song ->
-              ShuffledRow(
+              SongRow(
                 song = song,
+                detail = song.artistName,
+                canQueue = uiState.canQueue(song),
                 onClick = { onShuffledSongClick(index) },
                 onPlayNext = { onShuffledPlayNext(index) },
                 onAddToQueue = { onShuffledAddToQueue(index) },
@@ -280,6 +329,24 @@ internal fun LibraryScreen(
                 )
               }
             }
+          }
+
+          uiState.found?.let { found ->
+            foundRows(
+              found = found,
+              canQueue = uiState::canQueue,
+              hasAlbums = uiState.albums.isNotEmpty(),
+              allSongs = allSongs,
+              onAllSongs = { allSongs = true },
+              allArtists = allArtists,
+              onAllArtists = { allArtists = true },
+              onArtistClick = { artist ->
+                foundActions.onArtistClick(artist)
+                // Their name and the way back are at the top, and the list would stay where it is.
+                scope.launch { listState.scrollToItem(0) }
+              },
+              actions = foundActions,
+            )
           }
 
           val emptyReason = uiState.emptyReason
@@ -321,6 +388,109 @@ internal fun LibraryScreen(
 }
 
 /**
+ * What a search found besides albums, and the heading over the albums that follow.
+ *
+ * Songs first: a title is what most searches are for, and until this existed the one thing this
+ * box could not find. Songs and artists start folded to [FOUND_ROWS] when something comes after
+ * them, so that fifty songs *by* an artist do not hide the artist.
+ */
+private fun LazyListScope.foundRows(
+  found: FoundRows,
+  canQueue: (Song) -> Boolean,
+  hasAlbums: Boolean,
+  allSongs: Boolean,
+  onAllSongs: () -> Unit,
+  allArtists: Boolean,
+  onAllArtists: () -> Unit,
+  onArtistClick: (Artist) -> Unit,
+  actions: FoundActions,
+) {
+  if (found.artist != null) {
+    item(key = "artist") { OpenedArtist(found.artist.name, onClose = actions.onArtistClosed) }
+    return
+  }
+
+  if (found.songs.isNotEmpty()) {
+    val shown = found.songs.unfolded(allSongs || (found.artists.isEmpty() && !hasAlbums))
+    item(key = "songs") { SectionHeader(FOUND_SONGS_HEADING) }
+    // The index is into `found.songs`, which `shown` is the head of. See the shuffled rows.
+    itemsIndexed(shown, key = { _, song -> "found:" + song.id }) { index, song ->
+      SongRow(
+        song = song,
+        detail = listOfNotNull(song.artistName, song.albumName).joinToString(" · "),
+        canQueue = canQueue(song),
+        onClick = { actions.onSongClick(index) },
+        onPlayNext = { actions.onSongPlayNext(index) },
+        onAddToQueue = { actions.onSongAddToQueue(index) },
+      )
+    }
+    val hidden = found.songs.size - shown.size
+    if (hidden > 0) {
+      item(key = "songs:all") { TextButton(onClick = onAllSongs) { Text(moreSongsLabel(hidden)) } }
+    }
+  }
+
+  if (found.artists.isNotEmpty()) {
+    val shown = found.artists.unfolded(allArtists || !hasAlbums)
+    item(key = "artists") { SectionHeader(FOUND_ARTISTS_HEADING) }
+    items(shown, key = { "artist:" + it.id }) { artist ->
+      ArtistRow(artist = artist, onClick = { onArtistClick(artist) })
+    }
+    val hidden = found.artists.size - shown.size
+    if (hidden > 0) {
+      item(key = "artists:all") {
+        TextButton(onClick = onAllArtists) { Text(moreArtistsLabel(hidden)) }
+      }
+    }
+  }
+
+  if (hasAlbums) item(key = "albums") { SectionHeader(FOUND_ALBUMS_HEADING) }
+}
+
+private fun <T> List<T>.unfolded(all: Boolean): List<T> = if (all) this else take(FOUND_ROWS)
+
+/** Whose albums these are, and the way back to the results. */
+@Composable
+private fun OpenedArtist(name: String, onClose: () -> Unit) {
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    IconButton(onClick = onClose) {
+      Icon(MuPlayIcons.ArrowBack, contentDescription = BACK_TO_RESULTS_LABEL)
+    }
+    Text(
+      text = name,
+      style = MaterialTheme.typography.titleMedium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.semantics { heading() },
+    )
+  }
+}
+
+@Composable
+private fun ArtistRow(artist: Artist, onClick: () -> Unit) {
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable(onClick = onClick)
+      .heightIn(min = MuPlaySpacing.minTouchTarget)
+      .padding(vertical = MuPlaySpacing.sm),
+    verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.xs),
+  ) {
+    Text(
+      text = artist.name,
+      style = MaterialTheme.typography.titleSmall,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+      text = albumCountLabel(artist.albumCount),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
+
+/**
  * An eyebrow over a section: sentence case, `labelMedium`, wide tracking, muted — the same rule
  * `BookshelfScreen` follows, so the two shelves read as one app.
  *
@@ -342,7 +512,10 @@ private fun SectionHeader(text: String) {
 }
 
 /**
- * One song of the shuffle result.
+ * One song of the shuffle result, or of a search, with [detail] under its title.
+ *
+ * [detail] is **one** string even when it names both the artist and the album. As two, a found
+ * song's row would be a second node carrying exactly the album's name, beside the album's own.
  *
  * The title is composed **first** on purpose: `Modifier.clickable` merges this row into a single
  * semantics node, and `PlaybackJourneyTest.shuffledRows` reads each row's identity as
@@ -350,8 +523,10 @@ private fun SectionHeader(text: String) {
  * that journey assert on artist names.
  */
 @Composable
-private fun ShuffledRow(
+private fun SongRow(
   song: Song,
+  detail: String?,
+  canQueue: Boolean,
   onClick: () -> Unit,
   onPlayNext: () -> Unit,
   onAddToQueue: () -> Unit,
@@ -377,7 +552,7 @@ private fun ShuffledRow(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-      song.artistName?.let {
+      detail?.let {
         Text(
           text = it,
           style = MaterialTheme.typography.bodySmall,
@@ -387,7 +562,7 @@ private fun ShuffledRow(
         )
       }
     }
-    AddToQueueButton(onPlayNext = onPlayNext, onAddToQueue = onAddToQueue)
+    if (canQueue) AddToQueueButton(onPlayNext = onPlayNext, onAddToQueue = onAddToQueue)
   }
 }
 
@@ -505,6 +680,13 @@ private fun SyncingMessage(reason: LibraryEmptyReason.Syncing, modifier: Modifie
 private const val NO_LIBRARIES_LABEL =
   "No libraries yet. Finish setup to choose what each library is for."
 private const val SHUFFLE_HEADING = "Shuffled"
+internal const val FOUND_SONGS_HEADING = "Songs"
+internal const val FOUND_ARTISTS_HEADING = "Artists"
+internal const val FOUND_ALBUMS_HEADING = "Albums"
+internal const val BACK_TO_RESULTS_LABEL = "Back to the search results"
+
+/** Rows of songs, and of artists, before the rest are folded behind one button. */
+internal const val FOUND_ROWS = 5
 
 /**
  * The tail of the line a library-scoped shuffle draws when it had to drop tracks.

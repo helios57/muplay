@@ -6,9 +6,13 @@ import io.github.helios57.muplay.media.PlaybackFailure
 import io.github.helios57.muplay.media.PlaybackState
 import io.github.helios57.muplay.model.BookSettings
 import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.Bookmark
+import io.github.helios57.muplay.model.SkipLengths
 import io.github.helios57.muplay.model.SleepTimerRequest
 import io.github.helios57.muplay.model.SleepTimerState
+import io.github.helios57.muplay.model.StopMark
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -56,11 +60,20 @@ class BookPlayerViewModelTest {
 
     private val published = MutableStateFlow(PlaybackState.NOTHING_PLAYING)
     override val playback: StateFlow<PlaybackState> = published
+    override val mediaId = MutableStateFlow<String?>(null)
+
+    /** How many are watching the position, the screen included. */
+    val watching: Int get() = published.subscriptionCount.value
 
     private val timer = MutableStateFlow<SleepTimerState>(SleepTimerState.Off)
     override val sleepTimer: StateFlow<SleepTimerState> = timer
 
+    override val skipLengths = MutableStateFlow(SkipLengths())
+
+    override val bookmarks = FakeBookmarkStore()
+
     fun publish(state: PlaybackState) {
+      mediaId.value = state.mediaId
       published.value = state
     }
 
@@ -76,6 +89,7 @@ class BookPlayerViewModelTest {
     var booksByMediaId: Map<String, String> = emptyMap()
     var booksById: Map<String, BookSummary> = emptyMap()
     var timelines: Map<String, List<BookChapter>> = emptyMap()
+    var fileChapters: Map<String, List<BookChapter>> = emptyMap()
     val settings = mutableMapOf<String, MutableStateFlow<BookSettings>>()
 
     fun settingsFor(bookId: String): MutableStateFlow<BookSettings> =
@@ -106,12 +120,8 @@ class BookPlayerViewModelTest {
 
     override suspend fun currentPositionMs(): Long = playerPositionMs
 
-    override suspend fun seekTo(positionMs: Long) {
-      calls += "seekTo($positionMs)"
-    }
-
-    override suspend fun seekTo(itemIndex: Int, positionMs: Long) {
-      calls += "seekTo($itemIndex, $positionMs)"
+    override suspend fun seekTo(mediaId: String, positionMs: Long) {
+      calls += "seekTo($mediaId, $positionMs)"
     }
 
     override suspend fun setSpeed(speed: Float) {
@@ -130,6 +140,15 @@ class BookPlayerViewModelTest {
       calls += "cancelSleepTimer"
     }
 
+    override fun extendSleepTimer() {
+      calls += "extendSleepTimer"
+    }
+
+    override suspend fun setSkipLengths(lengths: SkipLengths) {
+      calls += "setSkipLengths(${lengths.backSeconds}, ${lengths.forwardSeconds})"
+      skipLengths.value = lengths
+    }
+
     override suspend fun bookIdFor(mediaId: String): String? = booksByMediaId[mediaId]
 
     override suspend fun book(bookId: String): BookSummary? = booksById[bookId]
@@ -137,7 +156,14 @@ class BookPlayerViewModelTest {
     /** Set it, and the chapter read throws, as it does against a server that is not answering. */
     var timelineFails = false
 
+    /** Set it, and the chapter read waits for it, as it does on a slow server. */
+    var timelineHeld: CompletableDeferred<Unit>? = null
+
+    override suspend fun fileChapters(bookId: String): List<BookChapter> =
+      fileChapters[bookId].orEmpty()
+
     override suspend fun timeline(bookId: String): List<BookChapter> {
+      timelineHeld?.await()
       if (timelineFails) throw IOException("the server is not reachable")
       return timelines[bookId].orEmpty()
     }
@@ -214,6 +240,22 @@ class BookPlayerViewModelTest {
     assertThat(content.chapterCount).isEqualTo(3)
     assertThat(content.skipSilence).isTrue
     assertThat(content.speed).isEqualTo(1.4f)
+  }
+
+  @Test
+  fun `with the screen gone the book is still followed and the position is not`() = runTest(dispatcher) {
+    // The view model lives as long as the activity. Following the book through the playback state
+    // kept the position being read four times a second for the rest of the day, music included.
+    val controls = FakeControls().apply {
+      booksByMediaId = mapOf("part-1" to "book")
+      booksById = mapOf("book" to book)
+    }
+    BookPlayerViewModel(controls)
+    controls.publish(PlaybackState.NOTHING_PLAYING.copy(mediaId = "part-1", isPlaying = true))
+    advanceUntilIdle()
+
+    assertThat(controls.watching).isZero()
+    assertThat(controls.settings).containsKey("book")
   }
 
   @Test
@@ -393,7 +435,7 @@ class BookPlayerViewModelTest {
     viewModel.seekBook(12_500)
     advanceUntilIdle()
 
-    assertThat(controls.calls).containsExactly("seekTo(0, 12500)")
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 12500)")
   }
 
   @Test
@@ -423,7 +465,7 @@ class BookPlayerViewModelTest {
     viewModel.nextChapter()
     advanceUntilIdle()
 
-    assertThat(controls.calls).containsExactly("seekTo(0, 9000)")
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 9000)")
   }
 
   @Test
@@ -440,13 +482,13 @@ class BookPlayerViewModelTest {
 
     viewModel.previousChapter()
     advanceUntilIdle()
-    assertThat(controls.calls).containsExactly("seekTo(0, 4000)")
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 4000)")
 
     controls.calls.clear()
     controls.playerPositionMs = 4_100
     viewModel.previousChapter()
     advanceUntilIdle()
-    assertThat(controls.calls).containsExactly("seekTo(0, 0)")
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 0)")
   }
 
   @Test
@@ -510,12 +552,12 @@ class BookPlayerViewModelTest {
 
     viewModel.seekTo(chapters[2])
     advanceUntilIdle()
-    assertThat(controls.calls).containsExactly("seekTo(0, 9000)")
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 9000)")
 
     controls.calls.clear()
     viewModel.seekTo(chapters[0])
     advanceUntilIdle()
-    assertThat(controls.calls).containsExactly("seekTo(0, 0)")
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 0)")
   }
 
   /**
@@ -527,6 +569,7 @@ class BookPlayerViewModelTest {
   @Test
   fun `a nudge moves the player's own position, forwards and back`() = runTest(dispatcher) {
     val controls = controls()
+    controls.timelines = mapOf("book" to chapters.map { if (it.index == 2) it.copy(endInItemMs = 60_000) else it })
     val viewModel = warm(controls)
     controls.publish(playing("m4b", 5_000))
     controls.playerMediaId = "m4b"
@@ -537,18 +580,20 @@ class BookPlayerViewModelTest {
 
     viewModel.nudge(30_000L)
     advanceUntilIdle()
-    assertThat(controls.calls).containsExactly("seekTo(35000)")
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 35000)")
 
     controls.calls.clear()
-    viewModel.nudge(-30_000L)
+    viewModel.nudge(-3_000L)
     advanceUntilIdle()
-    assertThat(controls.calls).containsExactly("seekTo(0)")
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 2000)")
   }
 
   @Test
   fun `a nudge back past the start of the item is clamped to zero`() = runTest(dispatcher) {
+    // With no chapters known, which is every single-file book until they are read.
     val controls = controls()
     val viewModel = warm(controls)
+    controls.playerMediaId = "m4b"
     controls.playerPositionMs = 1_000
     advanceUntilIdle()
     controls.calls.clear()
@@ -557,7 +602,224 @@ class BookPlayerViewModelTest {
     advanceUntilIdle()
 
     // Not -29 000. `MediaController.seekTo` with a negative is undefined.
-    assertThat(controls.calls).containsExactly("seekTo(0)")
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 0)")
+  }
+
+  /** The files of a book of many, each its own chapter. */
+  private val parts = listOf(
+    BookChapter(0, "One", "p1", 0, 0, 40_000, 0),
+    BookChapter(1, "Two", "p2", 1, 0, 60_000, 40_000),
+  )
+
+  private fun partsControls(): FakeControls = controls().apply {
+    booksByMediaId = mapOf("p1" to "other", "p2" to "other")
+    timelines = mapOf("other" to parts)
+    playerMediaId = "p2"
+    playerPositionMs = 5_000
+  }
+
+  @Test
+  fun `a nudge back crosses into the file before this one`() = runTest(dispatcher) {
+    // Five seconds into the second file, thirty back. Held to the file it went back five.
+    val controls = partsControls()
+    val viewModel = warm(controls)
+    controls.publish(playing("p2", 5_000))
+    advanceUntilIdle()
+    controls.calls.clear()
+
+    viewModel.nudge(-30_000L)
+    advanceUntilIdle()
+
+    assertThat(controls.calls).containsExactly("seekTo(p1, 15000)")
+  }
+
+  @Test
+  fun `a nudge with nothing loaded touches the player not at all`() = runTest(dispatcher) {
+    val controls = controls()
+    val viewModel = warm(controls)
+    advanceUntilIdle()
+    controls.calls.clear()
+
+    viewModel.nudge(30_000L)
+    advanceUntilIdle()
+
+    assertThat(controls.calls).isEmpty()
+  }
+
+  @Test
+  fun `the chapter's slider seeks inside the chapter it was drawn for`() = runTest(dispatcher) {
+    val controls = controls()
+    val viewModel = warm(controls)
+    controls.playerMediaId = "m4b"
+    controls.playerPositionMs = 5_000
+    controls.publish(playing("m4b", 5_000))
+    advanceUntilIdle()
+    controls.calls.clear()
+
+    viewModel.seekInChapter(chapters[1], 2_000)
+    advanceUntilIdle()
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 6000)")
+
+    // The audio has run on into the last chapter under the finger. The point is still in the one
+    // the finger went down on.
+    controls.calls.clear()
+    controls.playerPositionMs = 9_500
+    viewModel.seekInChapter(chapters[1], 4_000)
+    advanceUntilIdle()
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 8000)")
+  }
+
+  @Test
+  fun `with no chapters the slider is the file that is playing`() = runTest(dispatcher) {
+    val controls = controls()
+    val viewModel = warm(controls)
+    advanceUntilIdle()
+    controls.calls.clear()
+
+    viewModel.seekInChapter(null, 2_000)
+    advanceUntilIdle()
+    assertThat(controls.calls).isEmpty()
+
+    controls.playerMediaId = "p1"
+    viewModel.seekInChapter(null, 2_000)
+    advanceUntilIdle()
+    assertThat(controls.calls).containsExactly("seekTo(p1, 2000)")
+  }
+
+  @Test
+  fun `the whole-book position is right before the chapters have been read`() = runTest(dispatcher) {
+    // The files of the book are in Room and are known at once. Without them the second file counted
+    // as the book from its first second.
+    val controls = partsControls()
+    controls.fileChapters = mapOf("other" to parts)
+    controls.timelineHeld = CompletableDeferred()
+    val viewModel = warm(controls)
+
+    controls.publish(playing("p2", 5_000))
+    advanceUntilIdle()
+
+    assertThat(viewModel.content().bookPositionMs).isEqualTo(45_000L)
+    assertThat(viewModel.content().chapterTitle).isEqualTo("Two")
+  }
+
+  @Test
+  fun `the next file keeps the chapters already read, also when reading them again fails`() =
+    runTest(dispatcher) {
+      val controls = partsControls()
+      controls.timelines = mapOf("other" to parts.map { it.copy(title = "Read ${it.title}") })
+      controls.fileChapters = mapOf("other" to parts)
+      val viewModel = warm(controls)
+      controls.publish(playing("p1", 1_000))
+      advanceUntilIdle()
+      assertThat(viewModel.content().chapterTitle).isEqualTo("Read One")
+
+      controls.timelineFails = true
+      controls.publish(playing("p2", 1_000))
+      advanceUntilIdle()
+
+      assertThat(viewModel.content().chapterTitle).isEqualTo("Read Two")
+    }
+
+  @Test
+  fun `the skip lengths shown are the stored ones, and choosing one stores it`() =
+    runTest(dispatcher) {
+      val controls = controls()
+      val viewModel = warm(controls)
+      controls.publish(playing("m4b", 5_000))
+      advanceUntilIdle()
+      assertThat(viewModel.content().skipLengths).isEqualTo(SkipLengths())
+      controls.calls.clear()
+
+      viewModel.setSkipLengths(SkipLengths(backSeconds = 10, forwardSeconds = 45))
+      advanceUntilIdle()
+
+      assertThat(controls.calls).containsExactly("setSkipLengths(10, 45)")
+      assertThat(viewModel.content().skipLengths)
+        .isEqualTo(SkipLengths(backSeconds = 10, forwardSeconds = 45))
+    }
+
+  @Test
+  fun `a bookmark is where the listener tapped, not where the book was when they had typed`() =
+    runTest(dispatcher) {
+      val controls = controls()
+      val viewModel = warm(controls)
+      controls.publish(playing("m4b", 5_000))
+      controls.playerMediaId = "m4b"
+      // The player is ahead of the last published snapshot, as it is between two samples.
+      controls.playerPositionMs = 5_200
+      advanceUntilIdle()
+
+      viewModel.beginBookmark()
+      advanceUntilIdle()
+      assertThat(viewModel.content().bookmarkDraftPlace).isEqualTo("The Long Middle, 0:05")
+
+      controls.playerPositionMs = 11_000
+      viewModel.saveBookmark("The letter")
+      advanceUntilIdle()
+
+      assertThat(controls.bookmarks.calls).containsExactly("add(book, m4b, 5200, The letter)")
+      assertThat(viewModel.content().bookmarkDraftPlace).isNull()
+      assertThat(viewModel.content().bookmarks.map { it.title }).containsExactly("The letter")
+    }
+
+  @Test
+  fun `a bookmark not saved is not kept`() = runTest(dispatcher) {
+    val controls = controls()
+    val viewModel = warm(controls)
+    controls.publish(playing("m4b", 5_000))
+    controls.playerMediaId = "m4b"
+    advanceUntilIdle()
+
+    viewModel.beginBookmark()
+    advanceUntilIdle()
+    viewModel.discardBookmark()
+    advanceUntilIdle()
+
+    assertThat(viewModel.content().bookmarkDraftPlace).isNull()
+    assertThat(controls.bookmarks.calls).isEmpty()
+  }
+
+  @Test
+  fun `there is nothing to bookmark without a book, or before the player has a file`() =
+    runTest(dispatcher) {
+      val controls = controls()
+      val viewModel = warm(controls)
+      controls.playerMediaId = "m4b"
+      advanceUntilIdle()
+      viewModel.beginBookmark()
+      advanceUntilIdle()
+
+      controls.playerMediaId = null
+      controls.publish(playing("m4b", 5_000))
+      advanceUntilIdle()
+      viewModel.beginBookmark()
+      advanceUntilIdle()
+
+      assertThat(viewModel.content().bookmarkDraftPlace).isNull()
+    }
+
+  @Test
+  fun `a bookmark jumps to its own file, and deleting it can be undone`() = runTest(dispatcher) {
+    val controls = controls()
+    val bookmark = Bookmark(1, "book", "m4b", 6_500, "", 0)
+    controls.bookmarks.rows.value = listOf(bookmark)
+    val viewModel = warm(controls)
+    controls.publish(playing("m4b", 5_000))
+    advanceUntilIdle()
+    controls.calls.clear()
+
+    viewModel.seekTo(bookmark)
+    advanceUntilIdle()
+    assertThat(controls.calls).containsExactly("seekTo(m4b, 6500)")
+
+    viewModel.deleteBookmark(bookmark)
+    advanceUntilIdle()
+    assertThat(viewModel.content().bookmarks).isEmpty()
+    assertThat(viewModel.content().offersBookmarkUndo).isTrue
+
+    viewModel.undoDeleteBookmark()
+    advanceUntilIdle()
+    assertThat(viewModel.content().bookmarks.map { it.bookmark }).containsExactly(bookmark)
   }
 
   @Test
@@ -586,10 +848,12 @@ class BookPlayerViewModelTest {
     controls.calls.clear()
 
     viewModel.startSleepTimer(SleepTimerRequest.Duration(900_000L))
+    viewModel.extendSleepTimer()
     viewModel.cancelSleepTimer()
 
     assertThat(controls.calls).containsExactly(
       "startSleepTimer(${SleepTimerRequest.Duration(900_000L)})",
+      "extendSleepTimer",
       "cancelSleepTimer",
     )
   }
@@ -623,15 +887,17 @@ class BookPlayerViewModelTest {
 
       viewModel.endOfChapterTimer()
       advanceUntilIdle()
+      // With every chapter's end, which is what the timer moves its mark to when the listener jumps.
+      val ends = listOf(StopMark("m4b", 4_000L), StopMark("m4b", 9_000L), StopMark("m4b", 15_000L))
       assertThat(controls.calls)
-        .containsExactly("startSleepTimer(${SleepTimerRequest.UntilPosition("m4b", 9_000L)})")
+        .containsExactly("startSleepTimer(${SleepTimerRequest.UntilPosition("m4b", 9_000L, ends)})")
 
       controls.calls.clear()
       controls.playerPositionMs = 10_000
       viewModel.endOfChapterTimer()
       advanceUntilIdle()
       assertThat(controls.calls)
-        .containsExactly("startSleepTimer(${SleepTimerRequest.UntilPosition("m4b", 15_000L)})")
+        .containsExactly("startSleepTimer(${SleepTimerRequest.UntilPosition("m4b", 15_000L, ends)})")
     }
 
   @Test
@@ -657,20 +923,58 @@ class BookPlayerViewModelTest {
   }
 
   @Test
-  fun `end of chapter on a book whose chapters have not arrived starts no timer`() =
+  fun `end of chapter asked while the chapters are being read waits for them`() =
     runTest(dispatcher) {
       // Chapter extraction is an HTTP round trip per file, so this is a second or so of every
-      // book's life -- and a `!!` on the chapter lookup is a crash reachable by tapping quickly.
+      // book's life. The tap used to be dropped, and the listener found out in the morning.
       val controls = controls()
+      val reading = CompletableDeferred<Unit>().also { controls.timelineHeld = it }
       val viewModel = warm(controls)
-      controls.publish(playing("p1", 0))
-      controls.playerMediaId = "p1"
+      controls.publish(playing("m4b", 5_000))
+      controls.playerMediaId = "m4b"
+      controls.playerPositionMs = 5_000
       advanceUntilIdle()
       controls.calls.clear()
 
       viewModel.endOfChapterTimer()
       advanceUntilIdle()
-
       assertThat(controls.calls).isEmpty()
+
+      reading.complete(Unit)
+      advanceUntilIdle()
+      assertThat(controls.calls).hasSize(1)
+      assertThat(controls.calls.single()).contains("mediaId=m4b, positionMs=9000")
     }
+
+  @Test
+  fun `end of chapter in a file with no chapters is the end of the file`() = runTest(dispatcher) {
+    val controls = controls()
+    val viewModel = warm(controls)
+    controls.publish(playing("p1", 0))
+    controls.playerMediaId = "p1"
+    advanceUntilIdle()
+    controls.calls.clear()
+
+    viewModel.endOfChapterTimer()
+    advanceUntilIdle()
+
+    assertThat(controls.calls)
+      .containsExactly("startSleepTimer(${SleepTimerRequest.UntilPosition("p1", 15_000L)})")
+  }
+
+  @Test
+  fun `end of chapter in a file nobody has measured starts no timer`() = runTest(dispatcher) {
+    // An end at 0 is an end already passed: it would stop the book on the spot.
+    val controls = controls()
+    val viewModel = warm(controls)
+    controls.publish(playing("p1", 0).copy(durationMs = 0L))
+    controls.playerMediaId = "p1"
+    advanceUntilIdle()
+    controls.calls.clear()
+
+    viewModel.endOfChapterTimer()
+    advanceUntilIdle()
+
+    assertThat(controls.calls).isEmpty()
+  }
 }

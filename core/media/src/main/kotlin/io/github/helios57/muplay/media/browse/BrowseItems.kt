@@ -82,10 +82,12 @@ object BrowseItems {
     BrowseMediaType.ALBUM -> MediaMetadata.MEDIA_TYPE_ALBUM
     BrowseMediaType.ARTIST -> MediaMetadata.MEDIA_TYPE_ARTIST
     BrowseMediaType.TRACK -> MediaMetadata.MEDIA_TYPE_MUSIC
+    BrowseMediaType.PLAYLIST -> MediaMetadata.MEDIA_TYPE_PLAYLIST
     BrowseMediaType.AUDIO_BOOK -> MediaMetadata.MEDIA_TYPE_AUDIO_BOOK
     BrowseMediaType.AUDIO_BOOK_CHAPTER -> MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER
     BrowseMediaType.FOLDER_ALBUMS -> MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS
     BrowseMediaType.FOLDER_ARTISTS -> MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS
+    BrowseMediaType.FOLDER_PLAYLISTS -> MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS
     BrowseMediaType.FOLDER_MIXED -> MediaMetadata.MEDIA_TYPE_FOLDER_MIXED
   }
 

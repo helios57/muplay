@@ -135,7 +135,7 @@ class CastRouterTest {
     // The proof, in the direction where it succeeds. `fetchesMedia` is on, so the fake behaves as
     // a real renderer does: HEAD, then a ranged GET.
     fake.fetchesMedia = true
-    val router = router()
+    val router = router(proofTimeoutMs = AWAIT_TIMEOUT_MS)
     val route = router.candidate(device, UPSTREAM, MP3) as CastRoute.Proxied
 
     play(route.url)
@@ -171,7 +171,7 @@ class CastRouterTest {
       registry,
       allowRendererDirect = { false },
       sameSubnetFastPath = { _, _ -> SubnetMatch.sameSubnet(VPN_PHONE, HOME_SPEAKER, HOME_PREFIX) },
-      proofTimeoutMs = PROOF_TIMEOUT_MS,
+      proofTimeoutMs = AWAIT_TIMEOUT_MS,
     )
     val route = router.candidate(device, UPSTREAM, MP3) as CastRoute.Proxied
 
@@ -245,7 +245,7 @@ class CastRouterTest {
     // is green there and cuts every cast off after its first buffer -- the renderer's second range
     // request 404s, mid-track, with nothing reported anywhere.
     fake.fetchesMedia = true
-    val router = router()
+    val router = router(proofTimeoutMs = AWAIT_TIMEOUT_MS)
     val route = router.candidate(device, UPSTREAM, MP3) as CastRoute.Proxied
 
     play(route.url)
@@ -608,7 +608,11 @@ class CastRouterTest {
     const val FULL_SHAPED_STREAM_URL =
       "https://nav.example/rest/stream?id=1&format=raw&v=1.16.1&c=MuPlay&f=json"
 
-    /** Short enough that a failing proof costs a third of a second, long enough not to be racy. */
+    /**
+     * For a proof that is to fail, which waits all of it. Where the renderer does fetch, the test
+     * gives it [AWAIT_TIMEOUT_MS]: that ends with the fetch, and a third of a second was not
+     * enough for one on a busy machine.
+     */
     const val PROOF_TIMEOUT_MS = 300L
 
     const val AWAIT_TIMEOUT_MS = 5_000L

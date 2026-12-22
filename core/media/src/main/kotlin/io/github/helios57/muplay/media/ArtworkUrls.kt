@@ -32,10 +32,10 @@ import kotlinx.coroutines.withContext
  * thread on a DataStore read. It answers `null` until [warm] has run, which costs at most one
  * ticker frame of placeholder artwork and never a wrong image.
  *
- * The cached source is **not** a cache of URLs. `coverArtUrl` mints a fresh salt per call by
- * design (see `SubsonicClient.coverArtUrl`), and caching its output would defeat that; what is
- * held is the `SubsonicSource`, i.e. the credentials, which is the part that costs a DataStore
- * read.
+ * What [warm] keeps is the `SubsonicSource`, i.e. the credentials, which is the part that costs a
+ * DataStore read. `coverArtUrl` mints a fresh salt per call by design (see
+ * `SubsonicClient.coverArtUrl`), and [cachedUrlFor] therefore holds on to the one URL it made last:
+ * see [LastCoverUrl] for what a new one per tick cost. [urlFor] makes a new one each time.
  */
 @Singleton
 class ArtworkUrls @Inject constructor(private val sourceProvider: SubsonicSourceProvider) {
@@ -51,6 +51,8 @@ class ArtworkUrls @Inject constructor(private val sourceProvider: SubsonicSource
    */
   @Volatile
   private var cached: SubsonicSource? = null
+
+  private val lastUrl = LastCoverUrl()
 
   /**
    * The URL that really fetches the cover [artworkUri] names, or `null`.
@@ -76,7 +78,9 @@ class ArtworkUrls @Inject constructor(private val sourceProvider: SubsonicSource
   fun cachedUrlFor(artworkUri: String?, sizePx: Int = QueueRepository.ARTWORK_SIZE_PX): String? {
     val coverArtId = ArtworkUri.coverArtIdOf(artworkUri) ?: return null
     val source = cached ?: return null
-    return runCatching { source.coverArtUrl(coverArtId, sizePx) }.getOrNull()
+    return runCatching {
+      lastUrl.of(source, coverArtId, sizePx) { source.coverArtUrl(coverArtId, sizePx) }
+    }.getOrNull()
   }
 
   /** Reads the credentials so [cachedUrlFor] can answer. Safe to call repeatedly. */

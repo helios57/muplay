@@ -173,9 +173,10 @@ class DatagramSsdpTransportTest {
    * per remembered device. The socket stays bound for that whole time too, because it is closed by
    * leaving the `use` block.
    *
-   * The window here is twenty times the assertion's bound, so the two outcomes are not close: with
-   * the check, cancelling costs one socket poll; without it, this waits out [ABANDONED_WINDOW_MS]
-   * and fails by a factor of twenty rather than by a flaky margin.
+   * The bound sits between two outcomes that are not close: with the check, cancelling costs one
+   * socket poll of 200 ms; without it, this waits out [ABANDONED_WINDOW_MS]. A quarter of the window
+   * is a dozen polls. It was a twentieth, two and a half polls, and a busy machine missed that twice
+   * in one day over a search that had stopped as it should.
    */
   @Test
   fun `cancelling a search stops the read loop rather than pinning a thread for the whole window`() = runTest {
@@ -196,7 +197,7 @@ class DatagramSsdpTransportTest {
 
     val elapsedMs = measureTimeMillis { job.cancelAndJoin() }
 
-    assertThat(elapsedMs).isLessThan(ABANDONED_WINDOW_MS / 20)
+    assertThat(elapsedMs).isLessThan(ABANDONED_WINDOW_MS / 4)
   }
 
   /**

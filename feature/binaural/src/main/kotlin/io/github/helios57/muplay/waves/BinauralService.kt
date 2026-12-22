@@ -5,10 +5,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
+import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -31,10 +36,25 @@ class BinauralService : Service() {
   private var watching: Job? = null
   private var shown: String? = null
   private var shownAt = 0L
+  private var latestStart = 0
+
+  /** What every media app owes a listener: headphones out means silence, not the loudspeaker. */
+  private val headphonesOut = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = player.stopAtOnce()
+  }
+
+  override fun onCreate() {
+    super.onCreate()
+    ContextCompat.registerReceiver(
+      this, headphonesOut, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+      ContextCompat.RECEIVER_NOT_EXPORTED,
+    )
+  }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    latestStart = startId
     if (intent?.action == ACTION_STOP) player.stop()
     goForeground(player.status.value)
     if (watching == null) {
@@ -44,7 +64,8 @@ class BinauralService : Service() {
             refresh(status)
           } else {
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            // Not a plain `stopSelf()`: that would also end a start which is on its way here.
+            stopSelf(latestStart)
           }
         }
       }
@@ -53,6 +74,7 @@ class BinauralService : Service() {
   }
 
   override fun onDestroy() {
+    unregisterReceiver(headphonesOut)
     scope.cancel()
     super.onDestroy()
   }

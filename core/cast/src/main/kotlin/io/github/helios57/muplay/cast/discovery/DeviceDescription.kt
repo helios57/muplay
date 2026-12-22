@@ -22,6 +22,12 @@ data class UpnpDevice(
   val deviceType: String,
   val udn: String,
   val friendlyName: String,
+  /**
+   * What the owner called the speaker, on devices that keep that apart from [friendlyName].
+   *
+   * Not in the UPnP schema. Sonos sends it, and puts its IP address and model in `friendlyName`.
+   */
+  val roomName: String?,
   val manufacturer: String?,
   val modelName: String?,
   val services: List<UpnpService>,
@@ -30,7 +36,17 @@ data class UpnpDevice(
   /** This device followed by every device nested inside it, in document order. */
   fun flatten(): List<UpnpDevice> = listOf(this) + embedded.flatMap { it.flatten() }
 
-  fun service(serviceType: String): UpnpService? = services.firstOrNull { it.serviceType == serviceType }
+  /**
+   * The service of this type, **in any version**.
+   *
+   * A later version of a UPnP service has to accept everything an earlier one did, so a renderer
+   * that offers `AVTransport:2` or `:3` is castable with the version 1 actions this app sends.
+   * Comparing the whole type instead leaves newer speakers out of the picker.
+   */
+  fun service(serviceType: String): UpnpService? {
+    val unversioned = serviceType.substringBeforeLast(':')
+    return services.firstOrNull { it.serviceType.substringBeforeLast(':') == unversioned }
+  }
 }
 
 /**
@@ -211,6 +227,7 @@ object DeviceDescription {
       deviceType = childText(element, "deviceType").orEmpty(),
       udn = childText(element, "UDN").orEmpty(),
       friendlyName = childText(element, "friendlyName").orEmpty(),
+      roomName = childText(element, "roomName"),
       manufacturer = childText(element, "manufacturer"),
       modelName = childText(element, "modelName"),
       services = childElement(element, "serviceList")

@@ -78,6 +78,9 @@ class BinauralSynth(
     NoiseType.entries.forEach { noiseGain[it.ordinal] = targetNoiseGain(it) }
   }
 
+  /** An array, because this is walked for every sample and a list makes an iterator each time. */
+  private val noiseTypes = NoiseType.entries.toTypedArray()
+
   /** Seconds of audio rendered so far. */
   val positionSeconds: Double get() = frame.toDouble() / sampleRate
 
@@ -89,11 +92,20 @@ class BinauralSynth(
   /** What the program is doing now. */
   fun sample(): TimelineSample = timeline.at(positionSeconds)
 
-  /** Begin a fade to silence over [seconds], after which the synthesiser is finished. */
+  /**
+   * Begin a fade to silence over [seconds], after which the synthesiser is finished. A fade already
+   * under way can only be made faster, and goes on from the level it has reached.
+   */
   fun release(seconds: Double) {
-    if (releaseStartFrame >= 0) return
-    releaseStartFrame = frame
-    releaseFrames = (seconds * sampleRate).roundToLong().coerceAtLeast(1L)
+    val wanted = (seconds * sampleRate).roundToLong().coerceAtLeast(1L)
+    if (releaseStartFrame < 0) {
+      releaseStartFrame = frame
+      releaseFrames = wanted
+    } else if (wanted < releaseFrames) {
+      val done = (frame - releaseStartFrame).toDouble() / releaseFrames
+      releaseStartFrame = frame - (done * wanted).roundToLong()
+      releaseFrames = wanted
+    }
   }
 
   /**
@@ -138,7 +150,7 @@ class BinauralSynth(
       amplitude += (profile.amplitude - amplitude) * smoothingCoefficient
       var bedLeft = 0.0
       var bedRight = 0.0
-      for (type in NoiseType.entries) {
+      for (type in noiseTypes) {
         val i = type.ordinal
         val target = targetNoiseGain(type)
         noiseGain[i] += (target - noiseGain[i]) * smoothingCoefficient

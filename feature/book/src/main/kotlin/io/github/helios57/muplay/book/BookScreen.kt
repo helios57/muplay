@@ -1,11 +1,14 @@
 package io.github.helios57.muplay.book
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,9 +49,10 @@ import io.github.helios57.muplay.designsystem.theme.MuPlayIcons
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.designsystem.theme.MuPlayTimecode
 import io.github.helios57.muplay.media.BookChapter
+import io.github.helios57.muplay.model.Bookmark
 
 /**
- * One book: what it is, how much is left, and the four things a listener can do to it.
+ * One book: what it is, how much is left, what is marked in it, and what a listener can do to it.
  *
  * The header is a cover beside a title, an author and -- for a book that has been started -- a bar
  * and "how much is left" in the audiobook colour, so the answer to "where am I" is visible before
@@ -92,10 +96,17 @@ fun BookScreen(
       onOpenPlayer()
     },
     onSetFinished = viewModel::setFinished,
+    onMarkNotStarted = viewModel::markNotStarted,
     onPlayChapter = { chapter ->
       viewModel.playChapter(chapter)
       onOpenPlayer()
     },
+    onPlayBookmark = { bookmark ->
+      viewModel.playBookmark(bookmark)
+      onOpenPlayer()
+    },
+    onDeleteBookmark = viewModel::deleteBookmark,
+    onUndoDeleteBookmark = viewModel::undoDeleteBookmark,
     onSpeed = viewModel::setSpeed,
     onSkipSilence = viewModel::setSkipSilence,
     onRetryChapters = viewModel::retryChapters,
@@ -109,30 +120,35 @@ internal fun BookContent(
   state: BookUiState,
   onResume: () -> Unit,
   onRestart: () -> Unit,
+  onSetFinished: (Boolean) -> Unit,
+  onMarkNotStarted: () -> Unit,
   onPlayChapter: (BookChapter) -> Unit,
+  onPlayBookmark: (Bookmark) -> Unit,
+  onDeleteBookmark: (Bookmark) -> Unit,
+  onUndoDeleteBookmark: () -> Unit,
   onSpeed: (Float) -> Unit,
   onSkipSilence: (Boolean) -> Unit,
   onRetryChapters: () -> Unit,
   coverArtUrl: suspend (String, Int) -> String,
   modifier: Modifier = Modifier,
-  onSetFinished: (Boolean) -> Unit = {},
 ) {
   BookVoice {
     var confirmingStartOver by rememberSaveable { mutableStateOf(false) }
     if (confirmingStartOver) {
-      AlertDialog(
-        onDismissRequest = { confirmingStartOver = false },
-        title = { Text(START_OVER_CONFIRM_TITLE) },
-        text = { Text(START_OVER_CONFIRM_TEXT) },
-        confirmButton = {
-          TextButton(onClick = {
-            confirmingStartOver = false
-            onRestart()
-          }) { Text(START_OVER_CONFIRM) }
-        },
-        dismissButton = {
-          TextButton(onClick = { confirmingStartOver = false }) { Text(CANCEL_LABEL) }
-        },
+      ForgetPlaceDialog(
+        title = START_OVER_CONFIRM_TITLE,
+        confirm = START_OVER_CONFIRM,
+        onConfirm = onRestart,
+        onClose = { confirmingStartOver = false },
+      )
+    }
+    var confirmingNotStarted by rememberSaveable { mutableStateOf(false) }
+    if (confirmingNotStarted) {
+      ForgetPlaceDialog(
+        title = NOT_STARTED_CONFIRM_TITLE,
+        confirm = NOT_STARTED_CONFIRM,
+        onConfirm = onMarkNotStarted,
+        onClose = { confirmingNotStarted = false },
       )
     }
     when (state) {
@@ -181,7 +197,7 @@ internal fun BookContent(
                   overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                  text = remainingLabel(state.book.remainingMs, state.book.isFinished),
+                  text = remainingLabel(state.remainingListeningMs, state.book.isFinished),
                   style = MaterialTheme.typography.labelMedium,
                   color = MaterialTheme.colorScheme.tertiary,
                 )
@@ -205,9 +221,11 @@ internal fun BookContent(
         item {
           val actions = bookActions(state.book.hasStarted, state.book.isFinished)
           Column(modifier = Modifier.fillMaxWidth().padding(bottom = MuPlaySpacing.lg)) {
+            // As tall as the taller label needs, both of them: "Start from the beginning" wraps to
+            // two lines where "Resume" is one, and the two pills stood side by side at two heights.
             Row(
               horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
             ) {
               Button(
                 // `Listen again` is a start-over that needs no confirmation: the place it forgets
@@ -217,7 +235,7 @@ internal fun BookContent(
                   containerColor = MaterialTheme.colorScheme.tertiary,
                   contentColor = MaterialTheme.colorScheme.onTertiary,
                 ),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
               ) {
                 Icon(
                   if (actions.primary == BookPrimary.ListenAgain) MuPlayIcons.RotateBack else MuPlayIcons.Play,
@@ -231,7 +249,7 @@ internal fun BookContent(
                   onClick = {
                     if (actions.confirmsStartOver) confirmingStartOver = true else onRestart()
                   },
-                  modifier = Modifier.weight(1f),
+                  modifier = Modifier.weight(1f).fillMaxHeight(),
                 ) {
                   Icon(
                     MuPlayIcons.RotateBack,
@@ -246,11 +264,20 @@ internal fun BookContent(
                 }
               }
             }
-            TextButton(
-              onClick = { onSetFinished(actions.finishToggle == FinishToggle.MarkFinished) },
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
               modifier = Modifier.align(Alignment.End),
             ) {
-              Text(actions.finishToggle.label)
+              if (actions.offersNotStarted) {
+                TextButton(onClick = { confirmingNotStarted = true }) {
+                  Text(MARK_NOT_STARTED_LABEL)
+                }
+              }
+              TextButton(
+                onClick = { onSetFinished(actions.finishToggle == FinishToggle.MarkFinished) },
+              ) {
+                Text(actions.finishToggle.label)
+              }
             }
           }
         }
@@ -273,16 +300,18 @@ internal fun BookContent(
           )
         }
 
-        item {
-          Text(
-            text = CHAPTERS_HEADING,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-              .padding(top = MuPlaySpacing.sm, bottom = MuPlaySpacing.xs)
-              .semantics { heading() },
+        // Only once there is one. They are made in the player, where the place is.
+        if (state.bookmarks.isNotEmpty() || state.offersBookmarkUndo) {
+          item { ListHeading(BOOKMARKS_LABEL) }
+          if (state.offersBookmarkUndo) item { BookmarkUndoRow(onUndoDeleteBookmark) }
+          bookmarkItems(
+            rows = state.bookmarks,
+            onOpen = onPlayBookmark,
+            onDelete = onDeleteBookmark,
           )
         }
+
+        item { ListHeading(CHAPTERS_HEADING) }
 
         // Three arms, and every one of them leaves the four blocks above on screen. Extraction is an
         // HTTP round trip per file, so it is slow when it works and it fails for every ordinary
@@ -314,6 +343,40 @@ internal fun BookContent(
       }
     }
   }
+}
+
+/** Both of the questions that end with the listener's place in the book gone. */
+@Composable
+private fun ForgetPlaceDialog(
+  title: String,
+  confirm: String,
+  onConfirm: () -> Unit,
+  onClose: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onClose,
+    title = { Text(title) },
+    text = { Text(START_OVER_CONFIRM_TEXT) },
+    confirmButton = {
+      TextButton(onClick = {
+        onClose()
+        onConfirm()
+      }) { Text(confirm) }
+    },
+    dismissButton = { TextButton(onClick = onClose) { Text(CANCEL_LABEL) } },
+  )
+}
+
+@Composable
+private fun ListHeading(text: String) {
+  Text(
+    text = text,
+    style = MaterialTheme.typography.labelMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier
+      .padding(top = MuPlaySpacing.sm, bottom = MuPlaySpacing.xs)
+      .semantics { heading() },
+  )
 }
 
 /**

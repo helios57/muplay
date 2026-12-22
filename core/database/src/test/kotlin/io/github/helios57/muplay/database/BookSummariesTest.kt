@@ -256,6 +256,39 @@ class BookSummariesTest {
   }
 
   @Test
+  fun `a book marked finished by hand reads as heard to its end, wherever its rows stand`() {
+    val files = listOf(
+      file("a", "b", 1, seconds = 4, title = "One"),
+      file("b", "b", 2, seconds = 6, title = "Two"),
+    )
+
+    val summary = BookSummaries.summarise(
+      album("b", "B"),
+      files,
+      // The place in part one is kept underneath, for "Mark as not finished" to find again.
+      mapOf(progress("a", 2_000, at = 4), progress("b", 0, finished = true, at = 5)),
+    )
+
+    assertThat(summary.positionMs).isEqualTo(10_000)
+    assertThat(summary.remainingMs).isZero
+  }
+
+  @Test
+  fun `a finished book has no place to resume, so it starts from its first file`() {
+    val files = listOf(
+      file("a", "b", 1, seconds = 4, title = "One"),
+      file("b", "b", 2, seconds = 6, title = "Two"),
+    )
+
+    assertThat(
+      BookSummaries.resumePoint(files, mapOf(progress("b", 6_000, finished = true, at = 5))),
+    ).isNull()
+    // The same row unfinished is a place, which is what the flag decides here.
+    assertThat(BookSummaries.resumePoint(files, mapOf(progress("b", 5_000, at = 5)))?.mediaId)
+      .isEqualTo("b")
+  }
+
+  @Test
   fun `listening again to a finished book from its first file un-finishes it`() {
     val files = listOf(
       file("a", "b", 1, seconds = 4, title = "One"),

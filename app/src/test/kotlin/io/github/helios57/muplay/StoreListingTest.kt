@@ -540,13 +540,10 @@ class StoreListingTest {
     /**
      * Absences that are about **one named file**, because a tree-wide scan cannot express them.
      *
-     * Three of these are shapes the tree-wide form gets wrong in opposite directions. The sleep
-     * timer's controller is *already* named by two production files (the book player and its view
-     * model) and the thing that is missing is the one line in the service that binds it to a
-     * player -- so a tree-wide `SleepTimerController` probe fires today and says nothing. Wear OS
-     * is a question about an artifact, and the two files that decide it are a build script and a
-     * workflow, neither of which is a Kotlin source. And "a book cannot be sent to a speaker" is a
-     * statement about one screen, not about the tree.
+     * Wear OS is a question about an artifact, and the two files that decide it are a build script
+     * and a workflow, neither of which is a Kotlin source. The other two entries this list had, the
+     * sleep timer and casting a book, fired when their features landed, which is what they were for;
+     * each is a row of the claims table now.
      *
      * `MODULE_PROBES` and `PRESENCE_PROBES` used to live here and are gone. `MODULE_PROBES` asked
      * whether `settings.gradle.kts` includes a module, which is the question that would have put
@@ -559,11 +556,6 @@ class StoreListingTest {
       // there and attaches it from the `activePlayer` collector. Its replacement is a *presence*
       // check, the `sleepTimer.attach(` row of the claims table, which `every claim names code
       // that still exists` holds against the same file from the other direction.
-      Triple(
-        "Casting an audiobook",
-        "feature/book/src/main/kotlin/io/github/helios57/muplay/book/BookPlayerScreen.kt",
-        Regex("""[Cc]ast[A-Z]|\bcastTo\b|CastButton"""),
-      ),
       Triple("Wear OS app", "app/build.gradle.kts", Regex("""wearApp\s*\(""")),
       Triple("Wear OS app", RELEASE_WORKFLOW, Regex(""":wear:\w""")),
     )

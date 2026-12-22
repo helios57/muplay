@@ -40,6 +40,15 @@ class FinishedFlagTest {
   }
 
   @Test
+  fun `listening on from a place that was marked finished by hand clears it`() {
+    // Marked finished at ten minutes of fifteen: the place is kept, so hearing more moves forwards.
+    val place = 600_000L
+    val further = place + FinishedFlag.REWIND_TOLERANCE_MS
+    assertThat(FinishedFlag.next(true, place, further, reachedTheEnd = false)).isTrue
+    assertThat(FinishedFlag.next(true, place, further + 1, reachedTheEnd = false)).isFalse
+  }
+
+  @Test
   fun `playing again from the start clears it`() {
     assertThat(FinishedFlag.next(true, end, 0L, reachedTheEnd = false)).isFalse
   }

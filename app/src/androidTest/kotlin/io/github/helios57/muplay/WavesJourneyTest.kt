@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import dagger.hilt.android.EntryPointAccessors
 import io.github.helios57.muplay.binaural.BinauralProfile
@@ -69,6 +70,35 @@ class WavesJourneyTest {
 
     withTimeout(SHORT_RUNS_OUT_MILLIS) { playback.status.first { it == BinauralStatus.Idle } }
     composeRule.waitUntil(STOP_TIMEOUT_MILLIS) { !binauralNotificationPosted() }
+  }
+
+  @Test
+  fun playingIsSaidBeforeTheFirstSoundSoTheServiceNeverFindsNothingToDo(): Unit = runBlocking {
+    playback.play(Presets.focus)
+
+    // Read at once, with no wait: the service reads it from another thread.
+    assertThat(playback.status.value).isInstanceOf(BinauralStatus.Playing::class.java)
+  }
+
+  @Test
+  fun pullingTheHeadphonesOutSilencesTheTonesFasterThanStopDoes(): Unit = runBlocking {
+    playback.play(Presets.focus)
+    withTimeout(START_TIMEOUT_MILLIS) {
+      playback.status.first { it is BinauralStatus.Playing && it.positionSeconds >= 1.0 }
+    }
+    composeRule.waitUntil(START_TIMEOUT_MILLIS) { binauralNotificationPosted() }
+
+    // The broadcast is the system's own, so an app may not send it; root on the emulator may.
+    InstrumentationRegistry.getInstrumentation().uiAutomation
+      .executeShellCommand("su 0 am broadcast -a android.media.AUDIO_BECOMING_NOISY").close()
+
+    val stopping = withTimeout(START_TIMEOUT_MILLIS) {
+      playback.status.first { it == BinauralStatus.Idle || (it as BinauralStatus.Playing).stopping }
+    }
+    if (stopping != BinauralStatus.Idle) {
+      // Stop's own fade is three seconds; this one is a fraction of one.
+      withTimeout(2_000) { playback.status.first { it == BinauralStatus.Idle } }
+    }
   }
 
   @Test

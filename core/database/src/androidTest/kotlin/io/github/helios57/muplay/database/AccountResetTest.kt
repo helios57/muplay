@@ -9,12 +9,23 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.helios57.muplay.database.entity.LibraryEntity
 import io.github.helios57.muplay.database.entity.MediaProgressEntity
 import io.github.helios57.muplay.model.Album
-import io.github.helios57.muplay.model.Song
+import io.github.helios57.muplay.model.AlbumWithSongs
 import io.github.helios57.muplay.model.LibraryRole
+import io.github.helios57.muplay.model.MusicLibrary
+import io.github.helios57.muplay.model.ScanStatus
+import io.github.helios57.muplay.model.Song
 import io.github.helios57.muplay.model.SubsonicCredentials
+import io.github.helios57.muplay.network.SubsonicSource
+import io.github.helios57.muplay.network.SubsonicSourceFactory
 import java.io.File
+import java.time.Clock
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
@@ -69,11 +80,59 @@ class AccountResetTest {
     db.close()
   }
 
+  private val source = FakeSubsonicSource()
+
+  /** Done once the sync under test asks for an album, which is after it has read who is signed in. */
+  private val reading = CompletableDeferred<Unit>()
+  private val answered = CompletableDeferred<Unit>()
+
+  private val syncEngine by lazy {
+    val slow = object : SubsonicSource by source {
+      override suspend fun getAlbum(albumId: String, musicFolderId: Int): AlbumWithSongs {
+        reading.complete(Unit)
+        answered.await()
+        return source.getAlbum(albumId, musicFolderId)
+      }
+    }
+    val provider = SubsonicSourceProvider(credentialStore, SubsonicSourceFactory { slow })
+    SyncEngine(
+      LibraryRepository(db.libraryDao(), provider), db.browseDao(), db.syncWatermarkDao(), provider,
+      albumPageSize = 500, parallelism = 1, retryDelaysMs = emptyList(),
+    )
+  }
+
   private fun reset(vararg scoped: AccountScopedData) = AccountReset(
     credentialStore = credentialStore,
     database = db,
+    syncEngine = syncEngine,
     scoped = scoped.toSet(),
   )
+
+  /**
+   * A first sync takes minutes and signing out takes a moment. The sync went on with the account it
+   * had started with and put that account's library, and its watermark, back after they were cleared.
+   */
+  @Test
+  fun signingOutDuringASyncLeavesNothingOfItBehind(): Unit = runBlocking {
+    source.musicFolders = listOf(MusicLibrary(1, "Music", LibraryRole.UNASSIGNED))
+    source.albumsByLibrary = mapOf(1 to listOf(Album("al-2", 1, "Late", null, null, null, 1, 60)))
+    source.songsByAlbum = mapOf(
+      "al-2" to listOf(Song("s-2", 1, "Late song", "al-2", "Late", null, null, 1, null, 60, "mp3", null)),
+    )
+    source.scanStatus = ScanStatus(isScanning = false, scannedCount = 1, lastScan = "a newer scan")
+    val sync = async(Dispatchers.IO) { syncEngine.syncIfStale() }
+    withTimeout(10_000) { reading.await() }
+
+    // Bounded, because the server has not answered and signing out must not wait until it does.
+    withTimeout(10_000) { reset().signOut() }
+    answered.complete(Unit)
+
+    val state = withTimeout(10_000) { sync.await() }
+    assertThat((state as SyncState.Failed).cause).isInstanceOf(NotConfiguredException::class.java)
+    assertThat(db.libraryDao().allIds()).isEmpty()
+    assertThat(db.browseDao().songIdsInLibrary(1, listOf("s-1", "s-2"))).isEmpty()
+    assertThat(db.syncWatermarkDao().read()).isNull()
+  }
 
   @Test
   fun signingOutForgetsTheCredentials() = runTest {
@@ -98,6 +157,16 @@ class AccountResetTest {
     reset().signOut()
 
     assertThat(db.mediaProgressDao().find("book-1")?.positionMs).isEqualTo(12_345)
+  }
+
+  @Test
+  fun signingOutKeepsBookmarksForTheSameReason() = runTest {
+    val bookmarks = BookmarkRepository(db.bookmarkDao(), Clock.systemUTC())
+    bookmarks.add("al-book", "book-1", 9_000L, "The letter")
+
+    reset().signOut()
+
+    assertThat(bookmarks.observe("al-book").first().map { it.note }).containsExactly("The letter")
   }
 
   @Test

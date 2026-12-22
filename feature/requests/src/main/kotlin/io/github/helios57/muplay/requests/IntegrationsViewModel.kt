@@ -11,6 +11,7 @@ import io.github.helios57.muplay.integrations.message
 import io.github.helios57.muplay.integrations.requests.ConfiguredServices
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -62,6 +63,9 @@ class IntegrationsViewModel @Inject constructor(
 
   private val editing = MutableStateFlow<IntegrationSetupUiState?>(null)
 
+  /** The connection check in flight. Its answer is about the form as it was when it started. */
+  private var testJob: Job? = null
+
   val uiState: StateFlow<IntegrationsUiState> =
     combine(services.configured().map { it.keys }, editing) { configured, form ->
       IntegrationsUiState(configured = configured, editing = form)
@@ -76,6 +80,7 @@ class IntegrationsViewModel @Inject constructor(
    * replaced rather than edited, which is what `IntegrationCredentialStore.save` does anyway.
    */
   fun edit(service: IntegrationService) {
+    testJob?.cancel()
     editing.value = IntegrationSetupUiState(
       service = service,
       urlText = "",
@@ -88,6 +93,7 @@ class IntegrationsViewModel @Inject constructor(
 
   /** Close the form without saving. */
   fun cancel() {
+    testJob?.cancel()
     editing.value = null
   }
 
@@ -98,22 +104,25 @@ class IntegrationsViewModel @Inject constructor(
    * an `http://` address at configuration time with a sentence the user can act on rather than at
    * request time with OkHttp's `UnknownServiceException`.
    *
-   * Any previous connection check is dropped: a green tick left standing beside a changed address is
-   * a claim about a server nobody has contacted.
+   * Any previous connection check is dropped, and so is one still on its way: a green tick beside a
+   * changed address is a claim about a server nobody has contacted.
    */
   fun setUrl(text: String) {
+    testJob?.cancel()
     updateForm { form ->
       form.copy(
         urlText = text,
         urlError = IntegrationBaseUrl.parse(text, policy).message(form.service),
         check = null,
+        saving = false,
       )
     }
   }
 
   /** The key changed. The check is dropped for the same reason [setUrl] drops it. */
   fun setKey(text: String) {
-    updateForm { form -> form.copy(keyText = text, check = null) }
+    testJob?.cancel()
+    updateForm { form -> form.copy(keyText = text, check = null, saving = false) }
   }
 
   /**
@@ -126,7 +135,7 @@ class IntegrationsViewModel @Inject constructor(
   fun test() {
     val form = editing.value ?: return
     val credentials = credentialFrom(form, policy)?.takeIf { form.canTest } ?: return
-    viewModelScope.launch {
+    testJob = viewModelScope.launch {
       updateForm { it.copy(saving = true) }
       val observation = probe.observe(credentials)
       updateForm {

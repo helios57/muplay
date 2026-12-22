@@ -145,3 +145,84 @@ val MIGRATION_9_10 = object : Migration(9, 10) {
     )
   }
 }
+
+/**
+ * 10 -> 11: a folded `searchText` on `songs`, `albums` and `artists`, and the two tables the
+ * server's playlists are stored in.
+ *
+ * The three columns are filled **here**, row by row, rather than by clearing the sync watermark the
+ * way [MIGRATION_7_8] had to. Everything they are made of is already in the row, so there is
+ * nothing to ask the server for, and a search right after the update finds what is there. It cannot
+ * be one `UPDATE`, because the folding is exactly what SQLite does not have -- see [SearchText].
+ *
+ * `playlists` and `playlist_songs` start empty and fill on the first refresh. The offline tables
+ * and `media_progress` are not touched.
+ */
+val MIGRATION_10_11 = object : Migration(10, 11) {
+  override fun migrate(db: SupportSQLiteDatabase) {
+    fillSearchText(db, "songs", "title", "artistName", "albumName")
+    fillSearchText(db, "albums", "name", "artistName")
+    fillSearchText(db, "artists", "name")
+    db.execSQL(
+      "CREATE TABLE IF NOT EXISTS `playlists` (`id` TEXT NOT NULL, `position` INTEGER NOT NULL, " +
+        "`name` TEXT NOT NULL, `songCount` INTEGER NOT NULL, `durationSeconds` INTEGER NOT NULL, " +
+        "`owner` TEXT, `coverArtId` TEXT, `songsRead` INTEGER NOT NULL, `songsStamp` TEXT, " +
+        "PRIMARY KEY(`id`))",
+    )
+    db.execSQL(
+      "CREATE TABLE IF NOT EXISTS `playlist_songs` (`playlistId` TEXT NOT NULL, " +
+        "`position` INTEGER NOT NULL, `songId` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+        "`albumId` TEXT, `albumName` TEXT, `artistId` TEXT, `artistName` TEXT, " +
+        "`trackNumber` INTEGER, `discNumber` INTEGER, `durationSeconds` INTEGER NOT NULL, " +
+        "`suffix` TEXT, `coverArtId` TEXT, `replayGainTrackDb` REAL, `replayGainAlbumDb` REAL, " +
+        "`replayGainPeak` REAL, PRIMARY KEY(`playlistId`, `position`))",
+    )
+  }
+
+  /** Adds the column to [table] and fills it from [columns], the row's own name first. */
+  private fun fillSearchText(db: SupportSQLiteDatabase, table: String, vararg columns: String) {
+    db.execSQL("ALTER TABLE `$table` ADD COLUMN `searchText` TEXT NOT NULL DEFAULT ''")
+    db.compileStatement("UPDATE `$table` SET `searchText` = ? WHERE rowid = ?").use { update ->
+      // `rowid`, because it is the one key all three tables share: `artists` has a two-column one.
+      db.query("SELECT rowid, ${columns.joinToString()} FROM `$table` ORDER BY rowid").use { rows ->
+        while (rows.moveToNext()) {
+          val fields = Array(columns.size) { rows.getString(it + 1) }
+          update.bindString(1, SearchText.of(*fields))
+          update.bindLong(2, rows.getLong(0))
+          update.executeUpdateDelete()
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Version 12 adds `song_plays`, the play counts behind keeping often-played songs on the phone. The
+ * statement is Room's own from `schemas/.../12.json`. A new table only: it starts empty, because
+ * nothing on the phone recorded what was played before, and no existing row is touched.
+ */
+val MIGRATION_11_12 = object : Migration(11, 12) {
+  override fun migrate(db: SupportSQLiteDatabase) {
+    db.execSQL(
+      "CREATE TABLE IF NOT EXISTS `song_plays` (`songId` TEXT NOT NULL, " +
+        "`playCount` INTEGER NOT NULL, `lastPlayedAtEpochMs` INTEGER NOT NULL, " +
+        "`kept` INTEGER NOT NULL, `sizeBytes` INTEGER, PRIMARY KEY(`songId`))",
+    )
+  }
+}
+
+/**
+ * Adds the `bookmarks` table, whose SQL is Room's own from `schemas/.../13.json`, and `asked` on
+ * `offline_songs`: every song saved before this version was asked for by the listener.
+ */
+val MIGRATION_12_13 = object : Migration(12, 13) {
+  override fun migrate(db: SupportSQLiteDatabase) {
+    db.execSQL("ALTER TABLE `offline_songs` ADD COLUMN `asked` INTEGER NOT NULL DEFAULT 1")
+    db.execSQL(
+      "CREATE TABLE IF NOT EXISTS `bookmarks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+        "`bookId` TEXT NOT NULL, `mediaId` TEXT NOT NULL, `positionMs` INTEGER NOT NULL, " +
+        "`note` TEXT NOT NULL, `createdAtEpochMs` INTEGER NOT NULL)",
+    )
+    db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_bookId` ON `bookmarks` (`bookId`)")
+  }
+}

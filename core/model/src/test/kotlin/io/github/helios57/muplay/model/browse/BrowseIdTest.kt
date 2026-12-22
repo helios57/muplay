@@ -41,6 +41,9 @@ class BrowseIdTest {
     BrowseId.Albums,
     BrowseId.Artists,
     BrowseId.Libraries,
+    BrowseId.Playlists,
+    BrowseId.Playlist("al-7c3f"),
+    BrowseId.Playlist("al-9911"),
     BrowseId.Library(1),
     BrowseId.Library(2),
     BrowseId.Shuffle(1),
@@ -69,6 +72,8 @@ class BrowseIdTest {
     BrowseId.Albums -> "Albums"
     BrowseId.Artists -> "Artists"
     BrowseId.Libraries -> "Libraries"
+    BrowseId.Playlists -> "Playlists"
+    is BrowseId.Playlist -> "Playlist"
     is BrowseId.Library -> "Library"
     is BrowseId.Shuffle -> "Shuffle"
     is BrowseId.Book -> "Book"
@@ -89,6 +94,8 @@ class BrowseIdTest {
       BrowseId.Albums,
       BrowseId.Artists,
       BrowseId.Libraries,
+      BrowseId.Playlists,
+      BrowseId.Playlist("pl-31aa"),
       BrowseId.Library(2),
       BrowseId.Shuffle(1),
       BrowseId.Book("al-7c3f"),
@@ -104,6 +111,8 @@ class BrowseIdTest {
       "muplay/albums",
       "muplay/artists",
       "muplay/libraries",
+      "muplay/playlists",
+      "muplay/playlist/pl-31aa",
       "muplay/library/2",
       "muplay/shuffle/1",
       "muplay/book/al-7c3f",
@@ -124,6 +133,8 @@ class BrowseIdTest {
       "muplay/albums",
       "muplay/artists",
       "muplay/libraries",
+      "muplay/playlists",
+      "muplay/playlist/pl-31aa",
       "muplay/library/2",
       "muplay/shuffle/1",
       "muplay/book/al-7c3f",
@@ -139,6 +150,8 @@ class BrowseIdTest {
       BrowseId.Albums,
       BrowseId.Artists,
       BrowseId.Libraries,
+      BrowseId.Playlists,
+      BrowseId.Playlist("pl-31aa"),
       BrowseId.Library(2),
       BrowseId.Shuffle(1),
       BrowseId.Book("al-7c3f"),
@@ -180,6 +193,8 @@ class BrowseIdTest {
       "Albums",
       "Artists",
       "Libraries",
+      "Playlists",
+      "Playlist",
       "Library",
       "Shuffle",
       "Book",
@@ -267,6 +282,9 @@ class BrowseIdTest {
       "muplay/albums/1",
       "muplay/artists/1",
       "muplay/libraries/1",
+      "muplay/playlists/1",
+      "muplay/playlist",
+      "muplay/playlist/",
       "muplay/book",            // a kind that requires a payload, given none
       "muplay/book/",
       "muplay/album/",
@@ -277,8 +295,8 @@ class BrowseIdTest {
     )
 
     assertThat(malformed.map { BrowseId.decode(it) }).containsExactly(
-      null, null, null, null, null, null, null, null, null,
-      null, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, null, null, null, null,
       // ...except the last: "MUPLAY/root" does not carry the prefix, so it is a server id, and
       // treating it as one is the same rule that makes "muplayer" a track. Asserted here, beside
       // the rejections, because the boundary between "malformed node" and "bare track" is exactly
@@ -310,6 +328,9 @@ class BrowseIdTest {
     assertThatThrownBy { BrowseId.Album("") }
       .isInstanceOf(IllegalArgumentException::class.java)
       .hasMessageContaining("album")
+    assertThatThrownBy { BrowseId.Playlist("") }
+      .isInstanceOf(IllegalArgumentException::class.java)
+      .hasMessageContaining("playlist")
     assertThatThrownBy { BrowseId.Artist("") }
       .isInstanceOf(IllegalArgumentException::class.java)
       .hasMessageContaining("artist")

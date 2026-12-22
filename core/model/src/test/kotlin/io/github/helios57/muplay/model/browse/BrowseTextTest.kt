@@ -68,6 +68,12 @@ class BrowseTextTest {
   }
 
   @Test
+  fun `the song count label is singular at exactly one and plural elsewhere`() {
+    assertThat(listOf(0, 1, 2, 17).map(BrowseText::songCountLabel))
+      .containsExactly("no songs", "1 song", "2 songs", "17 songs")
+  }
+
+  @Test
   fun `the part label is one-based and carries the total`() {
     assertThat(listOf(0 to 3, 1 to 3, 2 to 3).map { BrowseText.partLabel(it.first, it.second) })
       .containsExactly("Part 1 of 3", "Part 2 of 3", "Part 3 of 3")

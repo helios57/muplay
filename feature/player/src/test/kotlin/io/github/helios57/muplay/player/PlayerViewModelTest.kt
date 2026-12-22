@@ -3,6 +3,7 @@ package io.github.helios57.muplay.player
 import androidx.media3.common.MediaMetadata
 import io.github.helios57.muplay.media.PlaybackFailure
 import io.github.helios57.muplay.media.PlaybackState
+import io.github.helios57.muplay.media.Repeat
 import io.github.helios57.muplay.model.SongRating
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -114,6 +115,10 @@ class PlayerViewModelTest {
       calls += "retry"
     }
 
+    override suspend fun setRepeat(repeat: Repeat) {
+      calls += "setRepeat($repeat)"
+    }
+
     override suspend fun drop(mediaId: String) {
       calls += "drop($mediaId)"
     }
@@ -156,6 +161,9 @@ class PlayerViewModelTest {
     /** Non-null makes every [rate] fail, the way a refused write or a dead network does. */
     var failWith: Throwable? = null
 
+    /** The same, once the rating itself is saved: the playlist edit after it is what failed. */
+    var failAfterSaving: Throwable? = null
+
     override fun ratingOf(songId: String): StateFlow<SongRating> = flowFor(songId)
 
     override suspend fun rate(songId: String, tapped: SongRating): SongRating {
@@ -163,6 +171,7 @@ class PlayerViewModelTest {
       failWith?.let { throw it }
       val next = flowFor(songId).value.toggledTo(tapped)
       flowFor(songId).value = next
+      failAfterSaving?.let { throw it }
       return next
     }
 
@@ -268,6 +277,36 @@ class PlayerViewModelTest {
 
       assertThat(controls.calls).containsExactly("isPlaying", "play")
     }
+
+  @Test
+  fun `a tap on repeat asks for the mode after the one the player is in`() = runTest(dispatcher) {
+    val controls = FakePlaybackControls()
+    val viewModel = warm(controls)
+    advanceUntilIdle()
+    controls.calls.clear()
+
+    for (now in Repeat.entries) {
+      controls.publish(playing.copy(repeat = now))
+      viewModel.cycleRepeat()
+      advanceUntilIdle()
+    }
+
+    assertThat(controls.calls).containsExactly("setRepeat(ALL)", "setRepeat(ONE)", "setRepeat(OFF)")
+  }
+
+  @Test
+  fun `a tap on repeat does nothing where the player cannot repeat`() = runTest(dispatcher) {
+    val controls = FakePlaybackControls()
+    val viewModel = warm(controls)
+    controls.publish(playing.copy(repeat = null))
+    advanceUntilIdle()
+    controls.calls.clear()
+
+    viewModel.cycleRepeat()
+    advanceUntilIdle()
+
+    assertThat(controls.calls).isEmpty()
+  }
 
   /**
    * Next and previous, each asserted to call *its own* transport method and not the other's. A
@@ -611,6 +650,39 @@ class PlayerViewModelTest {
   }
 
   @Test
+  fun `a thumbs down that was saved takes the track out though the playlist failed`() = runTest(dispatcher) {
+    // Tapping again would have been the way to clear it, so there was none to get rid of the song.
+    val controls = FakePlaybackControls()
+    val ratings = FakeRatings().apply { failAfterSaving = java.io.IOException("no answer") }
+    val viewModel = warm(controls, ratings)
+    controls.publish(playing)
+    advanceUntilIdle()
+
+    viewModel.thumb(SongRating.Demoted)
+    advanceUntilIdle()
+
+    assertThat(controls.calls).contains("drop(song-1)")
+    assertThat(viewModel.content().ratingFailed).isTrue()
+  }
+
+  @Test
+  fun `a thumbs down that could not be taken back leaves the queue alone`() = runTest(dispatcher) {
+    val controls = FakePlaybackControls()
+    val ratings = FakeRatings().apply {
+      ratings["song-1"] = MutableStateFlow(SongRating.Demoted)
+      failWith = java.io.IOException("the server refused")
+    }
+    val viewModel = warm(controls, ratings)
+    controls.publish(playing)
+    advanceUntilIdle()
+
+    viewModel.thumb(SongRating.Demoted)
+    advanceUntilIdle()
+
+    assertThat(controls.calls.filter { it.startsWith("drop") }).isEmpty()
+  }
+
+  @Test
   fun `a tap with nothing playing rates nothing rather than throwing`() = runTest(dispatcher) {
     val controls = FakePlaybackControls()
     val ratings = FakeRatings()
@@ -640,6 +712,24 @@ class PlayerViewModelTest {
 
     assertThat(viewModel.content().ratingFailed).isTrue
     assertThat(viewModel.content().rating).isEqualTo(SongRating.Neutral)
+  }
+
+  @Test
+  fun `a refused rating is not blamed on the next track`() = runTest(dispatcher) {
+    val controls = FakePlaybackControls()
+    val ratings = FakeRatings()
+    ratings.failWith = java.io.IOException("the server refused")
+    val viewModel = warm(controls, ratings)
+    controls.publish(playing)
+    advanceUntilIdle()
+    viewModel.thumb(SongRating.Promoted)
+    advanceUntilIdle()
+    assertThat(viewModel.content().ratingFailed).isTrue
+
+    controls.publish(playing.copy(mediaId = "song-2"))
+    advanceUntilIdle()
+
+    assertThat(viewModel.content().ratingFailed).isFalse
   }
 
   @Test

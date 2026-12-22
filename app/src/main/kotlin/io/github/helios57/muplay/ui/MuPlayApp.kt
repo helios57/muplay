@@ -9,6 +9,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -66,11 +67,13 @@ import io.github.helios57.muplay.ui.navigation.PlayerRoute
 import io.github.helios57.muplay.ui.navigation.PlaylistRoute
 import io.github.helios57.muplay.ui.navigation.WaveEditorRoute
 import io.github.helios57.muplay.ui.navigation.WavesRoute
+import io.github.helios57.muplay.ui.navigation.showPlayer
 import io.github.helios57.muplay.waves.WaveEditorScreen
 import io.github.helios57.muplay.waves.WavesScreen
 import io.github.helios57.muplay.ui.navigation.PlaylistsRoute
 import io.github.helios57.muplay.ui.navigation.QueueRoute
 import io.github.helios57.muplay.ui.navigation.SettingsRoute
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * The app's root composable: it decides where the app opens from stored state, then hands that
@@ -118,7 +121,7 @@ private fun MuPlayNavigation(
   // is how two screens stop being able to change independently -- so `:app` is the only place that
   // can hold both keys, and this is the only expression in the app that reads `isAudiobook`.
   val isAudiobook by playerDestinationViewModel.isAudiobook.collectAsStateWithLifecycle()
-  val openPlayer = { backStack.add(if (isAudiobook) BookPlayerRoute else PlayerRoute) }
+  val openPlayer = { backStack.showPlayer(if (isAudiobook) BookPlayerRoute else PlayerRoute) }
 
   // **And corrected here once the session has answered**, which is the half that was missing.
   //
@@ -151,8 +154,7 @@ private fun MuPlayNavigation(
   // `ViewModelStoreOwner`, and a `NavDisplay` entry brings its own -- so a button inside the player
   // entry and a sheet hosted out here would be two view models, two discovery passes, and a sheet
   // that never learned which speaker the button was pointing at.
-  // Plan 7 Task 10. **Whether the requests destination exists at all**, and it is read here because
-  // `entryProvider` is the only place that decision can be made. Its two lines live in
+  // Plan 7 Task 10. **Whether the requests destination may be on the back stack.** Its two lines live in
   // `:feature:requests` rather than in this module so that they are gated on the fast tier; see
   // `IntegrationsPresenceViewModel`.
   val presenceViewModel: IntegrationsPresenceViewModel = hiltViewModel()
@@ -169,12 +171,11 @@ private fun MuPlayNavigation(
     if (pickerOpen) castViewModel.open() else castViewModel.close()
   }
 
-  // A destination that stops existing must not stay on the back stack. `NavDisplay` throws for a key
-  // its `entryProvider` has no entry for, and forgetting the last integration is done from the
-  // integrations screen -- which a user can perfectly well have reached with the requests screen
-  // still underneath it.
-  LaunchedEffect(anyIntegrationConfigured) {
-    if (!anyIntegrationConfigured) backStack.removeAll { it == RequestsRoute }
+  // The requests screen of somebody who runs neither service is a screen for a feature they do not
+  // have, and forgetting the last integration is done from the integrations screen -- which can have
+  // the requests screen still underneath it. `null` is "not known yet", which is no reason to take a screen away.
+  LaunchedEffect(anyIntegrationConfigured, RequestsRoute in backStack) {
+    if (anyIntegrationConfigured == false) backStack.removeAll { it == RequestsRoute }
   }
 
   if (pickerOpen) {
@@ -199,13 +200,17 @@ private fun MuPlayNavigation(
   val queueFeedback: QueueFeedbackViewModel = hiltViewModel()
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(queueFeedback) {
-    queueFeedback.messages.collect { message ->
+    // The latest edit only: a second tap replaces the message about the first instead of waiting
+    // behind it.
+    queueFeedback.messages.collectLatest { message ->
       val result = snackbarHostState.showSnackbar(
         message = message,
         // No action while the queue is already on screen: an offer to go where you are is a
         // control that does nothing, which this codebase treats as worse than no control.
         actionLabel = if (backStack.lastOrNull() == QueueRoute) null else QUEUE_VIEW_LABEL,
         withDismissAction = true,
+        // Said, because a snackbar with an action otherwise stays until somebody dismisses it.
+        duration = SnackbarDuration.Long,
       )
       // Guarded rather than trusted: the snackbar outlives the frame it was posted from, so the
       // user can reach the queue by other means while it is up. Two identical `data object` keys
@@ -215,6 +220,19 @@ private fun MuPlayNavigation(
         backStack.add(QueueRoute)
       }
     }
+  }
+
+  // A speaker that failed while the picker is closed. Opening the picker withdraws the notice, and
+  // with it this effect and its snackbar: the sheet says the same thing itself.
+  val castNotice by castViewModel.notice.collectAsStateWithLifecycle()
+  LaunchedEffect(castNotice) {
+    val message = castNotice ?: return@LaunchedEffect
+    snackbarHostState.showSnackbar(
+      message = message,
+      withDismissAction = true,
+      duration = SnackbarDuration.Long,
+    )
+    castViewModel.noticeShown()
   }
 
   Scaffold(
@@ -391,7 +409,14 @@ private fun MuPlayNavigation(
         // `route.bookId`, for the reason `entry<AlbumRoute>` above passes `route.albumId`:
         // Navigation 3 populates no `SavedStateHandle` argument from a key's own properties.
         entry<BookRoute> { route -> BookScreen(bookId = route.bookId, onOpenPlayer = { openPlayer() }) }
-        entry<BookPlayerRoute> { BookPlayerScreen() }
+        entry<BookPlayerRoute> {
+          BookPlayerScreen(
+            castDeviceName = castDeviceName,
+            castButton = {
+              CastButton(onClick = { pickerOpen = true }, viewModel = castViewModel)
+            },
+          )
+        }
         entry<WavesRoute> { WavesScreen(onEdit = { backStack.add(WaveEditorRoute(it)) }) }
         // A duplicate replaces the editor it was made from rather than stacking on it: back from the
         // copy goes to the list, which now shows both.
@@ -430,13 +455,13 @@ private fun MuPlayNavigation(
         // which `:feature:requests` contributes into `:feature:settings`'s slot -- so nothing here
         // names it and deleting that module takes the row away with it.
         entry<IntegrationsRoute> { IntegrationsScreen() }
-        // **Registered only while at least one integration is configured, and not
-        // registered-and-hidden.** A destination that exists is reachable by a restored back stack
-        // and by a stale navigation event, and either would land a user who runs neither service on
-        // a screen for a feature they do not have.
-        if (anyIntegrationConfigured) {
-          entry<RequestsRoute> { RequestsScreen(onOpenAlbum = { backStack.add(AlbumRoute(it)) }) }
-        }
+        // **Always registered, and taken off the back stack when nothing is configured** -- by the
+        // effect above. It used to be registered only then, and `NavDisplay` throws for a key
+        // without an entry: coming back to this screen after the system had killed the process was a
+        // crash, because the back stack is restored before the store has said what is configured.
+        // Until the effect runs, a user without an integration sees an empty screen: it renders
+        // nothing in that state.
+        entry<RequestsRoute> { RequestsScreen(onOpenAlbum = { backStack.add(AlbumRoute(it)) }) }
       },
     )
   }

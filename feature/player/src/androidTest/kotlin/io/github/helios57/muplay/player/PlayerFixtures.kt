@@ -2,6 +2,7 @@ package io.github.helios57.muplay.player
 
 import androidx.media3.common.MediaMetadata
 import io.github.helios57.muplay.media.PlaybackState
+import io.github.helios57.muplay.media.Repeat
 import io.github.helios57.muplay.model.SongRating
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -113,6 +114,10 @@ internal class RecordingPlaybackControls : PlaybackControls {
 
   override suspend fun retry() {
     calls += "retry"
+  }
+
+  override suspend fun setRepeat(repeat: Repeat) {
+    calls += "setRepeat($repeat)"
   }
 }
 

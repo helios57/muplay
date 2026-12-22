@@ -60,11 +60,10 @@ internal fun ComposeTestRule.reachLibraryScreen() {
   // spike S1's finding -- so this is the wait that expires when the container is unreachable, and
   // an unnamed `ComposeTimeoutException` here is the least useful message this suite can produce.
   waitUntil("the app to decide between setup and the library", JOURNEY_TIMEOUT_MILLIS) {
-    onAllNodesWithText(SERVER_URL_LABEL).fetchSemanticsNodes().isNotEmpty() ||
-      onAllNodesWithText(SHUFFLE_LABEL).fetchSemanticsNodes().isNotEmpty()
+    listOf(SERVER_URL_LABEL, TAG_AS_MUSIC_LABEL, SHUFFLE_LABEL)
+      .any { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
   }
-  val needsSetup = onAllNodesWithText(SERVER_URL_LABEL).fetchSemanticsNodes().isNotEmpty()
-  if (needsSetup) {
+  if (onAllNodesWithText(SERVER_URL_LABEL).fetchSemanticsNodes().isNotEmpty()) {
     onNodeWithText(SERVER_URL_LABEL).performTextInput(SERVER_URL)
     onNodeWithText(USERNAME_LABEL).performTextInput(USERNAME)
     onNodeWithText(PASSWORD_LABEL).performTextInput(PASSWORD)
@@ -73,6 +72,10 @@ internal fun ComposeTestRule.reachLibraryScreen() {
     waitUntil("the server to answer the connect attempt", JOURNEY_TIMEOUT_MILLIS) {
       onAllNodesWithText(CONTINUE_LABEL).fetchSemanticsNodes().isNotEmpty()
     }
+  }
+  // On its own as well as after connecting: `MuPlaybackServiceTest` signs in without tagging
+  // anything, and an app left like that opens on this question.
+  if (onAllNodesWithText(TAG_AS_MUSIC_LABEL).fetchSemanticsNodes().isNotEmpty()) {
     onAllNodesWithText(TAG_AS_MUSIC_LABEL)[MUSIC_ROW_CHIP].performClick()
     onAllNodesWithText(TAG_AS_AUDIOBOOKS_LABEL)[AUDIOBOOKS_ROW_CHIP].performClick()
     onNodeWithText(CONTINUE_LABEL).performClick()

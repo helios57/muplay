@@ -137,6 +137,12 @@ class FakeMediaRequestDao : MediaRequestDao {
       )
   }
 
+  override suspend fun replaceStatus(from: String, to: String, updatedAtEpochMs: Long) {
+    rows.value = rows.value.mapValues { (_, row) ->
+      if (row.status == from) row.copy(status = to, statusDetail = null, updatedAtEpochMs = updatedAtEpochMs) else row
+    }
+  }
+
   override suspend fun delete(id: String) {
     rows.value = rows.value - id
   }

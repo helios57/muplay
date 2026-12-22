@@ -213,6 +213,20 @@ class FolderViewModelTest {
   }
 
   @Test
+  fun `only music is offered to the queue, whichever library the tab is on`() = runTest {
+    val source = FakeFolderSource(listOf(music, books))
+    val vm = warm(source)
+    vm.open("")
+    advanceUntilIdle()
+    assertThat(vm.uiState.value?.canQueue).isTrue()
+
+    vm.selectLibrary(2)
+    advanceUntilIdle()
+
+    assertThat(vm.uiState.value?.canQueue).isFalse()
+  }
+
+  @Test
   fun `a server with one library offers no choice, so the row is not drawn`() = runTest {
     // Most installs. A chip that cannot be unselected is a row of screen spent saying nothing, and
     // this app is short of vertical space -- which is the other half of the same request.

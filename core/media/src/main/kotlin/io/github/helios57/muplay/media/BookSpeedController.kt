@@ -7,6 +7,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import io.github.helios57.muplay.model.BookSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * What the player should be doing for the item that is playing right now.
@@ -94,8 +98,20 @@ data class BookPlaybackSettings(val speed: Float, val skipSilence: Boolean) {
 class BookSpeedController(
   private val player: ExoPlayer,
   private val source: AudiobookItemSource,
-  private val persist: (bookId: String, speed: Float) -> Unit,
+  private val scope: CoroutineScope,
+  private val persist: suspend (bookId: String, speed: Float) -> Unit,
 ) : Player.Listener {
+
+  /** A speed the listener picked that is still on its way into the database. */
+  private data class Choice(val bookId: String, val speed: Float)
+
+  private var choice: Choice? = null
+
+  /** The speed this class last put on the player, or last heard the listener put there. */
+  private var knownSpeed: Float = BookSettings.DEFAULT_SPEED
+
+  /** Writes go one at a time, in the order the taps came. */
+  private val writes = Mutex()
 
   fun start() = player.addListener(this)
 
@@ -114,21 +130,34 @@ class BookSpeedController(
   /**
    * A speed the listener chose, written against the book they chose it for.
    *
-   * See the class documentation for why the guard is an equality against the stored speed and not a
-   * re-entrancy flag. Both early returns are real states rather than defensive noise: a queue with
+   * The guard is an equality against the speed this class knows is on the player, not against the
+   * **stored** one, which lags by a database write: tapping faster and straight back to where it was
+   * found the old value still stored, looked like no change at all, and was dropped -- and then the
+   * first tap landed and the book ran on at a speed the listener had just turned down.
+   *
+   * Both early returns are real states rather than defensive noise: a queue with
    * nothing in it reports no current item, and a music item has no book to write against at all --
    * which is what makes "only books remember a speed" structural.
    */
   override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
-    val mediaId = player.currentMediaItem?.mediaId ?: return
-    val item = source.itemFor(mediaId) ?: return
     val speed = BookSettings.clampSpeed(playbackParameters.speed)
-    // The programmatic apply, arriving back as a callback. It is exactly the value this class just
-    // read out of the book, so writing it would be a no-op at best -- and at worst, on a
-    // book-to-book transition, a write of the new book's speed onto the old one's row.
-    if (speed == BookSettings.clampSpeed(item.speed)) return
-    persist(item.bookId, speed)
+    // The programmatic apply, arriving back as a callback. Writing it would be a no-op at best --
+    // and at worst, on a book-to-book transition, a write of the new book's speed onto the old
+    // one's row.
+    if (speed == knownSpeed) return
+    knownSpeed = speed
+    val current = player.currentMediaItem ?: return
+    val item = source.itemFor(current.mediaId) ?: return
+    val picked = Choice(item.bookId, speed)
+    choice = picked
+    scope.launch {
+      writes.withLock { persist(picked.bookId, picked.speed) }
+      if (choice === picked) choice = null
+    }
   }
+
+  /** Re-reads the current item's settings: a change made on the book screen applies at once. */
+  fun applyCurrent() = applyFor(player.currentMediaItem?.mediaId)
 
   /**
    * Point the player at [mediaId]'s book, or back at normal playback for anything else.
@@ -140,12 +169,15 @@ class BookSpeedController(
    * every book after it correct, which is the hardest kind of defect to see: it works the second
    * time.
    */
-  /** Re-reads the current item's settings: a change made on the book screen applies at once. */
-  fun applyCurrent() = applyFor(player.currentMediaItem?.mediaId)
-
   fun applyFor(mediaId: String?) {
-    val settings = BookPlaybackSettings.of(mediaId?.let(source::itemFor))
-    player.setPlaybackSpeed(settings.speed)
+    val item = mediaId?.let(source::itemFor)
+    val settings = BookPlaybackSettings.of(item)
+    // While a pick is being written the stored speed is an older one, and applying that would undo
+    // the tap the listener just made.
+    val picked = choice
+    val speed = if (picked != null && picked.bookId == item?.bookId) picked.speed else settings.speed
+    knownSpeed = speed
+    player.setPlaybackSpeed(speed)
     player.skipSilenceEnabled = settings.skipSilence
   }
 }

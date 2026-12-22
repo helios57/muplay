@@ -83,9 +83,9 @@ object FolderPaths {
    * The SQL `LIKE` pattern selecting every path beneath [prefix], for use with `ESCAPE '\\'`.
    *
    * The pattern ends at the separator (`"Fourth/%"`), so unlike a bare `startsWith` it cannot
-   * reach a sibling whose name merely begins the same way. The user's own `%` and `_` are escaped
-   * for the same reason `MirrorMapper.searchPattern` escapes them: a folder genuinely named
-   * `"50% Off"` would otherwise be a wildcard, and shuffling it would play a neighbour's tracks.
+   * reach a sibling whose name merely begins the same way. The user's own `%` and `_` are escaped:
+   * a folder genuinely named `"50% Off"` would otherwise be a wildcard, and shuffling it would
+   * play a neighbour's tracks.
    */
   fun likePatternFor(prefix: String): String {
     val normalised = normalise(prefix)

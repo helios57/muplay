@@ -56,7 +56,9 @@ class OneShotResumePolicy(private val delegate: ResumePolicy) : ResumePolicy {
 
     // The **media id** is the identity; the index is not. A handover can re-fetch an album or
     // regenerate a shuffle, so the armed index may name a different track in the new queue.
-    val index = mediaIds.indexOf(pending.mediaId)
+    // One track can be queued twice, though, and then the index says which of them.
+    val index = if (mediaIds.getOrNull(requestedIndex) == pending.mediaId) requestedIndex
+    else mediaIds.indexOf(pending.mediaId)
     // Not in the new queue at all: discard rather than apply. Starting an unrelated track partway
     // in is the silent-wrong-answer class -- the exact failure this architecture exists to prevent
     // for books.

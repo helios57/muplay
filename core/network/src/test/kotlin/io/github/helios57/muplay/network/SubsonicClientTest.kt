@@ -72,6 +72,23 @@ class SubsonicClientTest {
     checkNotNull(javaClass.getResourceAsStream("/fixtures/$name")) { "missing fixture: $name" }
       .use { it.readBytes().decodeToString() }
 
+  @Test
+  fun `two clients for one server share its connection`() = runTest {
+    // A client is built whenever the credentials are read. With a connection of its own each time,
+    // every call to a server behind TLS began with a handshake.
+    val credentials = SubsonicCredentials(server.url("/").toString(), "alice", "sesame")
+    enqueue(fixture(PING_SUCCESS_FIXTURE))
+    enqueue(fixture(PING_SUCCESS_FIXTURE))
+
+    SubsonicClient(credentials).ping()
+    SubsonicClient(credentials).ping()
+
+    val first = server.takeRequest()
+    val second = server.takeRequest()
+    assertThat(second.connectionIndex).isEqualTo(first.connectionIndex)
+    assertThat(second.exchangeIndex).isEqualTo(first.exchangeIndex + 1)
+  }
+
   // --- Fixtures proven against the external oracle before anything below trusts them ---------
 
   @Test

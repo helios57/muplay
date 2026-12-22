@@ -232,6 +232,61 @@ class IntegrationsViewModelTest {
   }
 
   @Test
+  fun `an answer about an address that was changed meanwhile is thrown away`() = runTest(dispatcher) {
+    // Otherwise "Connected" lands on an address nobody has asked, and unlocks saving it.
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    probe.gate = gate
+    val viewModel = viewModel()
+    viewModel.fillIn()
+    viewModel.test()
+    advanceUntilIdle()
+
+    viewModel.setUrl("https://other.example.com/")
+    advanceUntilIdle()
+    assertThat(checkNotNull(form(viewModel)).saving).isFalse()
+    gate.complete(Unit)
+    advanceUntilIdle()
+
+    assertThat(checkNotNull(form(viewModel)).check).isNull()
+    assertThat(checkNotNull(form(viewModel)).canSave).isFalse()
+  }
+
+  @Test
+  fun `an answer about a key that was changed meanwhile is thrown away`() = runTest(dispatcher) {
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    probe.gate = gate
+    val viewModel = viewModel()
+    viewModel.fillIn()
+    viewModel.test()
+    advanceUntilIdle()
+
+    viewModel.setKey("another key")
+    gate.complete(Unit)
+    advanceUntilIdle()
+
+    assertThat(checkNotNull(form(viewModel)).saving).isFalse()
+    assertThat(checkNotNull(form(viewModel)).check).isNull()
+  }
+
+  @Test
+  fun `an answer about one service is not shown on the other's form`() = runTest(dispatcher) {
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    probe.gate = gate
+    val viewModel = viewModel()
+    viewModel.fillIn(IntegrationService.LIDARR)
+    viewModel.test()
+    advanceUntilIdle()
+
+    viewModel.cancel()
+    viewModel.edit(IntegrationService.BINDERY)
+    gate.complete(Unit)
+    advanceUntilIdle()
+
+    assertThat(checkNotNull(form(viewModel)).service).isEqualTo(IntegrationService.BINDERY)
+    assertThat(checkNotNull(form(viewModel)).check).isNull()
+  }
+
+  @Test
   fun `a rejected key leaves the save button locked`() = runTest(dispatcher) {
     probe.observation = ConnectionObservation(true, null, BinderyUnauthorizedException())
     val viewModel = viewModel()

@@ -7,12 +7,14 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.helios57.muplay.model.Album
+import io.github.helios57.muplay.model.AlbumListType
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
 import io.github.helios57.muplay.model.ScanStatus
 import io.github.helios57.muplay.model.Song
 import io.github.helios57.muplay.model.SubsonicCredentials
 import io.github.helios57.muplay.network.SubsonicClient
+import io.github.helios57.muplay.network.SubsonicErrorException
 import io.github.helios57.muplay.network.SubsonicSource
 import io.github.helios57.muplay.network.SubsonicSourceFactory
 import java.io.File
@@ -161,6 +163,33 @@ class SyncEngineTest {
     assertThat(state).isInstanceOf(SyncState.Failed::class.java)
     assertThat(db.browseDao().songIdsInLibrary(2, listOf("chapter-1"))).containsExactly("chapter-1")
     assertThat(db.syncWatermarkDao().read()).isNull()
+  }
+
+  @Test
+  fun theFirstOfTwoFailuresIsTheOneReported() = runTest {
+    // What the user reads is one message, and the first is the likelier cause: the second is often
+    // only what the first one left behind. Both kinds, because the server's own errors -- 40 is a
+    // wrong password -- take another way through the loop than a dropped connection does.
+    val kinds = listOf<(Int) -> Exception>(
+      { SubsonicErrorException(40, "refused in library $it") },
+      { IllegalStateException("broken in library $it") },
+    )
+    for (failing in kinds) {
+      val throwing = object : SubsonicSource by source {
+        override suspend fun getAlbumList2(musicFolderId: Int, type: AlbumListType, size: Int, offset: Int) =
+          throw failing(musicFolderId)
+      }
+      val provider = SubsonicSourceProvider(credentialStore, SubsonicSourceFactory { throwing })
+      val engine = SyncEngine(
+        LibraryRepository(db.libraryDao(), provider), db.browseDao(), db.syncWatermarkDao(), provider,
+        albumPageSize = 1, parallelism = 1, retryDelaysMs = emptyList(),
+      )
+
+      val state = engine.syncIfStale()
+
+      assertThat((state as SyncState.Failed).cause).hasMessage(failing(1).message)
+      assertThat(db.syncWatermarkDao().read()).isNull()
+    }
   }
 
   @Test

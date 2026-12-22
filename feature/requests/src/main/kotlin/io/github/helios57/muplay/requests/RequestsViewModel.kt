@@ -48,15 +48,14 @@ class RequestsViewModel @Inject constructor(
       // uses without a first collector having to appear first.
       .stateIn(viewModelScope, SharingStarted.Eagerly, RequestsUiState.NotConfigured)
 
-  init {
-    // One poll when the screen opens. Not a background loop: every status this asks about is a
-    // proxied call to a service the user is paying attention to, and nothing here is worth waking a
-    // device for.
-    refresh()
-  }
-
   /**
    * Ask every configured service what happened to the stored requests.
+   *
+   * Called by the screen each time it comes into view, and not from this class's constructor: a
+   * `hiltViewModel()` here lives as long as the activity, so that was one poll for the life of the
+   * app and "downloading" for ever after. Not a background loop either: every status this asks
+   * about is a proxied call to a service the user is paying attention to, and nothing here is worth
+   * waking a device for.
    *
    * A service that failed is reported and the others' rows are still updated -- `RefreshReport`'s
    * own rule -- and a service that is merely unconfigured is not mentioned at all, because "we did
@@ -65,7 +64,7 @@ class RequestsViewModel @Inject constructor(
   fun refresh() {
     viewModelScope.launch {
       val report = repository.refresh()
-      search.update { it.copy(error = searchFailureMessage(report.failed)) }
+      search.update { it.copy(refreshError = searchFailureMessage(report.failed)) }
     }
   }
 
@@ -83,7 +82,7 @@ class RequestsViewModel @Inject constructor(
   fun search(term: String) {
     searchJob?.cancel()
     if (term.isBlank()) {
-      search.value = RequestSearchState(query = term)
+      search.update { it.copy(query = term, searching = false, results = emptyList(), error = null) }
       return
     }
     search.update { it.copy(query = term) }
@@ -108,14 +107,22 @@ class RequestsViewModel @Inject constructor(
    * [hasRequested] reads the **stored rows**, which the repository has just written and which this
    * state collects live. Rewriting the candidate in place would be a second source of truth for the
    * same fact, and the one that goes stale.
+   *
+   * Once at a time for each candidate. Asking Lidarr is four calls one after the other, and a
+   * second tap made meanwhile could be refused because the first had just succeeded.
    */
   fun request(candidate: RequestCandidate) {
+    val id = candidate.requestId
+    if (id in search.value.asking) return
+    search.update { it.copy(asking = it.asking + id, refusals = it.refusals - id) }
     viewModelScope.launch {
-      val message = when (val result = repository.submit(candidate)) {
-        is SubmitResult.Recorded -> null
-        is SubmitResult.Refused -> result.reason
+      val refusal = (repository.submit(candidate) as? SubmitResult.Refused)?.reason
+      search.update {
+        it.copy(
+          asking = it.asking - id,
+          refusals = if (refusal == null) it.refusals else it.refusals + (id to refusal),
+        )
       }
-      search.update { it.copy(error = message) }
     }
   }
 

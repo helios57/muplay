@@ -22,8 +22,9 @@ fun interface AccountScopedData {
  * the previous server's sync watermark, which can make the new account's first sync decide there
  * is nothing to do. Both are about the *account*, not the phone, so both go.
  *
- * What stays is what the sign-out confirmation promises: audiobook positions (`media_progress`),
- * per-book settings and the chapter cache, which are keyed by track id and are the listener's own.
+ * What stays is what the sign-out confirmation promises: audiobook positions (`media_progress` and
+ * `bookmarks`), per-book settings and the chapter cache, which are keyed by track id and are the
+ * listener's own.
  *
  * Credentials go **first**: they are what the user was told is gone, and a failure further down
  * must not leave a password behind. Each [AccountScopedData] is cleared even if another throws.
@@ -32,15 +33,18 @@ fun interface AccountScopedData {
 class AccountReset @Inject constructor(
   private val credentialStore: CredentialStore,
   private val database: MuPlayDatabase,
+  private val syncEngine: SyncEngine,
   private val scoped: Set<@JvmSuppressWildcards AccountScopedData>,
 ) {
 
   suspend fun signOut() {
     credentialStore.clear()
-    database.withTransaction {
-      database.syncWatermarkDao().clear()
-      database.browseDao().clearMirror()
-      database.libraryDao().deleteAll()
+    syncEngine.forget {
+      database.withTransaction {
+        database.syncWatermarkDao().clear()
+        database.browseDao().clearMirror()
+        database.libraryDao().deleteAll()
+      }
     }
     for (store in scoped) {
       // Swallowed, not rethrown: sign-out runs in a fire-and-forget scope whose only job left is

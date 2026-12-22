@@ -55,4 +55,22 @@ class StartIndexTest {
     assertThat(startIndexFor(emptyList(), ResumePoint("p2", 1L, 1L))).isZero
     assertThat(startIndexFor(emptyList(), mediaId = "p2")).isZero
   }
+
+  @Test
+  fun `a file is found where the queue has it, not where the book has it`() {
+    // A track queued in front of the book. By its index in the book, "p2" is the row before.
+    assertThat(queueIndexOf(listOf("song", "p1", "p2"), currentIndex = 1, mediaId = "p2")).isEqualTo(2)
+  }
+
+  @Test
+  fun `the item being played is the one meant when a file is queued twice`() {
+    assertThat(queueIndexOf(listOf("p1", "p2", "p1"), currentIndex = 2, mediaId = "p1")).isEqualTo(2)
+    assertThat(queueIndexOf(listOf("p1", "p2", "p1"), currentIndex = 1, mediaId = "p1")).isZero
+  }
+
+  @Test
+  fun `a file that is not queued has no index, in an empty queue too`() {
+    assertThat(queueIndexOf(listOf("p1"), currentIndex = 0, mediaId = "p2")).isEqualTo(-1)
+    assertThat(queueIndexOf(emptyList(), currentIndex = 0, mediaId = "p2")).isEqualTo(-1)
+  }
 }

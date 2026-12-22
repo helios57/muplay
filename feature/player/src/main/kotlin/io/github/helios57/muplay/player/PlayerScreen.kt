@@ -3,6 +3,7 @@ package io.github.helios57.muplay.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +41,7 @@ import io.github.helios57.muplay.designsystem.component.Message
 import io.github.helios57.muplay.designsystem.theme.MuPlayIcons
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.designsystem.theme.MuPlayTimecode
+import io.github.helios57.muplay.media.Repeat
 import io.github.helios57.muplay.model.SongRating
 
 /**
@@ -92,6 +96,7 @@ fun PlayerScreen(
     onScrubFinished = viewModel::commitScrub,
     onRetry = viewModel::retry,
     onThumb = viewModel::thumb,
+    onRepeat = viewModel::cycleRepeat,
     onOpenQueue = onOpenQueue,
     castDeviceName = castDeviceName,
     castButton = castButton,
@@ -123,6 +128,7 @@ internal fun PlayerScreen(
   // Required, and for the same reason `onRetry` above is: a defaulted `{}` would ship two thumbs
   // that light nothing and save nothing, which is worse than a screen with no thumbs on it.
   onThumb: (SongRating) -> Unit,
+  onRepeat: () -> Unit,
   // Required, and for the same reason `onRetry` above is: this is the only way to the queue in the
   // whole app, and a defaulted `{}` would ship a control that looks like a way there and is not.
   onOpenQueue: () -> Unit,
@@ -140,27 +146,12 @@ internal fun PlayerScreen(
       Message(text = NOTHING_PLAYING_LABEL)
     }
 
-    is PlayerUiState.Content -> Column(
+    is PlayerUiState.Content -> BoxWithConstraints(
       modifier = modifier
         .fillMaxSize()
         .padding(horizontal = MuPlaySpacing.gutter, vertical = MuPlaySpacing.xl),
-      horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      // `weight`, so the artwork is the thing that gives when the screen is short. Everything
-      // below it has a fixed height and is the part a user must be able to reach; a square that
-      // pushed the transport row off a small phone would be the wrong trade in the one place this
-      // app cannot afford it. `aspectRatio` inside a bounded box takes the width unless the height
-      // is the tighter constraint, so the art is square either way.
-      //
-      // **`TopCenter`, not `Center`.** A weighted box that centres its child splits the leftover
-      // height into two dead bands -- measured at roughly 310px above the art and 320px below it
-      // on `muplay37` -- so the art floats in the middle of the screen and the metadata block sits
-      // as far from its own title as the art does from the status bar. Top-aligning gives the
-      // whole of that slack to one gap, above the metadata, which is the block that wants room.
-      Box(
-        modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = MuPlaySpacing.xl),
-        contentAlignment = Alignment.TopCenter,
-      ) {
+      val artwork = @Composable {
         Artwork(
           uri = uiState.playback.artworkUri,
           cacheKey = uiState.playback.mediaId,
@@ -169,143 +160,185 @@ internal fun PlayerScreen(
           modifier = Modifier.aspectRatio(1f),
         )
       }
+      val details = @Composable { details: Modifier ->
+        Column(modifier = details, horizontalAlignment = Alignment.CenterHorizontally) {
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.xs),
+          ) {
+            Text(
+              text = uiState.playback.title.orEmpty(),
+              style = MaterialTheme.typography.headlineSmall,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = TITLE_LINES,
+              overflow = TextOverflow.Ellipsis,
+              // What this screen is about, so a TalkBack user can jump straight to it with the
+              // headings navigation gesture instead of swiping through the transport row first.
+              modifier = Modifier.semantics { heading() },
+            )
+            // `onSurface` at `titleMedium`, which Type.kt sets at `FontWeight.Medium` -- weight and
+            // scale carry the second line, not colour. It was `primary` (6.28:1 on the light surface,
+            // and perfectly legible), and legibility was never the problem: teal text on a screen
+            // whose only other teal is the play button reads as a link, and nothing happens when a
+            // user taps it. `onSurface` measures 16.29:1 light and 14.44:1 dark.
+            Text(
+              text = uiState.playback.artist.orEmpty(),
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = uiState.playback.albumTitle.orEmpty(),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
 
-      Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.xs),
-      ) {
-        Text(
-          text = uiState.playback.title.orEmpty(),
-          style = MaterialTheme.typography.headlineSmall,
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = TITLE_LINES,
-          overflow = TextOverflow.Ellipsis,
-          // What this screen is about, so a TalkBack user can jump straight to it with the
-          // headings navigation gesture instead of swiping through the transport row first.
-          modifier = Modifier.semantics { heading() },
-        )
-        // `onSurface` at `titleMedium`, which Type.kt sets at `FontWeight.Medium` -- weight and
-        // scale carry the second line, not colour. It was `primary` (6.28:1 on the light surface,
-        // and perfectly legible), and legibility was never the problem: teal text on a screen
-        // whose only other teal is the play button reads as a link, and nothing happens when a
-        // user taps it. `onSurface` measures 16.29:1 light and 14.44:1 dark.
-        Text(
-          text = uiState.playback.artist.orEmpty(),
-          style = MaterialTheme.typography.titleMedium,
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = uiState.playback.albumTitle.orEmpty(),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
+          // A player that shows nothing at all while the first chunk arrives reads as frozen, and a
+          // long buffer on a slow connection is the moment a user reaches for the back button.
+          if (uiState.playback.isBuffering) {
+            StatusLine(BUFFERING_LABEL)
+          }
 
-      // A player that shows nothing at all while the first chunk arrives reads as frozen, and a
-      // long buffer on a slow connection is the moment a user reaches for the back button.
-      if (uiState.playback.isBuffering) {
-        StatusLine(BUFFERING_LABEL)
-      }
+          // Above the transport controls, and only while something is cast. A player that keeps
+          // showing a play button and says nothing about where the sound is coming from is one whose
+          // user reaches for the phone's own volume keys and hears nothing change.
+          if (castDeviceName != null) {
+            StatusLine(PLAYING_ON_PREFIX + castDeviceName)
+          }
 
-      // Above the transport controls, and only while something is cast. A player that keeps
-      // showing a play button and says nothing about where the sound is coming from is one whose
-      // user reaches for the phone's own volume keys and hears nothing change.
-      if (castDeviceName != null) {
-        StatusLine(PLAYING_ON_PREFIX + castDeviceName)
-      }
+          // **Above the transport row, and it carries its own way out.**
+          //
+          // Nothing surfaced a playback error before this. A failed track published `isPlaying = false`
+          // and nothing else, so it was indistinguishable from a pause -- and the play button a user
+          // then pressed called `play()` on a player Media3 had already moved to `STATE_IDLE`, which
+          // does nothing at all. Two silences stacked: the app did not say what happened, and the one
+          // control that looked like it should help did not work.
+          //
+          // `Message`'s `onRetry`, which until now had **no caller anywhere in the app**. This is the
+          // component's whole reason for having the parameter: an error a user can act on.
+          uiState.playback.failure?.let { failure ->
+            // No padding modifier of its own: `Message` brings 32dp above and below, which is the
+            // point of using it rather than styling a `Text` here. The artwork above is `weight(1f)`,
+            // so the height this costs comes out of the cover art and never out of the transport row --
+            // and a smaller cover while playback is broken is the right way round.
+            Message(text = failure.message(), onRetry = onRetry, retryLabel = RETRY_LABEL)
+          }
 
-      // **Above the transport row, and it carries its own way out.**
-      //
-      // Nothing surfaced a playback error before this. A failed track published `isPlaying = false`
-      // and nothing else, so it was indistinguishable from a pause -- and the play button a user
-      // then pressed called `play()` on a player Media3 had already moved to `STATE_IDLE`, which
-      // does nothing at all. Two silences stacked: the app did not say what happened, and the one
-      // control that looked like it should help did not work.
-      //
-      // `Message`'s `onRetry`, which until now had **no caller anywhere in the app**. This is the
-      // component's whole reason for having the parameter: an error a user can act on.
-      uiState.playback.failure?.let { failure ->
-        // No padding modifier of its own: `Message` brings 32dp above and below, which is the
-        // point of using it rather than styling a `Text` here. The artwork above is `weight(1f)`,
-        // so the height this costs comes out of the cover art and never out of the transport row --
-        // and a smaller cover while playback is broken is the right way round.
-        Message(text = failure.message(), onRetry = onRetry, retryLabel = RETRY_LABEL)
-      }
-
-      Slider(
-        value = uiState.displayPositionMs.toFloat(),
-        onValueChange = { onScrubTo(it.toLong()) },
-        onValueChangeFinished = onScrubFinished,
-        // A zero-width range makes Slider throw; a track whose duration is not yet known renders a
-        // full-width bar rather than crashing.
-        valueRange = 0f..uiState.playback.durationMs.coerceAtLeast(1L).toFloat(),
-        colors = SliderDefaults.colors(inactiveTrackColor = inactiveTrackColor()),
-        modifier = Modifier.fillMaxWidth().padding(top = MuPlaySpacing.md),
-      )
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Timecode(uiState.displayPositionMs)
-        Timecode(uiState.playback.durationMs)
-      }
-
-      // **A `Box`, not a `Row`.** The three transport controls centre in the full width, so
-      // play/pause lands on the same vertical axis as the artwork and the slider thumb's travel;
-      // the cast slot is pinned to the trailing edge instead of being appended to the row. The old
-      // shape put the slot *inside* an `Arrangement.Center` row, which moved every control left by
-      // half the slot's width -- about 20dp -- and only when casting was in the build, so the
-      // primary control sat on the axis in one variant and off it in the other.
-      Box(
-        modifier = Modifier.fillMaxWidth().padding(top = MuPlaySpacing.xl),
-        contentAlignment = Alignment.Center,
-      ) {
-        Row(
-          horizontalArrangement = Arrangement.Center,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          // Disabled, not hidden: a control that vanishes at the ends of a queue moves the two
-          // beside it under the user's thumb.
-          SecondaryTransport(
-            icon = MuPlayIcons.SkipPrevious,
-            label = PREVIOUS_LABEL,
-            enabled = uiState.playback.hasPrevious,
-            onClick = onPrevious,
+          Slider(
+            value = uiState.displayPositionMs.toFloat(),
+            onValueChange = { onScrubTo(it.toLong()) },
+            onValueChangeFinished = onScrubFinished,
+            // A zero-width range makes Slider throw; a track whose duration is not yet known renders a
+            // full-width bar rather than crashing.
+            valueRange = 0f..uiState.playback.durationMs.coerceAtLeast(1L).toFloat(),
+            colors = SliderDefaults.colors(inactiveTrackColor = inactiveTrackColor()),
+            modifier = Modifier.fillMaxWidth().padding(top = MuPlaySpacing.md),
           )
-          PrimaryTransport(isPlaying = uiState.playback.isPlaying, onClick = onPlayPause)
-          SecondaryTransport(
-            icon = MuPlayIcons.SkipNext,
-            label = NEXT_LABEL,
-            enabled = uiState.playback.hasNext,
-            onClick = onNext,
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Timecode(uiState.displayPositionMs)
+            Timecode(uiState.playback.durationMs)
+          }
+
+          // **A `Box`, not a `Row`.** The three transport controls centre in the full width, so
+          // play/pause lands on the same vertical axis as the artwork and the slider thumb's travel;
+          // the cast slot is pinned to the trailing edge instead of being appended to the row. The old
+          // shape put the slot *inside* an `Arrangement.Center` row, which moved every control left by
+          // half the slot's width -- about 20dp -- and only when casting was in the build, so the
+          // primary control sat on the axis in one variant and off it in the other.
+          Box(
+            modifier = Modifier.fillMaxWidth().padding(top = MuPlaySpacing.xl),
+            contentAlignment = Alignment.Center,
+          ) {
+            Row(
+              horizontalArrangement = Arrangement.Center,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              // Disabled, not hidden: a control that vanishes at the ends of a queue moves the two
+              // beside it under the user's thumb.
+              SecondaryTransport(
+                icon = MuPlayIcons.SkipPrevious,
+                label = PREVIOUS_LABEL,
+                enabled = uiState.playback.hasPrevious,
+                onClick = onPrevious,
+              )
+              PrimaryTransport(isPlaying = uiState.playback.isPlaying, onClick = onPlayPause)
+              SecondaryTransport(
+                icon = MuPlayIcons.SkipNext,
+                label = NEXT_LABEL,
+                enabled = uiState.playback.hasNext,
+                onClick = onNext,
+              )
+            }
+            // The two non-transport controls hang off the two edges, so the play button keeps the
+            // screen's one vertical axis -- see this `Box`'s own note above. Queue leads, cast
+            // trails: "what plays next" belongs beside the skip buttons it is about, and casting is
+            // about somewhere else entirely.
+            IconButton(onClick = onOpenQueue, modifier = Modifier.align(Alignment.CenterStart)) {
+              Icon(
+                imageVector = MuPlayIcons.Queue,
+                // `QUEUE_TITLE`, the heading of the screen this opens, rather than a second string
+                // saying the same thing: a control named after where it goes cannot drift from it.
+                contentDescription = QUEUE_TITLE,
+                modifier = Modifier.size(MuPlaySpacing.xl),
+              )
+            }
+            Box(modifier = Modifier.align(Alignment.CenterEnd)) { castButton() }
+          }
+
+          Box(modifier = Modifier.fillMaxWidth().padding(top = MuPlaySpacing.md)) {
+            Thumbs(
+              rating = uiState.rating,
+              failed = uiState.ratingFailed,
+              onThumb = onThumb,
+              modifier = Modifier.align(Alignment.TopCenter),
+            )
+            // Under the queue button, because it is about the queue.
+            uiState.playback.repeat?.let {
+              RepeatButton(repeat = it, onClick = onRepeat, modifier = Modifier.align(Alignment.TopStart))
+            }
+          }
         }
-        // The two non-transport controls hang off the two edges, so the play button keeps the
-        // screen's one vertical axis -- see this `Box`'s own note above. Queue leads, cast
-        // trails: "what plays next" belongs beside the skip buttons it is about, and casting is
-        // about somewhere else entirely.
-        IconButton(onClick = onOpenQueue, modifier = Modifier.align(Alignment.CenterStart)) {
-          Icon(
-            imageVector = MuPlayIcons.Queue,
-            // `QUEUE_TITLE`, the heading of the screen this opens, rather than a second string
-            // saying the same thing: a control named after where it goes cannot drift from it.
-            contentDescription = QUEUE_TITLE,
-            modifier = Modifier.size(MuPlaySpacing.xl),
-          )
-        }
-        Box(modifier = Modifier.align(Alignment.CenterEnd)) { castButton() }
       }
 
-      Thumbs(
-        rating = uiState.rating,
-        failed = uiState.ratingFailed,
-        onThumb = onThumb,
-        modifier = Modifier.padding(top = MuPlaySpacing.md),
-      )
+      if (maxWidth > maxHeight) {
+        // A phone on its side is about 360dp high, and the controls alone want more than that:
+        // under the artwork, play and everything below it was off the screen. Beside it they have
+        // the whole height, and scroll where even that is too little.
+        Row(horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.xl)) {
+          Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            artwork()
+          }
+          details(Modifier.weight(1f).verticalScroll(rememberScrollState()))
+        }
+      } else {
+        Column {
+          // `weight`, so the artwork is the thing that gives when the screen is short. Everything
+          // below it has a fixed height and is the part a user must be able to reach; a square that
+          // pushed the transport row off a small phone would be the wrong trade in the one place this
+          // app cannot afford it. `aspectRatio` inside a bounded box takes the width unless the height
+          // is the tighter constraint, so the art is square either way.
+          //
+          // **`TopCenter`, not `Center`.** A weighted box that centres its child splits the leftover
+          // height into two dead bands -- measured at roughly 310px above the art and 320px below it
+          // on `muplay37` -- so the art floats in the middle of the screen and the metadata block sits
+          // as far from its own title as the art does from the status bar. Top-aligning gives the
+          // whole of that slack to one gap, above the metadata, which is the block that wants room.
+          Box(
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = MuPlaySpacing.xl),
+            contentAlignment = Alignment.TopCenter,
+          ) {
+            artwork()
+          }
+          details(Modifier.fillMaxWidth())
+        }
+      }
     }
   }
 }
@@ -345,6 +378,31 @@ private fun Thumbs(
     }
     if (failed) StatusLine(text = RATING_FAILED_LABEL)
   }
+}
+
+/** Lit while anything repeats, and named by what it does now: see [Thumb] on why. */
+@Composable
+private fun RepeatButton(repeat: Repeat, onClick: () -> Unit, modifier: Modifier = Modifier) {
+  IconButton(
+    onClick = onClick,
+    modifier = modifier.size(MuPlaySpacing.minTouchTarget),
+    colors = IconButtonDefaults.iconButtonColors(
+      contentColor =
+        if (repeat == Repeat.OFF) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+    ),
+  ) {
+    Icon(
+      imageVector = if (repeat == Repeat.ONE) MuPlayIcons.RepeatOne else MuPlayIcons.Repeat,
+      contentDescription = repeatLabel(repeat),
+      modifier = Modifier.size(SECONDARY_GLYPH_DP.dp),
+    )
+  }
+}
+
+internal fun repeatLabel(repeat: Repeat): String = when (repeat) {
+  Repeat.OFF -> "Repeat, off"
+  Repeat.ALL -> "Repeat, the whole queue"
+  Repeat.ONE -> "Repeat, this track"
 }
 
 /**

@@ -46,11 +46,21 @@ sealed interface CastSessionState {
   /** Nothing is cast. Also where a released session ends up. */
   data object Idle : CastSessionState
 
+  /**
+   * A speaker has the session.
+   *
+   * [udn] beside the name, because two speakers can share one: a room with a pair in it does.
+   */
+  sealed interface Connected : CastSessionState {
+    val deviceName: String
+    val udn: String
+  }
+
   /** Told to play, but the renderer has not yet reported that it is. */
-  data class Connecting(val deviceName: String) : CastSessionState
+  data class Connecting(override val deviceName: String, override val udn: String) : Connected
 
   /** The renderer itself reported `PLAYING`. Not "we sent Play and it returned 200". */
-  data class Playing(val deviceName: String) : CastSessionState
+  data class Playing(override val deviceName: String, override val udn: String) : Connected
 
   /** The session ended because something refused. [reason] is user-facing and URL-free. */
   data class Failed(val deviceName: String, val reason: String) : CastSessionState

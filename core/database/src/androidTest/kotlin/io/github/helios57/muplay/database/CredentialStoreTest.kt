@@ -165,6 +165,28 @@ class CredentialStoreTest {
   }
 
   @Test
+  fun thePasswordIsOpenedOnceForAsLongAsItIsTheOneStored() = runTest {
+    // Every cover that scrolls in asks for it, and each opening is a call into the Keystore's own
+    // process. With the key taken away, only a password that was kept can be answered.
+    val alice = SubsonicCredentials("https://music.example", "alice", "sesame")
+    store.save(alice)
+    assertThat(store.load()).isEqualTo(alice)
+    KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+      .deleteEntry("io.github.helios57.muplay.credentials")
+
+    assertThat(store.load()).isEqualTo(alice)
+
+    // Kept with what it belongs to: another server or another user is another question.
+    dataStore.edit { it[stringPreferencesKey("server_username")] = "bob" }
+    assertThat(store.load()).isNull()
+    dataStore.edit {
+      it[stringPreferencesKey("server_username")] = "alice"
+      it[stringPreferencesKey("server_base_url")] = "https://other.example"
+    }
+    assertThat(store.load()).isNull()
+  }
+
+  @Test
   fun anUnopenableBlobReadsAsNothingStored() = runTest {
     store.save(SubsonicCredentials("https://music.example", "alice", "sesame"))
 

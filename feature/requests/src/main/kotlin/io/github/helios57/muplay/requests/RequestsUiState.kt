@@ -30,6 +30,10 @@ sealed interface RequestsUiState {
     val results: List<RequestCandidate>,
     /** A sentence, or `null`. Never an exception and never a service name on its own. */
     val error: String?,
+    /** The [requestId]s of what is being asked for right now, which takes a few seconds. */
+    val asking: Set<String>,
+    /** Why a service said no, by [requestId]: shown with the row that was tapped. */
+    val refusals: Map<String, String>,
   ) : RequestsUiState
 }
 
@@ -42,8 +46,10 @@ sealed interface RequestsUiState {
  * live, so the row corrects itself the moment the request is recorded.
  */
 fun RequestsUiState.Ready.hasRequested(candidate: RequestCandidate): Boolean =
-  candidate.alreadyAdded ||
-    requests.any { it.id == MediaRequest.idFor(candidate.service, candidate.externalId) }
+  candidate.alreadyAdded || requests.any { it.id == candidate.requestId }
+
+/** The id a request for this has, or would have. */
+internal val RequestCandidate.requestId: String get() = MediaRequest.idFor(service, externalId)
 
 /**
  * The state, from the four things that decide it.
@@ -73,8 +79,11 @@ internal fun requestsUiState(
       requests = requests,
       query = search.query,
       searching = search.searching,
-      results = search.results,
-      error = search.error,
+      // A service can be forgotten while its results are listed, and could only refuse them now.
+      results = search.results.filter { it.service in services },
+      error = search.error ?: search.refreshError,
+      asking = search.asking,
+      refusals = search.refusals,
     )
   }
 
@@ -90,6 +99,10 @@ internal data class RequestSearchState(
   val searching: Boolean = false,
   val results: List<RequestCandidate> = emptyList(),
   val error: String? = null,
+  /** Apart from [error], so that coming back to the screen does not take a search's error away. */
+  val refreshError: String? = null,
+  val asking: Set<String> = emptySet(),
+  val refusals: Map<String, String> = emptyMap(),
 )
 
 /**

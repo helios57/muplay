@@ -55,6 +55,13 @@ object BrowseText {
     else -> "$count albums"
   }
 
+  /** "no songs", "1 song", "24 songs". */
+  fun songCountLabel(count: Int): String = when (count) {
+    0 -> "no songs"
+    1 -> "1 song"
+    else -> "$count songs"
+  }
+
   /** "Part 2 of 3", from a zero-based [index]. */
   fun partLabel(index: Int, total: Int): String = "Part ${index + 1} of $total"
 }

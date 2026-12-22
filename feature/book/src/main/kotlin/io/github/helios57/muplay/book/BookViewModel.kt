@@ -3,15 +3,18 @@ package io.github.helios57.muplay.book
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.helios57.muplay.database.AudiobookRepository
+import io.github.helios57.muplay.database.BookmarkRepository
+import io.github.helios57.muplay.database.BookmarkStore
 import io.github.helios57.muplay.database.BrowseRepository
 import io.github.helios57.muplay.media.BookChapter
-import io.github.helios57.muplay.media.PlaybackConnection
 import io.github.helios57.muplay.model.BookSettings
 import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.Bookmark
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,6 +34,8 @@ import kotlinx.coroutines.launch
  * layer from where it is applied" defect this project records by name.
  */
 interface BookSource {
+
+  val bookmarks: BookmarkStore
 
   fun bookshelf(): Flow<List<BookSummary>>
 
@@ -56,8 +61,11 @@ interface BookSource {
 
   suspend fun markUnfinished(bookId: String)
 
-  /** A seek inside the loaded queue: which item, and how far into it. */
-  suspend fun seekTo(itemIndex: Int, positionMs: Long)
+  /** Forgets the place in the book without playing anything. */
+  suspend fun markNotStarted(bookId: String)
+
+  /** A seek inside the loaded queue: which file, and how far into it. */
+  suspend fun seekTo(mediaId: String, positionMs: Long)
 
   suspend fun setSpeed(bookId: String, speed: Float)
 
@@ -67,7 +75,7 @@ interface BookSource {
 }
 
 /**
- * One book: what it is, how far through it the listener is, its chapters, and the four things
+ * One book: what it is, how far through it the listener is, its chapters, its bookmarks, and what
  * they can do to it.
  *
  * **[load] takes the book id rather than this class reading a `SavedStateHandle`**, which is what
@@ -87,9 +95,11 @@ class BookViewModel(private val source: BookSource) : ViewModel() {
     browseRepository: BrowseRepository,
     timelineReader: BookTimelineReader,
     launcher: BookPlaybackLauncher,
-    playbackConnection: PlaybackConnection,
+    bookmarkRepository: BookmarkRepository,
   ) : this(
     object : BookSource {
+      override val bookmarks: BookmarkStore = bookmarkRepository
+
       override fun bookshelf(): Flow<List<BookSummary>> = audiobookRepository.bookshelf()
 
       override fun observeSettings(bookId: String): Flow<BookSettings> =
@@ -108,14 +118,15 @@ class BookViewModel(private val source: BookSource) : ViewModel() {
       override suspend fun playFile(bookId: String, mediaId: String) =
         launcher.playFile(bookId, mediaId)
 
-      override suspend fun markFinished(bookId: String) = audiobookRepository.markFinished(bookId)
+      // Through the launcher and not the repository: the book may be the one playing.
+      override suspend fun markFinished(bookId: String) = launcher.markFinished(bookId)
 
-      override suspend fun markUnfinished(bookId: String) =
-        audiobookRepository.markUnfinished(bookId)
+      override suspend fun markUnfinished(bookId: String) = launcher.markUnfinished(bookId)
 
-      override suspend fun seekTo(itemIndex: Int, positionMs: Long) {
-        playbackConnection.controller().seekTo(itemIndex, positionMs)
-      }
+      override suspend fun markNotStarted(bookId: String) = launcher.markNotStarted(bookId)
+
+      override suspend fun seekTo(mediaId: String, positionMs: Long) =
+        launcher.seekTo(mediaId, positionMs)
 
       override suspend fun setSpeed(bookId: String, speed: Float) =
         audiobookRepository.setSpeed(bookId, speed)
@@ -130,6 +141,10 @@ class BookViewModel(private val source: BookSource) : ViewModel() {
 
   private val bookId = MutableStateFlow<String?>(null)
   private val chapters = MutableStateFlow<BookUiState.Chapters>(BookUiState.Chapters.Reading)
+  private val bookmarks = BookmarkEditor(source.bookmarks, viewModelScope)
+
+  /** The chapter read in flight. */
+  private var reading: Job? = null
 
   /**
    * `flatMapLatest` over the id, for the reason `AlbumViewModel`'s own comment gives: this app
@@ -142,8 +157,13 @@ class BookViewModel(private val source: BookSource) : ViewModel() {
     if (id == null) {
       flowOf(BookUiState.Loading)
     } else {
-      combine(source.bookshelf(), chapters, source.observeSettings(id)) { books, timeline, settings ->
-        bookUiState(books, id, timeline, settings)
+      combine(
+        source.bookshelf(),
+        chapters,
+        source.observeSettings(id),
+        bookmarks.edits,
+      ) { books, timeline, settings, marks ->
+        bookUiState(books, id, timeline, settings, marks)
       }
     }
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), BookUiState.Loading)
@@ -163,8 +183,21 @@ class BookViewModel(private val source: BookSource) : ViewModel() {
   fun load(bookId: String) {
     if (this.bookId.value == bookId) return
     chapters.value = BookUiState.Chapters.Reading
+    bookmarks.show(bookId)
     this.bookId.value = bookId
-    viewModelScope.launch { chapters.value = readChapters(bookId) }
+    read(bookId, retry = false)
+  }
+
+  /**
+   * One read at a time, and the last one asked for wins.
+   *
+   * This view model outlives its screen, so a slow read for the book just left used to finish after
+   * the quick one for the book just opened, and put its chapters under the other book's cover.
+   */
+  private fun read(bookId: String, retry: Boolean) {
+    reading?.cancel()
+    chapters.value = BookUiState.Chapters.Reading
+    reading = viewModelScope.launch { chapters.value = readChapters(bookId, retry) }
   }
 
   /**
@@ -181,10 +214,7 @@ class BookViewModel(private val source: BookSource) : ViewModel() {
    * Routed through [onBook] rather than reading `bookId` itself, so a tap that arrives with no
    * book loaded is the same no-op every other action here is, through the same one guard.
    */
-  fun retryChapters() = onBook { id ->
-    chapters.value = BookUiState.Chapters.Reading
-    chapters.value = readChapters(id, retry = true)
-  }
+  fun retryChapters() = onBook { id -> read(id, retry = true) }
 
   /**
    * The chapter read, and the `catch` that stops it killing the app.
@@ -199,7 +229,7 @@ class BookViewModel(private val source: BookSource) : ViewModel() {
    * reason: a cancelled `viewModelScope` is a screen going away, not a failed read, and swallowing
    * it would publish [BookUiState.Chapters.Unavailable] into a state nobody is looking at.
    */
-  private suspend fun readChapters(bookId: String, retry: Boolean = false): BookUiState.Chapters =
+  private suspend fun readChapters(bookId: String, retry: Boolean): BookUiState.Chapters =
     try {
       val timeline = if (retry) source.retryTimeline(bookId) else source.timeline(bookId)
       BookUiState.Chapters.Ready(timeline)
@@ -221,21 +251,31 @@ class BookViewModel(private val source: BookSource) : ViewModel() {
    * id**, so the queue never changes and the seek is the entire operation -- without it, tapping
    * chapter 12 resumes wherever the listener last stopped.
    */
-  fun playChapter(chapter: BookChapter) = onBook { id ->
-    source.playFile(id, chapter.mediaId)
-    source.seekTo(chapter.itemIndex, chapter.startInItemMs)
+  fun playChapter(chapter: BookChapter) = playFrom(chapter.mediaId, chapter.startInItemMs)
+
+  fun playBookmark(bookmark: Bookmark) = playFrom(bookmark.mediaId, bookmark.positionMs)
+
+  private fun playFrom(mediaId: String, positionMs: Long) = onBook { id ->
+    source.playFile(id, mediaId)
+    source.seekTo(mediaId, positionMs)
   }
+
+  fun deleteBookmark(bookmark: Bookmark) = bookmarks.delete(bookmark)
+
+  fun undoDeleteBookmark() = bookmarks.undoDelete()
+
+  /** By hand, from the book screen: a book finished elsewhere, or one the listener gave up on. */
+  fun setFinished(finished: Boolean) = onBook {
+    if (finished) source.markFinished(it) else source.markUnfinished(it)
+  }
+
+  fun markNotStarted() = onBook { source.markNotStarted(it) }
 
   /**
    * The speed is written to the **book's row** here, not to the player, because this screen can be
    * open with nothing playing. `BookPlayerViewModel.setSpeed` is the other direction and sets the
    * player, which `BookSpeedController` then persists; the two meet at the same row.
    */
-  /** By hand, from the book screen: a book finished elsewhere, or one the listener gave up on. */
-  fun setFinished(finished: Boolean) = onBook {
-    if (finished) source.markFinished(it) else source.markUnfinished(it)
-  }
-
   fun setSpeed(speed: Float) = onBook { source.setSpeed(it, speed) }
 
   fun setSkipSilence(enabled: Boolean) = onBook { source.setSkipSilence(it, enabled) }

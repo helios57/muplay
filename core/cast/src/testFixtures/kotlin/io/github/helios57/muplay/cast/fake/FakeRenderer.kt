@@ -225,6 +225,8 @@ class FakeRenderer(
      * knob the arm that keeps the last known value is unreachable from any test.
      */
     val reportsPosition: Boolean = true,
+    /** `RelTime` is `0:00:00` however long the track has been playing. The state is still true. */
+    val positionStuckAtZero: Boolean = false,
     /**
      * What `CurrentTransportState` answers, when that is to be something other than the truth.
      *
@@ -235,7 +237,30 @@ class FakeRenderer(
      * fake can produce one.
      */
     val transportStateOverride: String? = null,
+    /** Sonos: the name the user gave the speaker. `friendlyName` is then the IP and the model. */
+    val roomName: String? = null,
   )
+
+  /**
+   * What `GetTransportInfo` and `GetPositionInfo` answer once a track has played to its end.
+   *
+   * The first is the only one this fake used to be able to do, and it is the *rare* one: a client
+   * that decides "finished" from the position it reads **after** the stop works against it and
+   * plays exactly one song against the other three.
+   */
+  enum class EndOfTrack {
+    /** `STOPPED`, position left at the end. */
+    HOLDS_POSITION,
+
+    /** `STOPPED`, `RelTime` back at `0:00:00`, the length still there. Sonos and gmediarender. */
+    REWINDS,
+
+    /** `NO_MEDIA_PRESENT`, everything zero. */
+    FORGETS_TRACK,
+
+    /** `STOPPED`, and `GetPositionInfo` answers a fault because nothing is playing. */
+    REFUSES_POSITION,
+  }
 
   // `getByName("127.0.0.1")`, **not** `getLoopbackAddress()`, and the difference is only visible off
   // the JVM. Every URL this fake advertises hardcodes `127.0.0.1` (see [descriptionUrl] below), and
@@ -262,6 +287,26 @@ class FakeRenderer(
   /** How many more control requests [faultNextControlRequests] still owes a fault, and which. */
   private val faultsRemaining = AtomicInteger(0)
   @Volatile private var faultCode: Int = UpnpError.ACTION_FAILED
+
+  /** Set by [finishTrack]; cleared by the next `SetAVTransportURI`. */
+  @Volatile private var refusesPosition: Boolean = false
+
+  /** See [swallowNextPlay]. */
+  @Volatile private var playsToSwallow: Int = 0
+  @Volatile private var nextIsUndecodable: Boolean = false
+  @Volatile private var undecodable: Boolean = false
+
+  /** How many more requests for [refusedAction] still get [refusedCode]. See [refuseNext]. */
+  private val refusalsRemaining = AtomicInteger(0)
+  @Volatile private var refusedAction: String? = null
+  @Volatile private var refusedCode: Int = UpnpError.ACTION_FAILED
+
+  /** See [loseNext]. */
+  @Volatile private var lostAction: String? = null
+
+  /** See [delayNext]. */
+  @Volatile private var delayedAction: String? = null
+  @Volatile private var delayMs: Long = 0L
 
   @Volatile private var currentUri: String? = null
   @Volatile private var currentMetadata: String = ""
@@ -367,7 +412,80 @@ class FakeRenderer(
     positionMs += millis
   }
 
+  /** Plays the current track to its end, then does what [ending] says such a renderer does. */
+  fun finishTrack(ending: EndOfTrack) {
+    positionMs = durationMs
+    when (ending) {
+      EndOfTrack.HOLDS_POSITION -> transportState = "STOPPED"
+      EndOfTrack.REWINDS -> {
+        positionMs = 0L
+        transportState = "STOPPED"
+      }
+      EndOfTrack.FORGETS_TRACK -> {
+        positionMs = 0L
+        durationMs = 0L
+        transportState = "NO_MEDIA_PRESENT"
+      }
+      EndOfTrack.REFUSES_POSITION -> {
+        refusesPosition = true
+        transportState = "STOPPED"
+      }
+    }
+  }
+
+  /** The renderer moves itself to [state], as if somebody had used its own buttons. */
+  fun transitionTo(state: String) {
+    transportState = state
+  }
+
+  /** The next `Play` is answered `200` and starts nothing, as a renderer still loading may do. */
+  fun swallowNextPlay() {
+    playsToSwallow = 1
+  }
+
+  /** Every `Play` from here on is answered `200` and starts nothing. */
+  fun swallowEveryPlay() {
+    playsToSwallow = Int.MAX_VALUE
+  }
+
+  /** The next track is accepted and then not played: `ERROR_OCCURRED`, until it is given another. */
+  fun failToDecodeNextTrack() {
+    nextIsUndecodable = true
+  }
+
+  /** Back to the start without having been asked: a renderer that took a `Seek` and forgot it. */
+  fun rewind() {
+    positionMs = 0L
+  }
+
+  /** The next [count] requests for [action] are answered with [errorCode]; everything else works. */
+  fun refuseNext(action: String, count: Int, errorCode: Int) {
+    refusedAction = action
+    refusedCode = errorCode
+    refusalsRemaining.set(count)
+  }
+
+  /**
+   * The next request for [action] is hung up on and has no effect. [disappearFor] loses whichever
+   * request comes next, and next to a client that polls that is anybody's guess.
+   */
+  fun loseNext(action: String) {
+    lostAction = action
+  }
+
+  /** The next request for [action] takes effect, and is answered, [millis] after it arrives. */
+  fun delayNext(action: String, millis: Long) {
+    delayMs = millis
+    delayedAction = action
+  }
+
+  /** Whether the request [loseNext] waits for has come. */
+  val hasLostRequest: Boolean get() = lostAction == null
+
   fun currentTransportState(): String = transportState
+
+  /** The DIDL document of the track it holds, which is the one `Play` starts. */
+  fun currentTrackMetadata(): String = currentMetadata
 
   override fun close() = server.close()
 
@@ -384,6 +502,11 @@ class FakeRenderer(
     // anything parsed them.
     val headBytes = input.takeRecording()
     val body = head.headers.contentLength()?.let { input.readNBytes(it.toInt()) } ?: ByteArray(0)
+
+    if (lostAction != null && RecordedSoap(headBytes, body).action == lostAction) {
+      lostAction = null
+      return
+    }
 
     val response = when {
       head.target.endsWith("device_description.xml") ->
@@ -436,6 +559,13 @@ class FakeRenderer(
       return fault(UpnpError.INVALID_ACTION)
     }
     val action = raw.trim('"').substringAfterLast('#')
+    if (action == refusedAction && refusalsRemaining.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) {
+      return fault(refusedCode)
+    }
+    if (action == delayedAction) {
+      delayedAction = null
+      Thread.sleep(delayMs)
+    }
     // Strictness 2: the body is XML, and a device reads it with a parser.
     //
     // A lenient renderer is one that acts on whatever it managed to salvage, which for a body that
@@ -484,6 +614,9 @@ class FakeRenderer(
         if (declaredMime != null && declaredMime in strictness.rejectedMimeTypes) {
           return fault(UpnpError.ILLEGAL_MIME_TYPE)
         }
+        refusesPosition = false
+        undecodable = nextIsUndecodable
+        nextIsUndecodable = false
         currentUri = uri
         currentMetadata = metadata
         durationMs = UpnpTime.parseClock(
@@ -514,7 +647,11 @@ class FakeRenderer(
         val speed = arguments.firstOrNull { it.first == "Speed" }?.second
         if (speed == null) return fault(UpnpError.INVALID_ARGS)
         if (speed != "1") return fault(UpnpError.PLAY_SPEED_NOT_SUPPORTED)
-        transportState = "PLAYING"
+        when {
+          undecodable -> Unit
+          playsToSwallow > 0 -> playsToSwallow -= 1
+          else -> transportState = "PLAYING"
+        }
         if (fetchesMedia) fetchMedia(uri)
         ok("text/xml", responseEnvelope("Play", emptyList()))
       }
@@ -550,13 +687,13 @@ class FakeRenderer(
           "GetTransportInfo",
           listOf(
             "CurrentTransportState" to (identity.transportStateOverride ?: transportState),
-            "CurrentTransportStatus" to identity.transportStatus,
+            "CurrentTransportStatus" to if (undecodable) "ERROR_OCCURRED" else identity.transportStatus,
             "CurrentSpeed" to "1",
           ),
         ),
       )
 
-      "GetPositionInfo" -> ok(
+      "GetPositionInfo" -> if (refusesPosition) fault(UpnpError.TRANSITION_NOT_AVAILABLE) else ok(
         "text/xml",
         responseEnvelope(
           "GetPositionInfo",
@@ -565,7 +702,11 @@ class FakeRenderer(
             "TrackDuration" to if (identity.reportsPosition) UpnpTime.formatClock(durationMs) else UpnpTime.NOT_IMPLEMENTED,
             "TrackMetaData" to currentMetadata,
             "TrackURI" to (identity.followingCoordinator ?: currentUri.orEmpty()),
-            "RelTime" to if (identity.reportsPosition) UpnpTime.formatClock(positionMs) else UpnpTime.NOT_IMPLEMENTED,
+            "RelTime" to when {
+              !identity.reportsPosition -> UpnpTime.NOT_IMPLEMENTED
+              identity.positionStuckAtZero -> UpnpTime.formatClock(0L)
+              else -> UpnpTime.formatClock(positionMs)
+            },
             "AbsTime" to UpnpTime.NOT_IMPLEMENTED,
             "RelCount" to "2147483647",
             "AbsCount" to "2147483647",
@@ -669,6 +810,7 @@ class FakeRenderer(
         "<friendlyName>${identity.friendlyName}</friendlyName>" +
         "<manufacturer>${identity.manufacturer}</manufacturer>" +
         "<modelName>${identity.modelName}</modelName>" +
+        identity.roomName?.let { "<roomName>$it</roomName>" }.orEmpty() +
         "<UDN>${identity.udn}</UDN>" +
         "<serviceList><service>" +
         "<serviceType>urn:schemas-upnp-org:service:ZoneGroupTopology:1</serviceType>" +

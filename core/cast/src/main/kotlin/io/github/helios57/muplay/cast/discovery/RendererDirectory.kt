@@ -3,10 +3,21 @@ package io.github.helios57.muplay.cast.discovery
 import io.github.helios57.muplay.cast.net.LocalNetworkOnly
 import io.github.helios57.muplay.model.RememberedRenderer
 import io.github.helios57.muplay.model.RememberedRenderers
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What one discovery pass found, and what it looked for and could not find. */
@@ -56,51 +67,78 @@ class RendererDirectory(
   private val listenWindowMs: Long = DEFAULT_LISTEN_WINDOW_MS,
 ) {
 
-  suspend fun discover(mxSeconds: Int? = SsdpSearch.DEFAULT_MX_SECONDS): DiscoveryResult {
-    val announcements = destinations().flatMap { destination ->
-      transport.search(destination, SEARCH_TARGETS, mxSeconds, listenWindowMs)
+  /**
+   * How many descriptions are fetched at once.
+   *
+   * Whoever is on this network decides how many devices announce themselves, and the threads these
+   * fetches block are the ones the rest of the app reads its files with.
+   */
+  private val fetching = Dispatchers.IO.limitedParallelism(FETCHES_AT_ONCE)
+
+  /**
+   * One discovery pass, reported as it goes. The **last** result is the complete one, and the only
+   * one that says who is [DiscoveryResult.unreachable].
+   *
+   * Everything here waits for a network, so nothing here waits for anything else. The speakers in
+   * the house are nearly always speakers this app has met, and those answer a direct fetch at once:
+   * they are reported then, not when the listen window closes. One of them being switched off costs
+   * a connect timeout and a listen window of its own, which used to be paid per speaker, in a row,
+   * before the first name appeared.
+   */
+  fun discover(mxSeconds: Int? = SsdpSearch.DEFAULT_MX_SECONDS): Flow<DiscoveryResult> = channelFlow {
+    val answering = MutableStateFlow(emptyMap<String, CastDevice>())
+    val progress = answering
+      .onEach { if (it.isNotEmpty()) send(DiscoveryResult(inOrder(it), emptyList())) }
+      .launchIn(this)
+    val searches = destinations().map { destination ->
+      async { search(destination, mxSeconds) }
+    }
+    val known = remembered.load()
+    val recoveries = known.map { candidate ->
+      candidate.udn to launch {
+        val device = recover(candidate) ?: return@launch
+        // What was announced a moment ago is newer than what was remembered, so it is not replaced.
+        answering.update { if (device.udn in it) it else it + (device.udn to device) }
+      }
     }
 
-    // Deduplicate on the UDN, keeping the FIRST announcement for each: one device answers once per
-    // matching search target, so a Sonos answers twice with two `ST` values and one `LOCATION`.
-    // `distinct()` over `SsdpResponse` itself would keep both, and the picker would show "Küche"
-    // twice.
-    val found = announcements
-      .distinctBy { it.udn }
-      // The `takeIf` is a trust check, not a tidy-up. Without it, identity comes from the
-      // DESCRIPTION DOCUMENT while deduplication came from the ANNOUNCEMENT, so a device may
-      // announce one UDN and describe another -- and since `remember()` below persists what
-      // `found` says, an impostor announcing junk and describing `uuid:REAL-SONOS` writes
-      // `{udn: REAL_SONOS, descriptionUrl: attacker}` into the store. That entry then survives the
-      // attacker leaving the network and is preferred by `recover()` on every later open. A
-      // transient impostor becomes a permanent one.
-      //
-      // Both other layers already do exactly this -- `recover()` compares against the remembered
-      // UDN before returning, and `unicastSearch` ends in the same `takeIf` -- and their comments
-      // give the same reason. This path was the one that did not.
-      //
-      // It does not fix M4: an impostor that copies the real UDN into both the announcement and
-      // the description still passes here, because nothing in unauthenticated SSDP can tell the
-      // two apart on a first encounter. What it fixes is the *persistence*, which is strictly
-      // worse than M4 and was unmitigated.
-      .mapNotNull { announcement -> describe(announcement.location)?.takeIf { it.udn == announcement.udn } }
-
-    val seen = found.map { it.udn }.toSet()
-    val stale = remembered.load().filterNot { it.udn in seen }
-    val recovered = ArrayList<CastDevice>()
-    val unreachable = ArrayList<RememberedRenderer>()
-
-    stale.forEach { candidate ->
-      val device = recover(candidate)
-      if (device != null) recovered += device else unreachable += candidate
+    // One device answers once per matching search target, and may answer for each of its parts: a
+    // Sonos announces itself and the renderer inside it, all with one `LOCATION`. It may also have
+    // several: a NAS has one for each network it is in, and not all of them are the phone's.
+    //
+    // The UDN in the description must be one that was announced. Identity comes from the
+    // DESCRIPTION, and `remember()` below persists it: without this check a device announcing junk
+    // and describing `uuid:REAL-SONOS` would write its own address into the store under that name,
+    // to be preferred by `recover()` long after it has left the network. It does not stop an
+    // impostor that copies the real UDN into both halves; nothing in unauthenticated SSDP can.
+    val found = searches.awaitAll().flatten()
+      .groupBy({ it.location }, { it.udn })
+      .map { (location, announced) ->
+        async {
+          val met = answering.value.values.firstOrNull { it.descriptionUrl == location && it.udn in announced }
+          val device = met ?: describe(location)?.takeIf { it.isAnyOf(announced) }?.device ?: return@async null
+          val itself = device.udn in announced
+          // Listed now: an address that does not answer takes a connect timeout to say so.
+          if (itself) answering.update { if (device.udn in it) it else it + (device.udn to device) }
+          device to itself
+        }
+      }
+      .awaitAll().filterNotNull()
+    // A device that answered for itself outranks one that only says it contains what answered, and
+    // of two addresses the one announced first is taken.
+    val (themselves, containers) = found.partition { (_, itself) -> itself }
+    answering.update { met ->
+      containers.associate { (device) -> device.udn to device } + met +
+        themselves.asReversed().associate { (device) -> device.udn to device }
     }
 
-    // Sorted here and nowhere else. Arrival order is a property of the network, and a picker whose
-    // entries move between openings is one a user cannot build a habit with. Case-insensitive by
-    // name, then by UDN so two identically-named speakers have a stable order rather than an
-    // arbitrary one.
-    val devices = (found + recovered).sortedWith(BY_NAME_THEN_UDN)
-    val stillMissing = unreachable.sortedWith(compareBy({ it.friendlyName.lowercase() }, { it.udn }))
+    recoveries.forEach { (udn, recovery) ->
+      if (udn in answering.value) recovery.cancel() else recovery.join()
+    }
+    progress.cancelAndJoin()
+    val devices = inOrder(answering.value)
+    val stillMissing = known.filterNot { it.udn in answering.value }
+      .sortedWith(compareBy({ it.friendlyName.lowercase() }, { it.udn }))
 
     // The devices that answered, **then** the ones that did not -- not the answering ones alone.
     // Writing only `devices` here would forget a speaker the moment one discovery pass failed to
@@ -109,8 +147,25 @@ class RendererDirectory(
     // because the store is bounded ([RememberedRenderers.MAX_REMEMBERED]) and truncates from the
     // end, so a device that is on the air outranks one that is not.
     remembered.remember(devices.map { it.remembered() } + stillMissing)
-    return DiscoveryResult(devices, stillMissing)
+    send(DiscoveryResult(devices, stillMissing))
   }
+
+  /**
+   * Sorted here and nowhere else. Arrival order is a property of the network, and a picker whose
+   * entries move between openings is one a user cannot build a habit with. Case-insensitive by
+   * name, then by UDN so two identically-named speakers have a stable order rather than an
+   * arbitrary one.
+   */
+  private fun inOrder(devices: Map<String, CastDevice>): List<CastDevice> =
+    devices.values.sortedWith(BY_NAME_THEN_UDN)
+
+  /** A socket the system will not open -- no network, or a VPN that forbids it -- found nothing. */
+  private suspend fun search(destination: InetSocketAddress, mxSeconds: Int?): List<SsdpResponse> =
+    try {
+      transport.search(destination, SEARCH_TARGETS, mxSeconds, listenWindowMs)
+    } catch (unusable: IOException) {
+      emptyList()
+    }
 
   /** Layer 2, then layer 3. */
   private suspend fun recover(candidate: RememberedRenderer): CastDevice? {
@@ -118,7 +173,7 @@ class RendererDirectory(
     // The UDN check is what makes this a recovery rather than a guess: a DHCP lease that moved to
     // a different device answers this URL perfectly well, and casting to it would send someone
     // else's speaker a track.
-    describe(stored)?.let { if (it.udn == candidate.udn) return it }
+    describe(stored)?.device?.let { if (it.udn == candidate.udn) return it }
     return unicastSearch(stored, candidate)
   }
 
@@ -128,6 +183,9 @@ class RendererDirectory(
    *
    * Sent with no `MX`, per UPnP Device Architecture 1.1 section 1.3.3 -- there is one recipient,
    * so there is nothing to spread replies over.
+   *
+   * What answers may be the renderer inside the device, under a UDN of its own, so the replies are
+   * followed whatever they name. The description says whose they are.
    */
   private suspend fun unicastSearch(stored: URI, candidate: RememberedRenderer): CastDevice? {
     val host = stored.host ?: return null
@@ -137,19 +195,29 @@ class RendererDirectory(
     // freshly announced one; without this, a poisoned store is a datagram to the internet.
     if (!LocalNetworkOnly.isLocal(address)) return null
 
-    val fresh = transport
-      .search(InetSocketAddress(address, SsdpSearch.PORT), SEARCH_TARGETS, null, listenWindowMs)
-      .firstOrNull { it.udn == candidate.udn }
-      ?: return null
-    return describe(fresh.location)?.takeIf { it.udn == candidate.udn }
+    return search(InetSocketAddress(address, SsdpSearch.PORT), mxSeconds = null)
+      .sortedByDescending { it.udn == candidate.udn }
+      .map { it.location }
+      .distinct()
+      .take(MAX_UNICAST_REPLIES)
+      .firstNotNullOfOrNull { location ->
+        describe(location)?.device?.takeIf { it.udn == candidate.udn }
+      }
   }
 
-  private suspend fun describe(location: URI): CastDevice? {
+  /** A castable device, and every UDN in the description it came from. */
+  private class Described(val device: CastDevice, private val udns: Set<String>) {
+    fun isAnyOf(announced: List<String>): Boolean = announced.any { it in udns }
+  }
+
+  private suspend fun describe(location: URI): Described? {
     // Per-device `runCatching`, deliberately, and not one around the whole loop: one dead or
     // malformed device on the network must not empty the picker of the working ones.
-    val xml = withContext(Dispatchers.IO) { runCatching { http(location) }.getOrNull() } ?: return null
+    val xml = withContext(fetching) { runCatching { http(location) }.getOrNull() } ?: return null
     val root = runCatching { DeviceDescription.parse(xml, location) }.getOrNull() ?: return null
-    return CastDevice.from(root, location)
+    return CastDevice.from(root, location)?.let { device ->
+      Described(device, root.flatten().map { it.udn }.toSet())
+    }
   }
 
   companion object {
@@ -163,6 +231,11 @@ class RendererDirectory(
 
     /** `MX` is 2 s, so 3 s covers the slowest conformant reply plus the round trip. */
     const val DEFAULT_LISTEN_WINDOW_MS: Long = 3_000L
+
+    private const val FETCHES_AT_ONCE = 8
+
+    /** How many different descriptions one host's unicast replies may have this app fetch. */
+    private const val MAX_UNICAST_REPLIES = 4
 
     private val BY_NAME_THEN_UDN: Comparator<CastDevice> =
       compareBy({ it.friendlyName.lowercase() }, { it.udn })

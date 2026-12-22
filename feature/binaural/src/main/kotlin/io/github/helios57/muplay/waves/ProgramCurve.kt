@@ -52,9 +52,19 @@ fun ProgramCurve(
   ) {
     fun y(hz: Double) = (size.height * (1 - hz / top)).toFloat()
     val dashes = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
+    // Clear of the marker where it starts, at the left edge.
+    val labelX = MuPlaySpacing.chartMarker.toPx() + MuPlaySpacing.xs.toPx()
+    var free = size.height
     for (edge in BAND_EDGES.filter { it < top }) {
       drawLine(grid, Offset(0f, y(edge)), Offset(size.width, y(edge)), strokeWidth = 1f, pathEffect = dashes)
-      drawText(measurer, "${formatHz(edge)} Hz", Offset(4f, y(edge) - 30f), TextStyle(color = label, fontSize = 10.sp))
+      // On its line, and left out where the label below already stands: 12 and 15 Hz are closer
+      // together than a line of text is tall, on a program that goes up to 30.
+      val text = measurer.measure("${formatHz(edge)} Hz", TextStyle(color = label, fontSize = 10.sp))
+      val labelY = y(edge) - text.size.height
+      if (labelY >= 0f && y(edge) <= free) {
+        drawText(text, topLeft = Offset(labelX, labelY))
+        free = labelY
+      }
     }
     val path = Path()
     points.forEachIndexed { i, hz ->

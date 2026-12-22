@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.helios57.muplay.media.PlaybackConnection
 import io.github.helios57.muplay.media.PlaybackState
+import io.github.helios57.muplay.media.Repeat
+import io.github.helios57.muplay.media.isPlayingOrLoading
 import io.github.helios57.muplay.model.SongRating
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -13,6 +15,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -70,6 +73,8 @@ interface PlaybackControls {
    */
   suspend fun retry()
 
+  suspend fun setRepeat(repeat: Repeat)
+
   /**
    * Takes the item with [mediaId] out of the queue if it is still the current one, and carries on
    * with the next. Keyed by id rather than "whatever is current" because the rating that asks for
@@ -106,7 +111,7 @@ class PlayerViewModel(
         connection.controller()
       }
 
-      override suspend fun isPlaying(): Boolean = connection.controller().isPlaying
+      override suspend fun isPlaying(): Boolean = connection.controller().isPlayingOrLoading()
 
       override suspend fun play() = connection.controller().play()
 
@@ -140,14 +145,21 @@ class PlayerViewModel(
         controller.prepare()
         controller.play()
       }
+
+      override suspend fun setRepeat(repeat: Repeat) {
+        connection.controller().repeatMode = repeat.mode
+      }
     },
   )
 
   /** Non-null only while a finger is on the seek bar. See [PlayerUiState.Content]. */
   private val scrubPositionMs = MutableStateFlow<Long?>(null)
 
-  /** Set when a thumb tap does not reach the server; see [PlayerUiState.Content.ratingFailed]. */
-  private val ratingFailed = MutableStateFlow(false)
+  /**
+   * The track whose thumb tap did not reach the server; see [PlayerUiState.Content.ratingFailed].
+   * Its id and not a flag, or the message would stay up under the track that follows.
+   */
+  private val ratingFailedFor = MutableStateFlow<String?>(null)
 
   /**
    * The thumb on whatever is playing, re-subscribed when the track changes.
@@ -171,7 +183,9 @@ class PlayerViewModel(
       )
 
   val uiState: StateFlow<PlayerUiState> =
-    combine(controls.state, scrubPositionMs, rating, ratingFailed, ::playerUiState)
+    combine(controls.state, scrubPositionMs, rating, ratingFailedFor) { playback, scrub, thumb, failedFor ->
+      playerUiState(playback, scrub, thumb, ratingFailed = failedFor != null && failedFor == playback.mediaId)
+    }
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -214,6 +228,12 @@ class PlayerViewModel(
     viewModelScope.launch { controls.previous() }
   }
 
+  /** Off, the queue, this track, off. Nothing where the player cannot repeat. */
+  fun cycleRepeat() {
+    val current = controls.state.value.repeat ?: return
+    viewModelScope.launch { controls.setRepeat(current.next()) }
+  }
+
   /** Called on every drag. Moves the thumb only; the player is not touched until [commitScrub]. */
   fun scrubTo(positionMs: Long) {
     scrubPositionMs.value = positionMs.coerceAtLeast(0L)
@@ -252,11 +272,15 @@ class PlayerViewModel(
   fun thumb(tapped: SongRating) {
     val mediaId = controls.state.value.mediaId ?: return
     viewModelScope.launch {
+      val before = ratings.ratingOf(mediaId).first()
       val outcome = runCatching { ratings.rate(mediaId, tapped) }
-      ratingFailed.value = outcome.isFailure
+      ratingFailedFor.value = mediaId.takeIf { outcome.isFailure }
       // A demoted song is one the listener does not want to hear: out of the queue now, not when
-      // it ends. Only once the rating has landed, and only on the way *to* Demoted.
-      if (outcome.getOrNull() == SongRating.Demoted) controls.drop(mediaId)
+      // it ends. Only once the rating has landed, and only on the way *to* Demoted. Read back
+      // rather than taken from the outcome: the rating can have landed and only the playlist edit
+      // after it have failed.
+      val after = ratings.ratingOf(mediaId).first()
+      if (after == SongRating.Demoted && before != after) controls.drop(mediaId)
     }
   }
 

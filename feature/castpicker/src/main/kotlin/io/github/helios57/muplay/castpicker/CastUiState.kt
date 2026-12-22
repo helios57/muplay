@@ -1,5 +1,6 @@
 package io.github.helios57.muplay.castpicker
 
+import io.github.helios57.muplay.cast.discovery.CastDevice
 import io.github.helios57.muplay.cast.discovery.DiscoveryResult
 import io.github.helios57.muplay.cast.session.CastSessionState
 
@@ -11,15 +12,18 @@ import io.github.helios57.muplay.cast.session.CastSessionState
  * `isSonos` was a constant would otherwise render a Sonos badge on a Yamaha amplifier and pass any
  * "the list is not empty" assertion.
  *
- * **No URL.** `CastDevice` carries a `descriptionUrl` and two control URLs; none of them is here.
- * That is not because a device description URL is secret — it is not — but because this type is
+ * **No URL.** At most a host, and only to tell two namesakes apart. `CastDevice` carries a
+ * `descriptionUrl` and two control URLs; none of them is here. That is not because a device description URL is secret — it is not — but because this type is
  * what the composables render, and the rule this whole subsystem is built around is that nothing
  * reaches a label by accident.
  */
 data class CastDeviceRow(
   val udn: String,
   val name: String,
-  /** The model, when the device reported one. Two identical speakers differ only by their names. */
+  /**
+   * The model, when the device reported one -- and its address as well when another speaker has the
+   * same name, because then nothing else on the row tells the two apart.
+   */
   val subtitle: String?,
   val isSonos: Boolean,
   val isConnected: Boolean,
@@ -30,7 +34,7 @@ sealed interface CastUiState {
   /** The sheet is closed. Nothing is being searched for; see [CastViewModel]. */
   data object Hidden : CastUiState
 
-  /** Looking. Distinct from "looked and found nothing" — see [Devices]. */
+  /** Looking, with nothing to show yet. Distinct from "looked and found nothing" — see [Devices]. */
   data object Searching : CastUiState
 
   data class Devices(
@@ -46,6 +50,8 @@ sealed interface CastUiState {
      * also what makes the slider absent rather than inert.
      */
     val volumePercent: Int?,
+    /** A search is running, so this list may still grow. */
+    val isSearching: Boolean = false,
   ) : CastUiState
 
   /**
@@ -131,35 +137,63 @@ internal object FailurePhrases {
 internal fun castUiState(
   discovery: DiscoveryResult?,
   session: CastSessionState,
-  connectedUdn: String? = null,
   volumePercent: Int? = null,
+  isSearching: Boolean = false,
 ): CastUiState {
   // A failure outranks the list. A picker that renders both is one where the row a user just
   // tapped still looks tappable, with the reason it did not work somewhere above it.
   val failure = castFailure(session)
+  val connected = session as? CastSessionState.Connected
   return when {
     failure != null -> failure
     // `null` means no search has completed. An empty `DiscoveryResult` means one has, and found
     // nothing -- different facts, and collapsing them leaves a spinner running over an empty room.
-    discovery == null -> CastUiState.Searching
+    // While something is playing there is a speaker to show already, and somebody who opened this to
+    // stop it or turn it down must not have to wait for a search to end.
+    discovery == null && connected == null -> CastUiState.Searching
     else -> CastUiState.Devices(
-      devices = discovery.devices.map { device ->
-        CastDeviceRow(
-          udn = device.udn,
-          name = device.friendlyName,
-          subtitle = device.modelName,
-          isSonos = device.isSonos,
-          isConnected = device.udn == connectedUdn,
-        )
-      },
-      unreachable = discovery.unreachable.map { it.friendlyName },
-      connectedUdn = connectedUdn,
+      devices = deviceRows(discovery?.devices.orEmpty(), connected),
+      // A speaker that is playing is not "not answering", whatever a lost datagram made of it.
+      unreachable = discovery?.unreachable.orEmpty()
+        .filter { it.udn != connected?.udn }
+        .map { it.friendlyName },
+      connectedUdn = connected?.udn,
       // `null` unless something is actually connected: a slider over nothing is a control that
       // silently does nothing, which is the defect [CAST_SPEED_LIMIT_NOTICE] exists to refuse
       // elsewhere in this very file.
-      volumePercent = volumePercent?.takeIf { connectedUdn != null },
+      volumePercent = volumePercent?.takeIf { connected != null },
+      isSearching = isSearching,
     )
   }
+}
+
+/** One row per speaker found, and one for the speaker in use even when the search missed it. */
+private fun deviceRows(
+  devices: List<CastDevice>,
+  connected: CastSessionState.Connected?,
+): List<CastDeviceRow> {
+  val rows = devices.map { device ->
+    val hasNamesake = devices.any { it.udn != device.udn && it.friendlyName == device.friendlyName }
+    CastDeviceRow(
+      udn = device.udn,
+      name = device.friendlyName,
+      subtitle = if (hasNamesake) {
+        listOfNotNull(device.modelName, device.descriptionUrl.host).joinToString(" \u00b7 ")
+      } else {
+        device.modelName
+      },
+      isSonos = device.isSonos,
+      isConnected = device.udn == connected?.udn,
+    )
+  }
+  if (connected == null || rows.any { it.isConnected }) return rows
+  return rows + CastDeviceRow(
+    udn = connected.udn,
+    name = connected.deviceName,
+    subtitle = null,
+    isSonos = false,
+    isConnected = true,
+  )
 }
 
 /**
@@ -172,26 +206,8 @@ internal fun castUiState(
  * A failed or lost session is connected to nothing, and neither is `Idle`. Reporting a name for
  * those is the UI that keeps saying "Playing on Kitchen" long after the kitchen went quiet.
  */
-internal fun castDeviceName(session: CastSessionState): String? = when (session) {
-  is CastSessionState.Connecting -> session.deviceName
-  is CastSessionState.Playing -> session.deviceName
-  CastSessionState.Idle, is CastSessionState.Failed, is CastSessionState.Lost -> null
-}
-
-/**
- * Which discovered device the session is playing on, or `null`.
- *
- * Resolved **by name**, because that is the only identifier `CastSessionState` carries -- it is a
- * type built for a session manager, which needs a label, rather than for a list, which needs a key.
- * Two speakers sharing one friendly name resolve to whichever `RendererDirectory` sorted first;
- * that is a tie between two rows the user cannot tell apart either.
- */
-internal fun connectedUdn(discovery: DiscoveryResult?, session: CastSessionState): String? {
-  val name = castDeviceName(session) ?: return null
-  // `?.devices.orEmpty()`, for the reason `CastViewModel.select` records: chaining a second `?.`
-  // onto a non-null `List` emits a branch no input can select.
-  return discovery?.devices.orEmpty().firstOrNull { it.friendlyName == name }?.udn
-}
+internal fun castDeviceName(session: CastSessionState): String? =
+  (session as? CastSessionState.Connected)?.deviceName
 
 /**
  * The cast button's content description: [CAST_BUTTON_LABEL] alone when nothing is cast, and the
@@ -237,7 +253,7 @@ internal fun castButtonDescription(connectedDeviceName: String?): String =
 internal fun castFailure(session: CastSessionState): CastUiState.Failed? = when (session) {
   is CastSessionState.Lost -> CastUiState.Failed(
     session.deviceName,
-    "${session.deviceName} stopped responding. Playback moved back to this phone.",
+    "${session.deviceName} stopped responding. Playback is paused on this phone.",
   )
 
   is CastSessionState.Failed -> CastUiState.Failed(

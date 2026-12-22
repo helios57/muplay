@@ -7,7 +7,9 @@ import io.github.helios57.muplay.model.SearchResults
 import io.github.helios57.muplay.model.Song
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 /**
@@ -25,10 +27,10 @@ class BrowseRepository @Inject constructor(
 ) {
 
   fun artists(libraryId: Int): Flow<List<Artist>> =
-    browseDao.observeArtists(libraryId).map { rows -> rows.map(MirrorMapper::artist) }
+    browseDao.observeArtists(libraryId).map { rows -> rows.map(MirrorMapper::artist) }.flowOn(Dispatchers.Default)
 
   fun albums(libraryId: Int): Flow<List<Album>> =
-    browseDao.observeAlbums(libraryId).map { rows -> rows.map(MirrorMapper::album) }
+    browseDao.observeAlbums(libraryId).map { rows -> rows.map(MirrorMapper::album) }.flowOn(Dispatchers.Default)
 
   // `libraryId` is required, not folded into `artistId`: Navidrome artist ids are global, so the
   // same artist id can genuinely exist in two libraries (see `ArtistEntity`'s own doc) and only
@@ -54,21 +56,26 @@ class BrowseRepository @Inject constructor(
     browseDao.findSong(songId)?.let(MirrorMapper::song)
 
   /**
-   * Searches the mirror within one library.
+   * Searches the mirror within one library: every word of [query] has to be somewhere in a row's
+   * name, artist or album, in any order, whatever its case or accents. Best matches first -- see
+   * [MirrorSearch] for that order and [SearchText] for what counts as the same word.
    *
-   * The LIKE pattern itself is built by [MirrorMapper.searchPattern] — pure string work with no
-   * DAO/Android dependency, moved there so it is JVM-testable rather than needing an emulator to
-   * exercise the trim/escape logic that actually decides what a query matches.
+   * @param namedOnly only rows one of the words is in the *name* of. What the browse tree asks for:
+   *   a car's list for an artist is that artist, not fifty of their songs above it.
    */
-  suspend fun search(libraryId: Int, query: String, limit: Int): SearchResults {
-    val pattern = MirrorMapper.searchPattern(query)
-      ?: return SearchResults(emptyList(), emptyList(), emptyList())
-    return SearchResults(
-      artists = browseDao.searchArtists(libraryId, pattern, limit).map(MirrorMapper::artist),
-      albums = browseDao.searchAlbums(libraryId, pattern, limit).map(MirrorMapper::album),
-      songs = browseDao.searchSongs(libraryId, pattern, limit).map(MirrorMapper::song),
-    )
-  }
+  suspend fun search(
+    libraryId: Int,
+    query: String,
+    limit: Int,
+    namedOnly: Boolean = false,
+  ): SearchResults = SearchResults(
+    artists = MirrorSearch.artists(libraryId, query, limit)
+      ?.let { browseDao.searchArtists(it) }.orEmpty().map(MirrorMapper::artist),
+    albums = MirrorSearch.albums(libraryId, query, limit, namedOnly)
+      ?.let { browseDao.searchAlbums(it) }.orEmpty().map(MirrorMapper::album),
+    songs = MirrorSearch.songs(libraryId, query, limit, namedOnly)
+      ?.let { browseDao.searchSongs(it) }.orEmpty().map(MirrorMapper::song),
+  )
 
   /** An authenticated cover-art URL for the current server. */
   suspend fun coverArtUrl(coverArtId: String, sizePx: Int?): String =

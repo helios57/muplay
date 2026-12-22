@@ -17,6 +17,7 @@ import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
 import io.github.helios57.muplay.database.AudiobookRepository
+import io.github.helios57.muplay.database.ListeningSettings
 import io.github.helios57.muplay.database.dao.MediaProgressDao
 import io.github.helios57.muplay.media.browse.MuPlayLibraryCallback
 import io.github.helios57.muplay.media.cast.CastSessionManager
@@ -32,6 +33,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -83,6 +85,10 @@ class MuPlaybackService : MediaLibraryService() {
 
   @Inject lateinit var mediaProgressDao: MediaProgressDao
 
+  @Inject lateinit var progressGate: ProgressGate
+
+  @Inject lateinit var listeningSettings: ListeningSettings
+
   /**
    * The in-memory `media_progress` view the resume policy answers from.
    *
@@ -111,9 +117,16 @@ class MuPlaybackService : MediaLibraryService() {
   /** Where the queue survives this service. See [QueueStore]. */
   @Inject lateinit var queueStore: QueueStore
 
+  @Inject lateinit var coverFiles: CoverFiles
+
   @Inject lateinit var queueRepository: QueueRepository
 
   private var queueKeeper: QueueKeeper? = null
+
+  /** Told about every song that was really listened to, and keeps the ones that are played often. */
+  @Inject lateinit var offlineDownloads: OfflineDownloads
+
+  private var playCounter: PlayCounter? = null
 
   /**
    * Which `Player` this session drives. **The seam the whole cast feature hangs from.**
@@ -219,7 +232,8 @@ class MuPlaybackService : MediaLibraryService() {
     // Installed on the seam rather than on the raw player, so a position the writer records is the
     // position the session actually reports -- and so Plan 6 has exactly one writer to repoint.
     progressWriter =
-      ProgressWriter(player, mediaProgressDao, clock, serviceScope).also { it.start() }
+      ProgressWriter(player, mediaProgressDao, clock, serviceScope, progressGate)
+        .also { it.start() }
 
     // Without this the snapshot is empty for the life of the process and every book starts at zero
     // -- silently, and only on a device where nothing else warmed it. The collector's rebuild runs
@@ -234,14 +248,14 @@ class MuPlaybackService : MediaLibraryService() {
     // attached after a queue was set would leave the first book of every session at 1.0x and every
     // book after it correct -- a defect that works the second time, which is the hardest kind to
     // see.
-    speedController = BookSpeedController(exoPlayer, audiobookItems) { bookId, speed ->
-      // Fire-and-forget into the service scope: this runs on the player's application thread, where
-      // a Room write would jank playback. `onDestroy` cancels that scope after
-      // `progressWriter.flushBlocking()`, so a speed change made in the last instant of the
-      // service's life can be lost -- which costs a listener one tap, unlike a lost position, and
-      // is why the position gets a blocking flush and this does not.
-      serviceScope.launch { audiobookRepository.setSpeed(bookId, speed) }
-    }.also { it.start() }
+    //
+    // Its writes are launched into the service scope. `onDestroy` cancels that scope after
+    // `progressWriter.flushBlocking()`, so a speed change made in the last instant of the
+    // service's life can be lost -- which costs a listener one tap, unlike a lost position, and
+    // is why the position gets a blocking flush and this does not.
+    speedController =
+      BookSpeedController(exoPlayer, audiobookItems, serviceScope, audiobookRepository::setSpeed)
+        .also { it.start() }
     // Speed and skip silence used to be applied only on the next track change, so the switch on
     // the book screen did nothing to the chapter playing under it.
     serviceScope.launch { audiobookSnapshot.settingsChanged.collect { speedController?.applyCurrent() } }
@@ -273,6 +287,7 @@ class MuPlaybackService : MediaLibraryService() {
         MuPlayBitmapLoader(
           artworkUrls = artworkUrls,
           callFactory = callFactory,
+          covers = coverFiles,
           delegate = DataSourceBitmapLoader(this),
           scope = serviceScope,
         ),
@@ -299,6 +314,9 @@ class MuPlaybackService : MediaLibraryService() {
     val keeper = QueueKeeper(queueStore, queueRepository::songFor, serviceScope)
       .also { queueKeeper = it }
     keeper.attach(player)
+    val counter = PlayCounter(serviceScope, offlineDownloads::recordPlay, offlineDownloads::resume)
+      .also { playCounter = it }
+    counter.attach(player)
     restoreQueue(player, keeper)
     // The session follows the switch, and so does the sleep timer. Everything player-bound that is
     // broken by being left behind is re-pointed here.
@@ -322,8 +340,15 @@ class MuPlaybackService : MediaLibraryService() {
       outputSwitch.activePlayer.filterNotNull().collect { active ->
         session?.let { if (it.player !== active) it.player = active }
         keeper.attach(active)
+        counter.attach(active)
         sleepTimer.attach(active, serviceScope)
       }
+    }
+    // Whichever player has the book, so the notification's skip buttons are the listener's lengths
+    // on a speaker as well.
+    serviceScope.launch {
+      combine(outputSwitch.activePlayer, listeningSettings.skipLengths, ::Pair)
+        .collect { (active, lengths) -> (active as? MuPlayer)?.bookSkips = lengths }
     }
 
     // **The accelerometer follows the timer, and outlives it by the grace window.**
@@ -403,14 +428,6 @@ class MuPlaybackService : MediaLibraryService() {
   }
 
   /**
-   * Stops the service when the user swipes the app away **and nothing is playing**.
-   *
-   * The rule is [TaskRemovalPolicy]'s, not this method's, and the split is not decoration: this
-   * override is called by the system and by nothing else, so it is unreachable from any test this
-   * project can run, and a rule that lives inside it is a rule protected by a comment. See that
-   * object for why both halves of the condition matter and which defect each one prevents.
-   */
-  /**
    * Puts back the queue a previous service left, paused where it was. Only into an empty player:
    * a controller that started this service to play something new may already have filled it while
    * the file was being read, and its choice wins.
@@ -419,13 +436,16 @@ class MuPlaybackService : MediaLibraryService() {
     serviceScope.launch {
       try {
         val saved = queueStore.load() ?: return@launch
-        if (player.mediaItemCount > 0) return@launch
-        val items = queueRepository.mediaItems(PlaybackQueue.of(saved.songs, saved.currentIndex))
-        if (player.mediaItemCount > 0) return@launch
-        player.setMediaItems(items, saved.currentIndex, saved.positionMs)
+        if (player.mediaItemCount > 0 && !player.holds(saved)) return@launch
+        val items = queueRepository.mediaItems(saved)
+        // A headset's Play that started this service puts the same queue back through
+        // `onPlaybackResumption`, and may get there first. It cannot carry repeat and shuffle.
+        val putBack = player.holds(saved)
+        if (player.mediaItemCount > 0 && !putBack) return@launch
+        if (!putBack) player.setMediaItems(items, saved.currentIndex, saved.positionMs)
         player.repeatMode = saved.repeatMode
         player.shuffleModeEnabled = saved.shuffle
-        player.prepare()
+        if (!putBack) player.prepare()
       } catch (e: CancellationException) {
         throw e
       } catch (_: Exception) {
@@ -436,6 +456,17 @@ class MuPlaybackService : MediaLibraryService() {
     }
   }
 
+  private fun Player.holds(saved: SavedQueue): Boolean =
+    (0 until mediaItemCount).map { getMediaItemAt(it).mediaId } == saved.songs.map { it.id }
+
+  /**
+   * Stops the service when the user swipes the app away **and nothing is playing**.
+   *
+   * The rule is [TaskRemovalPolicy]'s, not this method's, and the split is not decoration: this
+   * override is called by the system and by nothing else, so it is unreachable from any test this
+   * project can run, and a rule that lives inside it is a rule protected by a comment. See that
+   * object for why both halves of the condition matter and which defect each one prevents.
+   */
   override fun onTaskRemoved(rootIntent: Intent?) {
     queueKeeper?.flushBlocking()
     val player = session?.player
@@ -458,10 +489,17 @@ class MuPlaybackService : MediaLibraryService() {
     progressWriter?.flushBlocking()
     progressWriter?.stop()
     progressWriter = null
+    // The same, for the music: without it the queue came back up to fifteen seconds early, or
+    // without the change made just before. A queue that was emptied is forgotten instead.
+    queueKeeper?.flushBlocking()
+    queueKeeper?.stop()
+    queueKeeper = null
     // No flush of its own: a speed change is already written the moment it happens, and the only
     // thing left to undo is the listener registration on a player that is about to be released.
     speedController?.stop()
     speedController = null
+    playCounter?.stop()
+    playCounter = null
     // `detach()`, and **not** anything that reaches the singleton's own state: `SleepTimerController`
     // is a `@Singleton` that outlives this service, so the rule `MuPlayLibraryCallback` was written
     // in blood is in force here too. What `detach` gives up is exactly what this service lent --
@@ -490,6 +528,7 @@ class MuPlaybackService : MediaLibraryService() {
       // real path: swiping the app away mid-cast.
       outputSwitch.localPlayer()?.takeIf { it !== active }?.release()
     }
+    castSessionManager.onServiceDestroyed()
     session = null
     super.onDestroy()
   }

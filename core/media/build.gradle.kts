@@ -85,8 +85,8 @@ dependencies {
   // of this block; the instrumented declaration is gone rather than duplicated, since `api` puts it
   // on every one of this module's own compile classpaths.
   //
-  // `coroutines-test` stays androidTest-only -- it was on `testImplementation` once, and no JVM
-  // test in this module has ever imported it.
+  // On both tiers: `PlayingTicksTest` holds the position ticker against a virtual clock.
+  testImplementation(libs.coroutines.test)
   androidTestImplementation(libs.coroutines.test)
 
   // Plan 6 Task 9. `HandoverTest` drives a cast handover against `:core:cast`'s **fake renderer** --

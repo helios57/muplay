@@ -81,6 +81,14 @@ class MediaRequestRepository @Inject constructor(
   suspend fun forget(id: String) = dao.delete(id)
 
   /**
+   * What has arrived is downloaded, and no longer known to be in the library. For a sign-out: the
+   * album id an [RequestStatus.Arrived] row plays is the old server's, and nothing polls that row
+   * again. Looked for once more, it is found in the next library or keeps waiting for it.
+   */
+  suspend fun forgetArrivals() =
+    dao.replaceStatus(from = ARRIVED, to = RequestStatus.Imported.storedName, updatedAtEpochMs = clock.millis())
+
+  /**
    * `firstOrNull`, not `first`: `valueOf`/`first` would throw on a row written by a future version
    * of this app that added a third service, taking the whole list down with it. A row this build
    * cannot interpret is dropped by `mapNotNull` above — fail closed, toward showing less, never
@@ -101,4 +109,9 @@ class MediaRequestRepository @Inject constructor(
     requestedAtEpochMs = entity.requestedAtEpochMs,
     updatedAtEpochMs = entity.updatedAtEpochMs,
   )
+
+  private companion object {
+    /** Every arrival's stored name is the same, whatever the album. */
+    private val ARRIVED = RequestStatus.Arrived(albumId = "any").storedName
+  }
 }

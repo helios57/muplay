@@ -147,6 +147,9 @@ object MediaItems {
    */
   const val KEY_TIME_OFFSET_MS = "io.github.helios57.muplay.timeOffsetMs"
 
+  /** Where a song brought back from the saved queue goes on. See [resumingAt]. */
+  const val KEY_RESUME_AT_MS = "io.github.helios57.muplay.resumeAtMs"
+
   /**
    * @param artworkId the server's cover-art id for this song (`Song.coverArtId`), or `null`. **Not
    *   a URL**: see this object's own note for what putting one here disclosed and to whom.
@@ -259,4 +262,32 @@ object MediaItems {
    */
   fun timeOffsetMsOf(item: MediaItem): Long =
     item.mediaMetadata.extras?.getLong(KEY_TIME_OFFSET_MS, 0L) ?: 0L
+
+  /**
+   * [item] as a song that goes on from [positionMs] the first time a player is given it.
+   *
+   * On the item, because `MuPlayer` discards the position argument, and for a restored queue the
+   * resume policy has nothing to say: it knows where books were left, not songs. A book comes back
+   * unchanged for the same reason. It has one stored place, and this must not be a second opinion.
+   */
+  fun resumingAt(item: MediaItem, positionMs: Long): MediaItem =
+    if (positionMs <= 0L || isBookFile(item)) item else withResumeAt(item, positionMs)
+
+  fun resumeAtMsOf(item: MediaItem): Long =
+    item.mediaMetadata.extras?.getLong(KEY_RESUME_AT_MS, 0L) ?: 0L
+
+  /** [item] without a place to go on from. It is good for one start: the next one is a new choice. */
+  fun resumed(item: MediaItem): MediaItem =
+    if (resumeAtMsOf(item) == 0L) item else withResumeAt(item, null)
+
+  fun isBookFile(item: MediaItem): Boolean =
+    item.mediaMetadata.mediaType == MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER
+
+  private fun withResumeAt(item: MediaItem, positionMs: Long?): MediaItem {
+    val extras = Bundle(item.mediaMetadata.extras ?: Bundle.EMPTY)
+    if (positionMs == null) extras.remove(KEY_RESUME_AT_MS) else extras.putLong(KEY_RESUME_AT_MS, positionMs)
+    return item.buildUpon()
+      .setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build())
+      .build()
+  }
 }

@@ -6,6 +6,8 @@ import io.github.helios57.muplay.binaural.ProfileOrigin
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -35,10 +37,15 @@ class WavesViewModelsTest {
   @AfterEach
   fun tearDown() = Dispatchers.resetMain()
 
+  /** The screen's part: the state is only kept up to date while somebody collects it. */
+  private fun TestScope.watched(vm: WavesViewModel): WavesViewModel = vm.also {
+    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { it.uiState.collect {} }
+  }
+
   @Test
   fun `the list groups programs, steady tones and the listener's own`() = runTest {
     library.duplicate("concentrate")
-    val state = WavesViewModel(library, playback).uiState.value
+    val state = watched(WavesViewModel(library, playback)).uiState.value
 
     assertThat(state.programs.map { it.name }).startsWith("Power nap")
     assertThat(state.tones.map { it.name }).contains("Meditate", "Focus", "Concentrate", "Creative", "Sleep", "Deep sleep")
@@ -49,7 +56,7 @@ class WavesViewModelsTest {
   @Test
   fun `playing a row plays that profile, as edited, and marks the row`() = runTest {
     library.save(Presets.concentrate.copy(amplitude = 0.05))
-    val vm = WavesViewModel(library, playback)
+    val vm = watched(WavesViewModel(library, playback))
 
     vm.play("concentrate")
 
@@ -62,8 +69,32 @@ class WavesViewModelsTest {
   }
 
   @Test
-  fun `stop stops, and an unknown id plays nothing`() = runTest {
+  fun `a clock tick moves the clock and leaves the lists alone`() = runTest {
+    val vm = watched(WavesViewModel(library, playback))
+    vm.play("concentrate")
+    val before = vm.uiState.value
+
+    playback.status.value = (playback.status.value as BinauralStatus.Playing).copy(positionSeconds = 61.0)
+
+    val after = vm.uiState.value
+    assertThat(after.current!!.clock).isEqualTo("1:01 of 45:00")
+    // The same lists, not equal ones: four times a second, all night, is what rebuilding them costs.
+    assertThat(after.programs).isSameAs(before.programs)
+    assertThat(after.tones).isSameAs(before.tones)
+  }
+
+  @Test
+  fun `nothing is worked out while nobody is looking`() = runTest {
     val vm = WavesViewModel(library, playback)
+
+    vm.play("concentrate")
+
+    assertThat(playback.status.subscriptionCount.value).isZero()
+  }
+
+  @Test
+  fun `stop stops, and an unknown id plays nothing`() = runTest {
+    val vm = watched(WavesViewModel(library, playback))
     vm.play("nope")
     vm.play("sleep")
     vm.stop()
@@ -74,7 +105,7 @@ class WavesViewModelsTest {
 
   @Test
   fun `the volume follows the slider live and is remembered only when let go`() = runTest {
-    val vm = WavesViewModel(library, playback)
+    val vm = watched(WavesViewModel(library, playback))
     vm.previewVolume(0.4)
     assertThat(library.document.value.masterVolume).isEqualTo(1.0)
 
@@ -94,7 +125,7 @@ class WavesViewModelsTest {
 
   @Test
   fun `the safety note goes once acknowledged`() = runTest {
-    val vm = WavesViewModel(library, playback)
+    val vm = watched(WavesViewModel(library, playback))
     vm.acknowledgeSafety()
 
     assertThat(vm.uiState.value.safetyAcknowledged).isTrue
@@ -102,7 +133,7 @@ class WavesViewModelsTest {
 
   @Test
   fun `a new profile gets a free name and opens for editing`() = runTest {
-    val vm = WavesViewModel(library, playback)
+    val vm = watched(WavesViewModel(library, playback))
     val opened = mutableListOf<String>()
     vm.create { opened += it }
     vm.create { opened += it }

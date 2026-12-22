@@ -1,8 +1,12 @@
 package io.github.helios57.muplay.media
 
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import io.github.helios57.muplay.model.SleepTimerRequest
 import io.github.helios57.muplay.model.SleepTimerState
+import io.github.helios57.muplay.model.StopMark
 import java.time.Clock
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -92,7 +96,27 @@ class SleepTimerController internal constructor(
     data class Until(val epochMs: Long) : Countdown
 
     /** A millisecond mark inside one file, named by its media id. */
-    data class AtPosition(val mediaId: String, val positionMs: Long) : Countdown
+    data class AtPosition(val mark: StopMark, val chapterEnds: List<StopMark>) : Countdown
+  }
+
+  /** Follows the listener to another chapter. See [SleepTimerRequest.UntilPosition.chapterEnds]. */
+  private val jumps = object : Player.Listener {
+    // `Player.PositionInfo.mediaItem` is `@UnstableApi`; see `ProgressWriter`.
+    @OptIn(UnstableApi::class)
+    override fun onPositionDiscontinuity(
+      oldPosition: Player.PositionInfo,
+      newPosition: Player.PositionInfo,
+      reason: Int,
+    ) {
+      if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+      val attached = attachment ?: return
+      val running = countdown as? Countdown.AtPosition ?: return
+      val entered = newPosition.mediaItem ?: return
+      // See `ProgressWriter`: a re-issued transcode counts from where that stream begins.
+      val positionMs = newPosition.positionMs + MediaItems.timeOffsetMsOf(entered)
+      val mark = running.chapterEnds.nextStop(entered.mediaId, positionMs) ?: return
+      if (mark != running.mark) begin(attached, running.copy(mark = mark))
+    }
   }
 
   private var attachment: Attachment? = null
@@ -126,14 +150,19 @@ class SleepTimerController internal constructor(
    * coroutine and has to move the writer synchronously.
    */
   fun attach(player: Player, scope: CoroutineScope) {
-    attachment?.let { it.player.volume = FULL_VOLUME }
+    attachment?.let {
+      it.player.volume = FULL_VOLUME
+      it.player.removeListener(jumps)
+    }
     val attached = Attachment(player, scope)
     attachment = attached
+    player.addListener(jumps)
     countdown?.let { begin(attached, it) }
   }
 
   fun detach() {
     cancel()
+    attachment?.player?.removeListener(jumps)
     attachment = null
   }
 
@@ -145,7 +174,10 @@ class SleepTimerController internal constructor(
       when (request) {
         is SleepTimerRequest.Duration -> Countdown.Until(clock.millis() + request.millis)
         is SleepTimerRequest.UntilPosition ->
-          Countdown.AtPosition(request.mediaId, request.positionMs)
+          Countdown.AtPosition(
+            StopMark(request.mediaId, request.positionMs),
+            request.chapterEnds,
+          )
       },
     )
   }
@@ -162,19 +194,18 @@ class SleepTimerController internal constructor(
   /**
    * Push the deadline out, restore the volume, and resume if the timer had already fired.
    *
-   * An "until this position" timer extends by [byMs] of **media**, which is what "five more minutes
-   * of the book" means; a wall-clock timer extends by [byMs] of wall clock. After the timer has
-   * fired there is no countdown left to extend -- [fire] cleared it -- so the extension lands on a
-   * fresh wall-clock deadline instead, and the shake that bought it turns an end-of-chapter timer
-   * into a five-minute one. Stated because it is a decision, not an oversight: the chapter it was
-   * counting to has already gone by.
+   * Always wall clock, whatever the timer was counting to. "End of chapter and five minutes" is not
+   * a position a book can hold: where every chapter is a file of its own, the mark lay past the end
+   * of the file and the timer fired at the end of the chapter anyway, so the shake bought nothing.
    */
   fun extend(byMs: Long = EXTENSION_MS) {
     val attached = attachment ?: return
     val resuming = firedAtEpochMs != null
     firedAtEpochMs = null
     val extended = when (val current = countdown) {
-      is Countdown.AtPosition -> current.copy(positionMs = current.positionMs + byMs)
+      is Countdown.AtPosition -> Countdown.Until(
+        clock.millis() + remainingMs(attached.player, current).coerceAtLeast(0L) + byMs,
+      )
       // A running wall-clock timer's deadline is always in the future, so this adds to what is
       // left rather than restarting from now: one shake on a timer with twenty minutes on it
       // leaves twenty-five, not five.
@@ -222,7 +253,7 @@ class SleepTimerController internal constructor(
   private fun tick(attached: Attachment, countdown: Countdown): Boolean {
     val remaining = remainingMs(attached.player, countdown)
     if (remaining <= 0L) {
-      fire(attached.player)
+      fire(attached.player, countdown)
       return false
     }
     attached.player.volume = SleepTimerFade.volumeFor(remaining, fadeMs)
@@ -230,22 +261,40 @@ class SleepTimerController internal constructor(
     return true
   }
 
-  private fun fire(player: Player) {
+  private fun fire(player: Player, countdown: Countdown) {
+    // What was said during the fade was said too quietly to follow, so a book steps back over it.
+    // Before the pause, while the volume is still at zero: afterwards it would look like a place
+    // the listener picked, and `PauseRewind` would leave the next resume alone. Not for a chapter
+    // end, which is a good place to start again, and not for a book that is not playing.
+    if (countdown is Countdown.Until && player.playWhenReady && isBook(player)) {
+      val fadedMs = (fadeMs * player.playbackParameters.speed).toLong()
+      player.seekTo((player.currentPosition - fadedMs).coerceAtLeast(0L))
+    }
     // Pause first, restore second: the listener must never hear the volume jump back up on audio
     // that is still playing.
     player.pause()
     player.volume = FULL_VOLUME
     firedAtEpochMs = clock.millis()
-    countdown = null
+    this.countdown = null
     _state.value = SleepTimerState.Off
   }
+
+  private fun isBook(player: Player): Boolean =
+    player.currentMediaItem?.mediaMetadata?.mediaType == MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER
 
   private fun remainingMs(player: Player, countdown: Countdown): Long = when (countdown) {
     is Countdown.Until -> countdown.epochMs - clock.millis()
     is Countdown.AtPosition ->
       // A transition to another file ends an "until this position" timer, and so does an empty
       // queue: the position it named belongs to a file that is not playing.
-      if (player.currentMediaItem?.mediaId != countdown.mediaId) {
+      //
+      // So does the end of the queue. The last chapter ends where the file does, and a player that
+      // has stopped there can stand a few milliseconds short of the mark for good -- with the
+      // volume faded to almost nothing, which is what the listener heard on the next Play.
+      if (
+        player.currentMediaItem?.mediaId != countdown.mark.mediaId ||
+        player.playbackState == Player.STATE_ENDED
+      ) {
         0L
       } else {
         // Divided by the speed, because at 2x the remaining *media* is half the remaining wall
@@ -257,7 +306,7 @@ class SleepTimerController internal constructor(
         //
         // No guard against a zero or negative speed: `PlaybackParameters`'s own constructor
         // requires `speed > 0`, so the arm a guard would add is one no caller can reach.
-        ((countdown.positionMs - player.currentPosition) / player.playbackParameters.speed).toLong()
+        ((countdown.mark.positionMs - player.currentPosition) / player.playbackParameters.speed).toLong()
       }
   }
 

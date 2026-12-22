@@ -4,6 +4,7 @@ import io.github.helios57.muplay.model.Album
 import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
+import io.github.helios57.muplay.model.Playlist
 import io.github.helios57.muplay.model.SearchResults
 import io.github.helios57.muplay.model.Song
 import io.github.helios57.muplay.model.browse.BrowseId
@@ -44,6 +45,7 @@ class BrowseTreeRepository @Inject constructor(
   private val browseRepository: BrowseRepository,
   private val bookshelf: Bookshelf,
   private val shuffleRepository: ShuffleRepository,
+  private val playlistRepository: PlaylistRepository,
 ) {
 
   suspend fun children(id: BrowseId, surface: BrowseSurface): List<BrowseNode>? = when (id) {
@@ -53,7 +55,13 @@ class BrowseTreeRepository @Inject constructor(
 
     BrowseId.Books -> BrowseTree.bookNodes(bookshelf.books())
 
-    BrowseId.Albums -> BrowseTree.albumsNodes(librariesWithRole(LibraryRole.MUSIC), musicAlbums())
+    BrowseId.Albums -> BrowseTree.albumsNodes(
+      librariesWithRole(LibraryRole.MUSIC),
+      musicAlbums(),
+      hasPlaylists = musicPlaylists().isNotEmpty(),
+    )
+
+    BrowseId.Playlists -> BrowseTree.playlistNodes(musicPlaylists())
 
     BrowseId.Artists -> BrowseTree.artistNodes(musicArtists())
 
@@ -83,7 +91,7 @@ class BrowseTreeRepository @Inject constructor(
       }
 
     // Playable leaves. Not an error and not empty: "not a folder".
-    is BrowseId.Track, is BrowseId.Shuffle -> null
+    is BrowseId.Track, is BrowseId.Shuffle, is BrowseId.Playlist -> null
   }
 
   /**
@@ -109,6 +117,9 @@ class BrowseTreeRepository @Inject constructor(
     // offered. Spec section 1, expressed as the absence of an answer.
     is BrowseId.Shuffle -> libraries().firstOrNull { it.id == id.libraryId }
       ?.let { library -> BrowseTree.libraryChildren(library, emptyList()).firstOrNull { it.id == id } }
+    BrowseId.Playlists -> BrowseTree.playlistsFolder().takeIf { musicPlaylists().isNotEmpty() }
+    is BrowseId.Playlist -> musicPlaylists().firstOrNull { it.id == id.playlistId }
+      ?.let { BrowseTree.playlistNodes(listOf(it)).single() }
     is BrowseId.Track -> browseRepository.song(id.songId)?.let { BrowseTree.songNodes(listOf(it)).single() }
   }
 
@@ -167,8 +178,10 @@ class BrowseTreeRepository @Inject constructor(
 
     // Browsable-only ids. The callback turns null into no items, which reads as "this is not
     // something to play" rather than as an empty queue.
+    is BrowseId.Playlist -> playlistSongs(id.playlistId)?.let { BrowseSelection(it, startIndex = 0) }
+
     BrowseId.Root, BrowseId.Continue, BrowseId.Books, BrowseId.Albums, BrowseId.Artists,
-    BrowseId.Libraries, is BrowseId.Library, is BrowseId.Artist,
+    BrowseId.Libraries, BrowseId.Playlists, is BrowseId.Library, is BrowseId.Artist,
     -> null
   }
 
@@ -195,7 +208,7 @@ class BrowseTreeRepository @Inject constructor(
       .takeIf { it.isNotEmpty() }
 
   /**
-   * What a search box in a car should show: books first, then albums, then artists, then tracks.
+   * What a search box in a car should show: books first, then albums, artists, playlists, tracks.
    *
    * Plan 2's `search` answers against the **local mirror**, so this costs a Room query per library
    * and no network -- which is why nothing is cached between `onSearch` and `onGetSearchResult`.
@@ -213,21 +226,27 @@ class BrowseTreeRepository @Inject constructor(
    * The matched book *albums* are turned back into [BookSummary] rows through the shelf rather than
    * rendered as albums, so a book found by search carries the completion pip it carries on the
    * Books tab. A row the shelf does not know is dropped, which is the same answer [children] gives.
+   *
+   * **Named rows only**, unlike the phone's own search box: a car draws about four rows, and an
+   * artist's name should put that artist there rather than fifty of their songs above them.
    */
-  suspend fun search(query: String): List<BrowseNode> {
+  suspend fun search(query: String): List<BrowseNode> = matching(query, namedOnly = true)
+
+  private suspend fun matching(query: String, namedOnly: Boolean): List<BrowseNode> {
     val bookAlbumIds = librariesWithRole(LibraryRole.AUDIOBOOKS)
-      .flatMap { browseRepository.search(it.id, query, SEARCH_LIMIT).albums }
+      .flatMap { browseRepository.search(it.id, query, SEARCH_LIMIT, namedOnly).albums }
       .map(Album::id)
       .toSet()
     val books = bookshelf.books().filter { it.bookId in bookAlbumIds }
 
     val music = librariesWithRole(LibraryRole.MUSIC)
-      .map { browseRepository.search(it.id, query, SEARCH_LIMIT) }
+      .map { browseRepository.search(it.id, query, SEARCH_LIMIT, namedOnly) }
 
     return BrowseTree.searchNodes(
       books = books,
       albums = music.flatMap(SearchResults::albums),
       artists = music.flatMap(SearchResults::artists),
+      playlists = musicPlaylists().filter { SearchText.matches(it.name, query) },
       songs = music.flatMap(SearchResults::songs),
     )
   }
@@ -238,23 +257,26 @@ class BrowseTreeRepository @Inject constructor(
    * Two things happen here that [search] does not do, and both exist because a driver said this out
    * loud rather than typing it:
    *
-   *  * **`PlayFromSearch` decides, not the mirror.** A `LIKE` match is a set; a spoken request is
-   *    one answer, and "exact title" has to beat "contains the words" or *"play Tail Book"* starts
-   *    whichever book the shelf happens to list first.
-   *  * **What the matched rows cannot answer, the whole shelf does.** `LIKE '%Tail, Book!%'`
+   *  * **`PlayFromSearch` decides, not the mirror.** What the mirror matches is a set; a spoken
+   *    request is one answer, and "exact title" has to beat "contains the words" or *"play Tail
+   *    Book"* starts whichever book the shelf happens to list first.
+   *  * **What the named rows cannot answer, a wider look does.** An artist or an author is the
+   *    commonest thing to ask for and is not itself playable, so the second pass takes the books
+   *    and albums that are *by* whoever was named. The third is the whole shelf: "Tail, Book!"
    *    matches nothing, and that punctuation is exactly what a speech recogniser hands over -- so
-   *    without the second pass, `PlayFromSearch.normalise` would be unreachable in production and a
-   *    request that missed by a comma would answer with silence. The same pass covers the other way
-   *    a first answer fails: a book row whose files a sync has not reached yet is playable as a row
-   *    and expands to nothing.
+   *    without it `PlayFromSearch.normalise` would be unreachable in production and a request that
+   *    missed by a comma would answer with silence. Each pass also covers the other way the one
+   *    before it fails: a book row whose files a sync has not reached yet is playable as a row and
+   *    expands to nothing.
    *
-   * Books and music albums, not songs, in the fallback: it is the "what could I play" set, and a
+   * Books and music albums, not songs, in the last one: it is the "what could I play" set, and a
    * library's whole song list is not one.
    *
    * `null` only when there is nothing expandable in the library at all.
    */
   suspend fun searchSelection(query: String): BrowseSelection? =
     firstThatExpands(PlayFromSearch.rank(query, search(query)))
+      ?: firstThatExpands(PlayFromSearch.rank(query, matching(query, namedOnly = false)))
       ?: firstThatExpands(PlayFromSearch.rank(query, everythingPlayable()))
 
   /** The best-ranked candidate that really becomes a queue, or `null` if none of them does. */
@@ -301,6 +323,26 @@ class BrowseTreeRepository @Inject constructor(
 
   private suspend fun musicArtists(): List<Artist> =
     librariesWithRole(LibraryRole.MUSIC).flatMap { browseRepository.artists(it.id).first() }
+
+  /**
+   * The stored playlists with music in them.
+   *
+   * One with nothing but audiobook files is left out, by the same rule that keeps books out of the
+   * Albums tab. So is one that cannot be placed yet: its songs are not on this phone, so it is a
+   * row that would play nothing.
+   */
+  private suspend fun musicPlaylists(): List<Playlist> {
+    val music = librariesWithRole(LibraryRole.MUSIC).map(MusicLibrary::id).toSet()
+    val stored = playlistRepository.observe().first()
+    return stored.playlists.filter { stored.libraries[it.id].orEmpty().any(music::contains) }
+  }
+
+  /** A playlist's songs in its own order, or `null` when none are stored. */
+  private suspend fun playlistSongs(playlistId: String): List<Song>? {
+    // For a song the mirror has not seen yet, and the list is one that has music in it.
+    val library = librariesWithRole(LibraryRole.MUSIC).firstOrNull() ?: return null
+    return playlistRepository.observe(playlistId, library.id).first()?.songs?.takeIf { it.isNotEmpty() }
+  }
 
   companion object {
     /**

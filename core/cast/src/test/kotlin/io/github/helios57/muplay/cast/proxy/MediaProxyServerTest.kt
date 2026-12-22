@@ -370,6 +370,18 @@ class MediaProxyServerTest {
   }
 
   @Test
+  fun `awaitRequest gives up on a token that is revoked while it waits`() {
+    val revoking = kotlin.concurrent.thread { Thread.sleep(200); registry.revoke(published.token) }
+
+    val waited = kotlin.system.measureTimeMillis {
+      assertThat(server.awaitRequest(published.token, AWAIT_TIMEOUT_MS)).isFalse()
+    }
+
+    revoking.join()
+    assertThat(waited).isBetween(150L, AWAIT_TIMEOUT_MS / 2)
+  }
+
+  @Test
   fun `awaitRequest waits for a fetch of that token, and is not satisfied by anything else`() {
     val other = registry.publish(UPSTREAM, ServedMedia.of("mp3", StreamFormat.Raw))
 
@@ -385,6 +397,43 @@ class MediaProxyServerTest {
     // ...and a fetch of one token says nothing about another, which is the whole point of the
     // token being per-item.
     assertThat(server.awaitRequest(other.token, 50)).isFalse()
+  }
+
+  @Test
+  fun `a renderer has proved it can reach this phone when it asks, not when it has the whole track`() {
+    // A renderer reads a track at the speed it plays it. Waiting for the last byte of a long one
+    // outlasts every timeout, and the speaker that was fetching is told it cannot be reached.
+    val finish = CountDownLatch(1)
+    val slow = MediaProxyServer(SlowUpstream(finish), registry, InetAddress.getLoopbackAddress())
+      .also { closeables += it; it.start() }
+    val fetching = kotlin.concurrent.thread { runCatching { get(published.path, null, slow) } }
+
+    try {
+      assertThat(slow.awaitRequest(published.token, AWAIT_TIMEOUT_MS)).isTrue()
+      assertThat(slow.requestLog).isEmpty()
+    } finally {
+      finish.countDown()
+      fetching.join()
+    }
+  }
+
+  @Test
+  fun `preparing a track asks for its length, and a track that has none is no error`() {
+    val measured = CopyOnWriteArrayList<String>()
+    val throttled = object : ProxyUpstream {
+      override fun totalLength(url: String): Long {
+        measured += url
+        throw UpstreamThrottledException(retryAfterSeconds = null)
+      }
+      override fun open(url: String, range: ByteRange): InputStream = error("nothing is fetched")
+      override fun readFully(url: String, maxBytes: Int): UpstreamBody = error("nothing is fetched")
+    }
+
+    MediaProxyServer(throttled, registry, InetAddress.getLoopbackAddress())
+      .also { closeables += it }
+      .prepare(UPSTREAM)
+
+    assertThat(measured).containsExactly(UPSTREAM)
   }
 
   @Test
@@ -630,6 +679,18 @@ class MediaProxyServerTest {
 
     override fun readFully(url: String, maxBytes: Int): UpstreamBody =
       error("this double serves tracks; artwork has its own, beside the artwork tests")
+  }
+
+  /** An origin whose first byte arrives when [finish] says so. */
+  private class SlowUpstream(private val finish: CountDownLatch) : ProxyUpstream {
+    override fun totalLength(url: String): Long = 1L
+
+    override fun open(url: String, range: ByteRange): InputStream {
+      finish.await(BARRIER_TIMEOUT_S, TimeUnit.SECONDS)
+      return ByteArray(1).inputStream()
+    }
+
+    override fun readFully(url: String, maxBytes: Int): UpstreamBody = error("not artwork")
   }
 
   private companion object {

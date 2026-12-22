@@ -2,8 +2,10 @@ package io.github.helios57.muplay.library
 
 import io.github.helios57.muplay.database.SyncFailure
 import io.github.helios57.muplay.model.Album
+import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
+import io.github.helios57.muplay.model.SearchResults
 import io.github.helios57.muplay.model.ShuffleResult
 import io.github.helios57.muplay.model.Song
 import org.assertj.core.api.Assertions.assertThat
@@ -20,6 +22,26 @@ class LibraryUiStateTest {
   private fun song(id: String, title: String, libraryId: Int) =
     Song(id, libraryId, title, "album-1", "Test Album", "artist-1", "Test Artist", 1, null, 5, "mp3", null)
 
+  private fun artist(id: String, name: String) = Artist(id, 1, name, null, 2)
+
+  private fun found(
+    query: String,
+    songs: List<Song> = emptyList(),
+    artists: List<Artist> = emptyList(),
+    albums: List<Album> = emptyList(),
+  ) = SearchAnswer(query, SearchResults(artists, albums, songs), artist = null)
+
+  private fun searching(query: String, search: SearchAnswer?, libraries: List<MusicLibrary> = listOf(music)) =
+    libraryContent(
+      libraries = libraries,
+      selectedLibraryId = libraries.first().id,
+      query = query,
+      albums = listOf(album("a1", "On The Shelf", 1)),
+      search = search,
+      shuffle = null,
+      notice = LibraryNotice.Idle,
+    ) as LibraryUiState.Content
+
   @Test
   fun `no libraries at all is its own state, not an empty content screen`() {
     // "You have not finished setup" and "this library is empty" are different problems with
@@ -30,7 +52,7 @@ class LibraryUiStateTest {
         selectedLibraryId = null,
         query = "",
         albums = emptyList(),
-        searchAlbums = emptyList(),
+        search = null,
         shuffle = null,
         notice = LibraryNotice.Idle,
       ),
@@ -44,7 +66,7 @@ class LibraryUiStateTest {
       selectedLibraryId = null,
       query = "",
       albums = listOf(album("a1", "Test Album", 1)),
-      searchAlbums = emptyList(),
+      search = null,
       shuffle = null,
       notice = LibraryNotice.Idle,
     ) as LibraryUiState.Content
@@ -62,7 +84,7 @@ class LibraryUiStateTest {
       selectedLibraryId = 99,
       query = "",
       albums = emptyList(),
-      searchAlbums = emptyList(),
+      search = null,
       shuffle = null,
       notice = LibraryNotice.Idle,
     ) as LibraryUiState.Content
@@ -77,7 +99,7 @@ class LibraryUiStateTest {
       selectedLibraryId = 1,
       query = "book",
       albums = listOf(album("a1", "Test Album", 1)),
-      searchAlbums = listOf(album("a2", "Booked", 1)),
+      search = found("book", albums = listOf(album("a2", "Booked", 1))),
       shuffle = null,
       notice = LibraryNotice.Idle,
     ) as LibraryUiState.Content
@@ -93,12 +115,13 @@ class LibraryUiStateTest {
       selectedLibraryId = 1,
       query = "   ",
       albums = listOf(album("a1", "Test Album", 1)),
-      searchAlbums = emptyList(),
+      search = found("   ", albums = listOf(album("a2", "Booked", 1))),
       shuffle = null,
       notice = LibraryNotice.Idle,
     ) as LibraryUiState.Content
 
     assertThat(state.albums.map { it.name }).containsExactly("Test Album")
+    assertThat(state.found).isNull()
   }
 
   @Test
@@ -108,7 +131,7 @@ class LibraryUiStateTest {
       selectedLibraryId = 1,
       query = "",
       albums = emptyList(),
-      searchAlbums = emptyList(),
+      search = null,
       shuffle = ShuffleResult(listOf(song("s1", "Track 1", 1)), discardedOutOfScope = 2),
       notice = LibraryNotice.Idle,
     ) as LibraryUiState.Content
@@ -136,7 +159,7 @@ class LibraryUiStateTest {
       selectedLibraryId = 1,
       query = "",
       albums = emptyList(),
-      searchAlbums = emptyList(),
+      search = null,
       shuffle = null,
       notice = LibraryNotice.Idle,
     ) as LibraryUiState.Content
@@ -148,7 +171,7 @@ class LibraryUiStateTest {
       selectedLibraryId = 2,
       query = "",
       albums = emptyList(),
-      searchAlbums = emptyList(),
+      search = null,
       shuffle = null,
       notice = LibraryNotice.Idle,
     ) as LibraryUiState.Content
@@ -167,7 +190,7 @@ class LibraryUiStateTest {
       selectedLibraryId = 1,
       query = "",
       albums = emptyList(),
-      searchAlbums = emptyList(),
+      search = null,
       shuffle = ShuffleResult(
         listOf(song("s3", "Zebra", 1), song("s1", "Apple", 1), song("s2", "Mango", 1)),
         discardedOutOfScope = 0,
@@ -190,7 +213,10 @@ class LibraryUiStateTest {
       selectedLibraryId = 1,
       query = "a",
       albums = emptyList(),
-      searchAlbums = listOf(album("a1", "Zebra", 1), album("a2", "Apple", 1), album("a3", "Mango", 1)),
+      search = found(
+        "a",
+        albums = listOf(album("a1", "Zebra", 1), album("a2", "Apple", 1), album("a3", "Mango", 1)),
+      ),
       shuffle = null,
       notice = LibraryNotice.Idle,
     ) as LibraryUiState.Content
@@ -205,7 +231,7 @@ class LibraryUiStateTest {
       selectedLibraryId = 1,
       query = "",
       albums = listOf(album("a1", "Test Album", 1)),
-      searchAlbums = emptyList(),
+      search = null,
       shuffle = null,
       notice = LibraryNotice.Failed(SyncFailure.ServerError(502)),
     ) as LibraryUiState.Content
@@ -221,7 +247,7 @@ class LibraryUiStateTest {
         selectedLibraryId = 1,
         query = "",
         albums = albums,
-        searchAlbums = emptyList(),
+        search = null,
         shuffle = null,
         notice = LibraryNotice.Failed(SyncFailure.Unreachable),
       ) as LibraryUiState.Content
@@ -240,7 +266,7 @@ class LibraryUiStateTest {
       selectedLibraryId = 1,
       query = "brubeck",
       albums = listOf(album("a1", "Test Album", 1)),
-      searchAlbums = emptyList(),
+      search = found("brubeck"),
       shuffle = null,
       notice = LibraryNotice.Idle,
     ) as LibraryUiState.Content
@@ -255,7 +281,7 @@ class LibraryUiStateTest {
       selectedLibraryId = 1,
       query = "",
       albums = emptyList(),
-      searchAlbums = emptyList(),
+      search = null,
       shuffle = null,
       notice = LibraryNotice.Failed(SyncFailure.SignInRejected(40)),
     ) as LibraryUiState.Content
@@ -271,7 +297,7 @@ class LibraryUiStateTest {
       selectedLibraryId = 1,
       query = "",
       albums = emptyList(),
-      searchAlbums = emptyList(),
+      search = null,
       shuffle = null,
       notice = LibraryNotice.Idle,
     ) as LibraryUiState.Content
@@ -286,7 +312,7 @@ class LibraryUiStateTest {
       selectedLibraryId = 1,
       query = "",
       albums = listOf(album("a1", "Test Album", 1)),
-      searchAlbums = emptyList(),
+      search = null,
       shuffle = null,
       notice = LibraryNotice.Idle,
     ) as LibraryUiState.Content
@@ -305,7 +331,7 @@ class LibraryUiStateTest {
       // `o1` names a library this account no longer has -- its role is unknown, so it opens as an
       // album rather than being guessed into the book player.
       albums = listOf(album("b1", "A Book", 2), album("a1", "An Album", 1), album("o1", "Orphan", 9)),
-      searchAlbums = emptyList(),
+      search = null,
       shuffle = null,
       notice = LibraryNotice.Idle,
     )
@@ -315,5 +341,83 @@ class LibraryUiStateTest {
     assertThat(state.opensAsBook("a1")).isFalse
     assertThat(state.opensAsBook("unknown")).isFalse
     assertThat(LibraryUiState.Loading.opensAsBook("b1")).isFalse
+  }
+
+  // ---- A search ---------------------------------------------------------------------------------
+
+  @Test
+  fun `a search shows the songs and the artists it found, not only the albums`() {
+    // The reported defect: "we can't search titles". They were found and thrown away.
+    val songs = listOf(song("s2", "Zebra", 1), song("s1", "Apple", 1))
+    val artists = listOf(artist("ar2", "Zed"), artist("ar1", "Abba"))
+
+    val state = searching("x", found("x", songs = songs, artists = artists))
+
+    // The search's own order, which is best match first.
+    assertThat(state.found).isEqualTo(FoundRows(songs, artists, artist = null))
+    assertThat(state.albums).isEmpty()
+    assertThat(state.emptyReason).isNull()
+  }
+
+  @Test
+  fun `the library stays on screen until the first answer is in`() {
+    val state = searching("x", search = null)
+
+    assertThat(state.albums.map { it.name }).containsExactly("On The Shelf")
+    assertThat(state.found).isNull()
+    assertThat(state.query).isEqualTo("x")
+  }
+
+  @Test
+  fun `an empty answer names the search it answers, not the letter typed since`() {
+    // Otherwise "xyz" matching nothing would claim the same of "xy" for as long as that search
+    // takes, on the way back to something that does match.
+    val state = searching("xy", found("xyz"))
+
+    assertThat(state.emptyReason).isEqualTo(LibraryEmptyReason.SearchNoMatch("xyz"))
+  }
+
+  @Test
+  fun `an opened artist's albums stand in for the results`() {
+    val opened = artist("ar1", "Abba")
+    val answer = found("a", songs = listOf(song("s1", "A", 1)), albums = listOf(album("x", "Found", 1)))
+      .copy(artist = ArtistAlbums(opened, listOf(album("a7", "Arrival", 1))))
+
+    val state = searching("a", answer)
+
+    assertThat(state.albums.map { it.name }).containsExactly("Arrival")
+    assertThat(state.found).isEqualTo(FoundRows(emptyList(), emptyList(), opened))
+  }
+
+  @Test
+  fun `a found chapter opens its book, and a found song does not`() {
+    val answer = found("part", songs = listOf(song("c1", "Part One", 2), song("s1", "Party", 1)))
+
+    val state = searching("part", answer, libraries = listOf(music, books))
+
+    assertThat(state.bookOfFoundSong(0)).isEqualTo("album-1")
+    assertThat(state.bookOfFoundSong(1)).isNull()
+    assertThat(state.bookOfFoundSong(2)).isNull()
+    assertThat(searching("", null).bookOfFoundSong(0)).isNull()
+    assertThat(LibraryUiState.Loading.bookOfFoundSong(0)).isNull()
+  }
+
+  @Test
+  fun `a found song can be queued, and a found chapter cannot`() {
+    val answer = found("part", songs = listOf(song("c1", "Part One", 2), song("s1", "Party", 1)))
+
+    val state = searching("part", answer, libraries = listOf(music, books))
+
+    assertThat(state.found?.songs?.map(state::canQueue)).containsExactly(false, true)
+  }
+
+  @Test
+  fun `the counts on a found artist and on the folded rows read as English`() {
+    assertThat(albumCountLabel(1)).isEqualTo("1 album")
+    assertThat(albumCountLabel(12)).isEqualTo("12 albums")
+    assertThat(moreSongsLabel(1)).isEqualTo("Show 1 more song")
+    assertThat(moreSongsLabel(45)).isEqualTo("Show 45 more songs")
+    assertThat(moreArtistsLabel(1)).isEqualTo("Show 1 more artist")
+    assertThat(moreArtistsLabel(2)).isEqualTo("Show 2 more artists")
   }
 }

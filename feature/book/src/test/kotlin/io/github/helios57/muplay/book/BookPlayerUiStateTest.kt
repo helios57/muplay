@@ -2,15 +2,18 @@ package io.github.helios57.muplay.book
 
 import androidx.media3.common.MediaMetadata
 import io.github.helios57.muplay.media.BookChapter
+import io.github.helios57.muplay.media.PlaybackFailure
 import io.github.helios57.muplay.media.PlaybackState
 import io.github.helios57.muplay.model.BookSettings
 import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.Bookmark
+import io.github.helios57.muplay.model.SkipLengths
 import io.github.helios57.muplay.model.SleepTimerState
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
 /**
- * Everything the book player shows, derived from four inputs and no Android.
+ * Everything the book player shows, derived from three inputs and no Android.
  *
  * The chapter a listener is in is **computed from the position**, not stored, so this is where
  * "which chapter am I in" is actually gated. The timeline used below is a multi-file book, because
@@ -37,18 +40,26 @@ class BookPlayerUiStateTest {
       durationMs = 6_000, mediaType = MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER, speed = speed,
     )
 
-  private fun state(mediaId: String, positionMs: Long, speed: Float = 1f) = bookPlayerUiState(
-    playback = playback(mediaId, positionMs, speed = speed),
-    book = book,
-    timeline = timeline,
-    settings = BookSettings("book", speed, skipSilence = false),
-    sleepTimer = SleepTimerState.Off,
-  ) as BookPlayerUiState.Content
+  private fun loaded(
+    book: BookSummary? = this.book,
+    timeline: List<BookChapter> = this.timeline,
+    settings: BookSettings = BookSettings.default("book"),
+    edits: BookmarkEdits = BookmarkEdits(),
+  ) = loadedBook(book, timeline, settings, SkipLengths(backSeconds = 10, forwardSeconds = 45), edits)
+
+  private fun content(
+    playback: PlaybackState,
+    loaded: LoadedBook = loaded(),
+    sleepTimer: SleepTimerState = SleepTimerState.Off,
+  ) = bookPlayerUiState(playback, sleepTimer, loaded) as BookPlayerUiState.Content
+
+  private fun state(mediaId: String, positionMs: Long, speed: Float = 1f) =
+    content(playback(mediaId, positionMs, speed = speed))
 
   @Test
   fun `nothing playing is its own state`() {
     assertThat(
-      bookPlayerUiState(PlaybackState.NOTHING_PLAYING, null, emptyList(), BookSettings.default("b"), SleepTimerState.Off),
+      bookPlayerUiState(PlaybackState.NOTHING_PLAYING, SleepTimerState.Off, loaded(book = null)),
     ).isEqualTo(BookPlayerUiState.NothingPlaying)
   }
 
@@ -59,7 +70,7 @@ class BookPlayerUiStateTest {
     // Without this case only the `mediaId == null` half of the guard is ever executed, and a
     // `bookPlayerUiState` that dereferenced `book!!` would still pass every other test here.
     assertThat(
-      bookPlayerUiState(playback("p1", 1_000), null, timeline, BookSettings.default("b"), SleepTimerState.Off),
+      bookPlayerUiState(playback("p1", 1_000), SleepTimerState.Off, loaded(book = null)),
     ).isEqualTo(BookPlayerUiState.NothingPlaying)
   }
 
@@ -97,13 +108,7 @@ class BookPlayerUiStateTest {
       BookChapter(1, "B", "m4b", 0, 9_000, 15_000, 9_000),
     )
 
-    val content = bookPlayerUiState(
-      playback = playback("m4b", 12_000),
-      book = book,
-      timeline = singleFile,
-      settings = BookSettings.default("book"),
-      sleepTimer = SleepTimerState.Off,
-    ) as BookPlayerUiState.Content
+    val content = content(playback("m4b", 12_000), loaded(timeline = singleFile))
 
     assertThat(content.positionInChapterMs).isEqualTo(3_000L)
     assertThat(content.chapterDurationMs).isEqualTo(6_000L)
@@ -116,10 +121,7 @@ class BookPlayerUiStateTest {
     // goes negative, and a negative position drives a progress bar backwards off its own track.
     val late = listOf(BookChapter(0, "A", "m4b", 0, 500, 9_000, 500))
 
-    val content = bookPlayerUiState(
-      playback = playback("m4b", 0), book = book, timeline = late,
-      settings = BookSettings.default("book"), sleepTimer = SleepTimerState.Off,
-    ) as BookPlayerUiState.Content
+    val content = content(playback("m4b", 0), loaded(timeline = late))
 
     assertThat(content.positionInChapterMs).isZero
   }
@@ -139,6 +141,67 @@ class BookPlayerUiStateTest {
   }
 
   @Test
+  fun `the time left is the listener's, in the chapter and in the book, at the speed they hear it`() {
+    // "Two", 2 000 of 6 000 heard, so 4 000 are left of the chapter and 9 000 of the book.
+    val normal = state("p2", 2_000)
+    assertThat(normal.chapterRemainingMs).isEqualTo(4_000L)
+    assertThat(normal.bookRemainingMs).isEqualTo(9_000L)
+
+    val double = state("p2", 2_000, speed = 2f)
+    assertThat(double.chapterRemainingMs).isEqualTo(2_000L)
+    assertThat(double.bookRemainingMs).isEqualTo(4_500L)
+    // The places themselves do not move with the speed.
+    assertThat(double.positionInChapterMs).isEqualTo(2_000L)
+    assertThat(double.chapterDurationMs).isEqualTo(6_000L)
+    assertThat(double.bookPositionMs).isEqualTo(6_000L)
+  }
+
+  @Test
+  fun `a position past the chapter's own end leaves nothing of the chapter`() {
+    // "Three" is 5 000 long.
+    assertThat(state("p3", 9_000).chapterRemainingMs).isZero
+  }
+
+  @Test
+  fun `the chapter being heard is the one the slider is drawn for`() {
+    assertThat(state("p1", 1_000).currentChapter).isEqualTo(timeline[0])
+    assertThat(state("p3", 1_000).currentChapter).isEqualTo(timeline[2])
+  }
+
+  @Test
+  fun `the skip lengths, the bookmarks and the undo reach the screen`() {
+    val bookmark = Bookmark(1, "book", "p2", 1_000, "The letter", 0)
+    val content = content(
+      playback("p1", 0),
+      loaded(edits = BookmarkEdits(listOf(bookmark), deleted = bookmark.copy(id = 2))),
+    )
+
+    assertThat(content.skipLengths).isEqualTo(SkipLengths(backSeconds = 10, forwardSeconds = 45))
+    assertThat(content.bookmarks.map { it.title }).containsExactly("The letter")
+    assertThat(content.bookmarks.single().place).isEqualTo("0:05")
+    assertThat(content.offersBookmarkUndo).isTrue
+    assertThat(state("p1", 0).offersBookmarkUndo).isFalse
+  }
+
+  @Test
+  fun `the bookmark dialog stays where it was opened while the book plays on`() {
+    val draft = BookmarkEdits(draft = BookmarkDraft("book", "p2", 1_000))
+
+    assertThat(content(playback("p2", 1_000), loaded(edits = draft)).bookmarkDraftPlace)
+      .isEqualTo("Two, 0:05")
+    assertThat(content(playback("p3", 4_000), loaded(edits = draft)).bookmarkDraftPlace)
+      .isEqualTo("Two, 0:05")
+    assertThat(state("p2", 1_000).bookmarkDraftPlace).isNull()
+  }
+
+  @Test
+  fun `a failure is carried through, and there is none until there is`() {
+    assertThat(content(playback("p1", 0).copy(failure = PlaybackFailure.Server)).failure)
+      .isEqualTo(PlaybackFailure.Server)
+    assertThat(state("p1", 0).failure).isNull()
+  }
+
+  @Test
   fun `the speed shown is the book's`() {
     // Two speeds. A UI that hardcoded 1.0 -- easy, because that is what the player reports for
     // most of a session -- passes one of these.
@@ -148,11 +211,10 @@ class BookPlayerUiStateTest {
 
   @Test
   fun `the sleep timer is carried through, running or not`() {
-    val running = bookPlayerUiState(
-      playback = playback("p1", 0), book = book, timeline = timeline,
-      settings = BookSettings.default("book"),
+    val running = content(
+      playback("p1", 0),
       sleepTimer = SleepTimerState.Running(90_000L, untilEndOfChapter = true, isFading = false),
-    ) as BookPlayerUiState.Content
+    )
 
     assertThat(running.sleepTimer).isEqualTo(SleepTimerState.Running(90_000L, true, false))
     assertThat(state("p1", 0).sleepTimer).isEqualTo(SleepTimerState.Off)
@@ -162,10 +224,8 @@ class BookPlayerUiStateTest {
   fun `skip silence comes from the book's settings and not from the player`() {
     // The one field on this state that is read from `settings` rather than from `playback`, and
     // therefore the one a state built entirely out of `PlaybackState` would get wrong.
-    val on = bookPlayerUiState(
-      playback = playback("p1", 0), book = book, timeline = timeline,
-      settings = BookSettings("book", 1f, skipSilence = true), sleepTimer = SleepTimerState.Off,
-    ) as BookPlayerUiState.Content
+    val on =
+      content(playback("p1", 0), loaded(settings = BookSettings("book", 1f, skipSilence = true)))
 
     assertThat(on.skipSilence).isTrue
     assertThat(state("p1", 0).skipSilence).isFalse
@@ -175,11 +235,10 @@ class BookPlayerUiStateTest {
   fun `a book whose chapters have not loaded yet still shows the transport`() {
     // Chapter extraction is an HTTP round trip. A player that showed nothing until it finished
     // would be blank for a second every time a book opened.
-    val content = bookPlayerUiState(
-      playback = playback("p1", 1_000), book = book, timeline = emptyList(),
-      settings = BookSettings.default("book"), sleepTimer = SleepTimerState.Off,
-    ) as BookPlayerUiState.Content
+    val content = content(playback("p1", 1_000), loaded(timeline = emptyList()))
 
+    assertThat(content.currentChapter).isNull()
+    assertThat(content.chapterNumber).isZero
     assertThat(content.chapterTitle).isEqualTo("Multi Part Book")
     assertThat(content.chapterCount).isZero
     assertThat(content.bookPositionMs).isEqualTo(1_000L)
@@ -189,19 +248,16 @@ class BookPlayerUiStateTest {
   fun `with no chapters the chapter length falls back to the playing item's own duration`() {
     // And it is clamped, because `PlaybackState.durationMs` is `0` before the extractor has
     // measured anything and `C.TIME_UNSET`-derived negatives have reached this field before.
-    val unknown = bookPlayerUiState(
-      playback = playback("p1", 1_000).copy(durationMs = -1L), book = book, timeline = emptyList(),
-      settings = BookSettings.default("book"), sleepTimer = SleepTimerState.Off,
-    ) as BookPlayerUiState.Content
+    val unread = loaded(timeline = emptyList())
+    val unknown = content(playback("p1", 1_000).copy(durationMs = -1L), unread)
 
     assertThat(unknown.chapterDurationMs).isZero
+    assertThat(unknown.chapterRemainingMs).isZero
 
-    val known = bookPlayerUiState(
-      playback = playback("p1", 1_000), book = book, timeline = emptyList(),
-      settings = BookSettings.default("book"), sleepTimer = SleepTimerState.Off,
-    ) as BookPlayerUiState.Content
+    val known = content(playback("p1", 1_000), unread)
 
     assertThat(known.chapterDurationMs).isEqualTo(6_000L)
+    assertThat(known.chapterRemainingMs).isEqualTo(5_000L)
   }
 
   @Test

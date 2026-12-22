@@ -14,6 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.helios57.muplay.model.SleepTimerRequest
 import io.github.helios57.muplay.model.SleepTimerState
 import io.github.helios57.muplay.model.Song
+import io.github.helios57.muplay.model.StopMark
 import io.github.helios57.muplay.model.StreamFormat
 import java.io.File
 import java.time.Clock
@@ -273,23 +274,25 @@ class SleepTimerControllerTest {
   }
 
   @Test
-  fun aShakeExtendsAnEndOfChapterTimerByMediaRatherThanByWallClock() {
-    // The other arm of `extend`'s countdown, and it is a different unit: "five more minutes" of a
-    // chapter timer is five more minutes of the **book**, so the stop position moves, not a clock.
+  fun aShakeTurnsAnEndOfChapterTimerIntoAWallClockOneThatIsLongerByTheExtension() {
+    // "End of chapter and five minutes" is no position in the book. Where a chapter is a file, the
+    // mark used to move past that file's end, and the timer fired at the end of the chapter anyway.
     val harness = startBook()
     val subject = timer(harness)
 
     val (before, after) = harness.onMain {
       val stopAt = harness.player.currentPosition + AHEAD_MS
       subject.start(SleepTimerRequest.UntilPosition(book.id, stopAt))
-      val before = (subject.state.value as SleepTimerState.Running).remainingMs
+      val before = subject.state.value as SleepTimerState.Running
       subject.onShake()
-      before to (subject.state.value as SleepTimerState.Running).remainingMs
+      before to subject.state.value as SleepTimerState.Running
     }
     harness.onMain { subject.cancel() }
 
-    assertThat(after - before)
-      .describedAs("media milliseconds added to an end-of-chapter timer by one shake")
+    assertThat(before.untilEndOfChapter).isTrue
+    assertThat(after.untilEndOfChapter)
+      .describedAs("the screen must not go on promising the end of the chapter").isFalse
+    assertThat(after.remainingMs - before.remainingMs)
       .isBetween(SleepTimerController.EXTENSION_MS - 500L, SleepTimerController.EXTENSION_MS + 500L)
   }
 
@@ -380,6 +383,104 @@ class SleepTimerControllerTest {
       !harness.player.isPlaying
     }
     assertThat(harness.onMain { harness.player.currentPosition }).isBetween(14_500L, 16_000L)
+    assertThat(harness.onMain { harness.player.volume }).isEqualTo(FULL_VOLUME)
+  }
+
+  @Test
+  fun aTimerStepsTheBookBackOverWhatItFadedOut() {
+    val harness = startBook()
+    harness.onMain { harness.player.seekTo(6_000L) }
+    harness.awaitPositionAtLeast(6_100L, timeoutMs = PLAYBACK_TIMEOUT_MS)
+    val subject = timer(harness, fadeMs = 2_000L)
+
+    val heardTo = harness.onMain {
+      subject.start(SleepTimerRequest.Duration(COUNTDOWN_MS))
+      harness.player.currentPosition + COUNTDOWN_MS
+    }
+    harness.await("playback to pause", timeoutMs = FIRE_TIMEOUT_MS) { !harness.player.isPlaying }
+
+    // Two seconds were said into a fading volume. One of them is slack for a slow tick.
+    assertThat(harness.onMain { harness.player.currentPosition })
+      .isBetween(heardTo - 2_600L, heardTo - 1_000L)
+  }
+
+  @Test
+  fun aTimerThatRunsOutOnAPausedBookLeavesItWhereItIs() {
+    val harness = startBook()
+    val subject = timer(harness, fadeMs = 2_000L)
+    val pausedAt = harness.onMain {
+      harness.player.seekTo(8_000L)
+      harness.player.pause()
+      subject.start(SleepTimerRequest.Duration(500L))
+      harness.player.currentPosition
+    }
+
+    val deadline = System.currentTimeMillis() + FIRE_TIMEOUT_MS
+    while (subject.state.value != SleepTimerState.Off && System.currentTimeMillis() < deadline) {
+      Thread.sleep(50L)
+    }
+
+    assertThat(subject.state.value).isEqualTo(SleepTimerState.Off)
+    assertThat(harness.onMain { harness.player.currentPosition }).isEqualTo(pausedAt)
+  }
+
+  @Test
+  fun aTimerDoesNotStepMusicBack() {
+    val harness = startQueue(listOf(book), isAudiobook = false)
+    harness.onMain { harness.player.seekTo(6_000L) }
+    harness.awaitPositionAtLeast(6_100L, timeoutMs = PLAYBACK_TIMEOUT_MS)
+    val subject = timer(harness, fadeMs = 2_000L)
+
+    val heardTo = harness.onMain {
+      subject.start(SleepTimerRequest.Duration(COUNTDOWN_MS))
+      harness.player.currentPosition + COUNTDOWN_MS
+    }
+    harness.await("playback to pause", timeoutMs = FIRE_TIMEOUT_MS) { !harness.player.isPlaying }
+
+    assertThat(harness.onMain { harness.player.currentPosition }).isGreaterThan(heardTo - 700L)
+  }
+
+  @Test
+  fun anEndOfChapterTimerFollowsTheListenerToAnotherChapter() {
+    // Set in the first chapter, then the listener skips to the third. It used to stand on the first
+    // chapter's end, already gone by, and paused the book the moment the skip landed.
+    val harness = startBook()
+    val subject = timer(harness)
+    val ends = listOf(4_000L, 9_000L, 15_000L).map { StopMark(book.id, it) }
+
+    harness.onMain {
+      subject.start(SleepTimerRequest.UntilPosition(book.id, 4_000L, ends))
+      harness.player.seekTo(12_500L)
+    }
+
+    harness.awaitPositionAtLeast(13_500L, timeoutMs = PLAYBACK_TIMEOUT_MS)
+    assertThat(harness.onMain { harness.player.isPlaying })
+      .describedAs("still playing inside the chapter that was skipped to").isTrue
+    harness.await("playback to pause at that chapter's end", timeoutMs = FIRE_TIMEOUT_MS) {
+      !harness.player.isPlaying
+    }
+    assertThat(harness.onMain { harness.player.currentPosition }).isBetween(14_500L, 16_000L)
+  }
+
+  @Test
+  fun anEndOfChapterTimerFiresWhenTheBookRunsOutJustShortOfItsMark() {
+    // A chapter list can name an end a little past the audio. The player stops there for good,
+    // the mark was never reached, and the volume stayed faded for whatever was played next.
+    val harness = startBook()
+    harness.onMain { harness.player.seekTo(harness.player.duration - 1_500L) }
+    val subject = timer(harness, fadeMs = 5_000L)
+    harness.onMain {
+      subject.start(
+        SleepTimerRequest.UntilPosition(book.id, harness.player.duration + 2_000L),
+      )
+    }
+
+    harness.await("the book to end", timeoutMs = FIRE_TIMEOUT_MS) {
+      harness.player.playbackState == Player.STATE_ENDED
+    }
+    harness.await("the timer to go off", timeoutMs = FIRE_TIMEOUT_MS) {
+      subject.state.value == SleepTimerState.Off
+    }
     assertThat(harness.onMain { harness.player.volume }).isEqualTo(FULL_VOLUME)
   }
 
@@ -616,7 +717,7 @@ class SleepTimerControllerTest {
 
   /** [songs] as a queue on the **shipping** player, playing, from the top. */
   @OptIn(UnstableApi::class)
-  private fun startQueue(songs: List<Song>): PlayerHarness {
+  private fun startQueue(songs: List<Song>, isAudiobook: Boolean = true): PlayerHarness {
     val cache = MediaCache.create(context, File(cacheDir, "run-${System.nanoTime()}"))
     cleanups += { cache.release() }
     lateinit var harness: PlayerHarness
@@ -630,19 +731,19 @@ class SleepTimerControllerTest {
         ).createExoPlayer(),
       )
       harnesses += harness
-      harness.player.setMediaItems(songs.map(::itemFor))
+      harness.player.setMediaItems(songs.map { itemFor(it, isAudiobook) })
       harness.player.prepare()
       harness.player.play()
     }
     return harness
   }
 
-  private fun itemFor(song: Song): MediaItem =
+  private fun itemFor(song: Song, isAudiobook: Boolean): MediaItem =
     MediaItems.of(
       song = song,
       streamUri = RealTrackBytes.rawStreamUrl(song),
       artworkId = null,
-      isAudiobook = true,
+      isAudiobook = isAudiobook,
       format = StreamFormat.Raw,
     )
 

@@ -6,6 +6,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -22,14 +23,12 @@ import java.io.File
  *
  * The directory lives under `context.cacheDir`, which the OS may reclaim under storage pressure.
  * That is the right trade for a cache of data the server still has: losing it costs a re-download
- * and never a wrong answer. Downloads that must survive are deferred by spec section 9 and would
- * need a different directory and a different service.
+ * and never a wrong answer. What must survive -- saved playlists and often-played songs -- lives in
+ * the second cache below.
  *
- * A `CacheDataSource` can only cache a **bounded** resource, which is the second reason this
- * client asks Navidrome for `format=raw`. Measured against the real container: `format=raw`
- * always sends an accurate `Content-Length`, while a live transcode sends none and refuses
- * ranges — so a transcoded stream is not merely unseekable, it is uncacheable as a complete
- * resource. Anyone tempted to "save bandwidth" by defaulting to mp3 is turning this cache off.
+ * `format=raw` always sends an accurate `Content-Length`; a live transcode sends none and refuses
+ * ranges. ExoPlayer asks for such an answer not to be cached, so `MuPlayDataSourceFactory` overrules
+ * it, and a transcode ends up here whole once it has been played to its end.
  */
 @OptIn(UnstableApi::class)
 object MediaCache {
@@ -75,8 +74,9 @@ object MediaCache {
   const val OFFLINE_DIRECTORY_NAME: String = "offline"
 
   /**
-   * Saved playlists' audio: in `filesDir`, so the system never clears it, and never evicted, so
-   * only removing the playlist frees it. See `OfflineAudioCache`.
+   * The audio of saved playlists and often-played songs: in `filesDir`, so the system never clears
+   * it, and with no evictor, because what may go is `OfflineDownloads`' decision and not a matter
+   * of what was read last. See `OfflineAudioCache`.
    */
   fun createOffline(
     context: Context,
@@ -84,3 +84,12 @@ object MediaCache {
     directory: File = File(context.filesDir, OFFLINE_DIRECTORY_NAME),
   ): Cache = SimpleCache(directory, NoOpCacheEvictor(), database)
 }
+
+/**
+ * How big [key] is, or null unless every byte of it is here. The length is known once a server sent
+ * it or a body was read to its end, so an entry without one is by definition a part of a song.
+ */
+@OptIn(UnstableApi::class)
+internal fun Cache.wholeSizeOf(key: String): Long? =
+  ContentMetadata.getContentLength(getContentMetadata(key))
+    .takeIf { it > 0 && isCached(key, 0, it) }

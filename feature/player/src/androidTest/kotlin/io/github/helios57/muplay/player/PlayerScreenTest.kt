@@ -1,8 +1,15 @@
 package io.github.helios57.muplay.player
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -18,16 +25,20 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.model.SongRating
 import io.github.helios57.muplay.media.PlaybackFailure
+import io.github.helios57.muplay.media.Repeat
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.within
 import org.junit.Rule
@@ -71,6 +82,7 @@ class PlayerScreenTest {
         onScrubFinished = { actions += "scrubFinished" },
         onRetry = { actions += "retry" },
         onThumb = { thumbs += it },
+        onRepeat = { actions += "repeat" },
         onOpenQueue = { actions += "openQueue" },
       )
     }
@@ -88,6 +100,7 @@ class PlayerScreenTest {
         onScrubFinished = { actions += "scrubFinished" },
         onRetry = { actions += "retry" },
         onThumb = { thumbs += it },
+        onRepeat = { actions += "repeat" },
         onOpenQueue = { actions += "openQueue" },
         castDeviceName = castDeviceName,
         castButton = { TextButton(onClick = { actions += "cast" }) { Text(CAST_SLOT_LABEL) } },
@@ -693,4 +706,75 @@ class PlayerScreenTest {
     composeRule.onNodeWithText(RATING_FAILED_LABEL).assertDoesNotExist()
   }
 
+  // ---- Repeat ----
+
+  @Test
+  fun theRepeatButtonSaysWhichModeItIsInAndReportsATap() {
+    var repeat by mutableStateOf(Repeat.OFF)
+    composeRule.setContent {
+      PlayerScreen(
+        uiState = content(PLAYING.copy(repeat = repeat)),
+        onPlayPause = {},
+        onNext = {},
+        onPrevious = {},
+        onScrubTo = {},
+        onScrubFinished = {},
+        onRetry = {},
+        onThumb = {},
+        onRepeat = { repeat = repeat.next() },
+        onOpenQueue = {},
+      )
+    }
+
+    for (mode in listOf(Repeat.OFF, Repeat.ALL, Repeat.ONE, Repeat.OFF)) {
+      composeRule.onNodeWithContentDescription(repeatLabel(mode))
+        .assertHeightIsAtLeast(48.dp)
+        .performClick()
+    }
+    assertThat(repeat).isEqualTo(Repeat.ALL)
+  }
+
+  @Test
+  fun aPlayerThatCannotRepeatOffersNoRepeatButton() {
+    show(content(PLAYING.copy(repeat = null)))
+
+    for (mode in Repeat.entries) {
+      composeRule.onNodeWithContentDescription(repeatLabel(mode)).assertDoesNotExist()
+    }
+  }
+
+  // ---- On its side ----
+
+  @Test
+  fun aPhoneOnItsSideShowsTheArtworkAndReachesEveryControl() {
+    composeRule.setContent {
+      // A phone's 800x360, less the bars above and below.
+      Box(Modifier.requiredSize(width = 740.dp, height = 300.dp).testTag("window")) {
+        PlayerScreen(
+          uiState = content(PLAYING.copy(repeat = Repeat.OFF)),
+          onPlayPause = { actions += "playPause" },
+          onNext = {},
+          onPrevious = {},
+          onScrubTo = {},
+          onScrubFinished = {},
+          onRetry = {},
+          onThumb = {},
+          onRepeat = { actions += "repeat" },
+          onOpenQueue = {},
+        )
+      }
+    }
+
+    val window = composeRule.onNodeWithTag("window").fetchSemanticsNode().boundsInRoot
+    val artwork = composeRule.onNodeWithContentDescription(ARTWORK_DESCRIPTION).fetchSemanticsNode()
+    assertThat(artwork.size.width).isEqualTo(artwork.size.height)
+    assertThat(artwork.size.height).isGreaterThan(window.height.toInt() / 2)
+    // Beside it, so it takes none of the controls' height.
+    val title = composeRule.onNodeWithText(TRACK_TITLE).fetchSemanticsNode()
+    assertThat(title.positionInRoot.x).isGreaterThan(artwork.boundsInRoot.right)
+
+    composeRule.onNodeWithContentDescription(PAUSE_LABEL).performScrollTo().performClick()
+    composeRule.onNodeWithContentDescription(repeatLabel(Repeat.OFF)).performScrollTo().performClick()
+    assertThat(actions).containsExactly("playPause", "repeat")
+  }
 }

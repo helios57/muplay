@@ -13,7 +13,11 @@ import io.github.helios57.muplay.model.Song
 import io.github.helios57.muplay.model.StreamFormat
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
@@ -39,10 +43,11 @@ import org.junit.runner.RunWith
  * wall-clock window rather than a property: `player.playbackParameters.speed` being right is the
  * "was asked to play" mistake, satisfied by a decoder that never produced a sample.
  *
- * `skipSilenceEnabled` is asserted as a property, deliberately and with the reason stated: the
- * field under test is *the mapping from book to flag*, and the flag's effect on the audio is
- * Media3's contract rather than this project's. Reading it back off the real player is a real
- * observation; recording that a setter was called would not be.
+ * `skipSilenceEnabled` is asserted as a property where the field under test is *the mapping from
+ * book to flag*: the flag's effect on the audio is Media3's contract rather than this project's.
+ * Reading it back off the real player is a real observation; recording that a setter was called
+ * would not be. One test measures the effect all the same, because the switch is used while a book
+ * is playing and nobody had heard it take hold there.
  *
  * ### The source is a `Map`, not `AudiobookSnapshot`
  *
@@ -84,6 +89,11 @@ class BookSpeedControllerTest {
    * first of two writes, which is exactly the one that would name the wrong book.
    */
   private val persisted = CopyOnWriteArrayList<Pair<String, Float>>()
+
+  /** While set, a write waits for it: a database that has not answered yet. */
+  @Volatile private var persisting: CompletableDeferred<Unit>? = null
+
+  private val controllers = mutableListOf<BookSpeedController>()
 
   @Before
   fun setUp() {
@@ -235,6 +245,47 @@ class BookSpeedControllerTest {
     assertThat(listOf(onBook, onMusic)).containsExactly(true, false)
   }
 
+  /**
+   * The switch used while the book is talking, measured by how long a silence takes. Sixteen
+   * seconds of it: with the switch off the first two take two, and once it is on the other
+   * thirteen take a moment, with no pause, seek or new item in between.
+   */
+  @Test
+  fun turningSilenceSkippingOnWhileABookPlaysShortensTheSilenceItIsIn() {
+    val server = MockWebServer()
+    cleanups += { server.close() }
+    server.dispatcher = wavDispatcher(toneSilenceTone(silenceSeconds = 16))
+    server.start()
+    items["quiet"] =
+      AudiobookItem("quiet", "quiet-book", 0L, 0L, isFinished = false, speed = 1.0f, skipSilence = false)
+    val harness = startItems(
+      listOf(
+        MediaItem.Builder()
+          .setMediaId("quiet")
+          .setUri(server.url("/quiet.wav").toString())
+          .setCustomCacheKey("quiet")
+          .build(),
+      ),
+    )
+    harness.awaitPositionAtLeast(2_000L, timeoutMs = PLAYBACK_TIMEOUT_MS)
+
+    val offFrom = SystemClock.elapsedRealtime()
+    harness.awaitPositionAtLeast(4_000L, timeoutMs = PLAYBACK_TIMEOUT_MS)
+    val twoSecondsOff = SystemClock.elapsedRealtime() - offFrom
+
+    items["quiet"] = items.getValue("quiet").copy(skipSilence = true)
+    harness.onMain { controllers.single().applyCurrent() }
+    val onFrom = SystemClock.elapsedRealtime()
+    harness.awaitPositionAtLeast(17_000L, timeoutMs = PLAYBACK_TIMEOUT_MS)
+    val thirteenSecondsOn = SystemClock.elapsedRealtime() - onFrom
+
+    harness.assertNoPlaybackError()
+    assertThat(twoSecondsOff).isGreaterThan(1_500L)
+    // Media3 keeps up to two seconds of a long silence, and what is already in the audio track
+    // plays out first.
+    assertThat(thirteenSecondsOn).isLessThan(6_500L)
+  }
+
   @Test
   fun theBooksSpeedAndItsSilenceFlagAreAppliedIndependently(): Unit = runBlocking {
     // A book at normal speed that *does* skip silence, and a book at an unusual speed that does
@@ -290,6 +341,92 @@ class BookSpeedControllerTest {
     assertThat(persisted)
       .describedAs("a programmatic apply must never be written back as a listener's choice")
       .isEmpty()
+  }
+
+  @Test
+  fun tappingFasterAndStraightBackLeavesTheBookWhereItWas(): Unit = runBlocking {
+    // The snapshot still says 1.0 while the first tap is being written, so a comparison with the
+    // *stored* speed took the second tap for no change. The first then landed, and the book ran on
+    // at the speed the listener had just turned down.
+    val first = book(LONG_BOOK, speed = 1.0f)
+    val harness = startQueue(listOf(first))
+
+    harness.onMain {
+      harness.player.setPlaybackSpeed(1.1f)
+      harness.player.setPlaybackSpeed(1.0f)
+    }
+
+    assertThat(persisted).containsExactly(bookIdOf(first) to 1.1f, bookIdOf(first) to 1.0f)
+  }
+
+  @Test
+  fun aSettingsChangeDoesNotUndoATapThatIsStillBeingStored(): Unit = runBlocking {
+    val first = book(LONG_BOOK, speed = 1.0f)
+    val harness = startQueue(listOf(first))
+    val held = CompletableDeferred<Unit>()
+    persisting = held
+
+    harness.onMain { harness.player.setPlaybackSpeed(1.4f) }
+    // The skip-silence switch, say: the snapshot re-emits with the old speed still in it.
+    items[first.id] = items.getValue(first.id).copy(skipSilence = true)
+    harness.onMain { controllers.single().applyCurrent() }
+
+    assertThat(harness.onMain { harness.player.playbackParameters.speed }).isEqualTo(1.4f)
+    assertThat(harness.onMain { harness.player.skipSilenceEnabled }).isTrue
+    held.complete(Unit)
+    assertThat(persisted).containsExactly(bookIdOf(first) to 1.4f)
+  }
+
+  @Test
+  fun aPickStillBeingStoredBelongsToItsOwnBookOnly(): Unit = runBlocking {
+    val first = book(LONG_BOOK, speed = 1.0f)
+    val harness = startQueue(listOf(first, book(SHORT_BOOK, speed = 0.75f), song(SONG)))
+    persisting = CompletableDeferred()
+
+    val speeds = harness.onMain {
+      harness.player.setPlaybackSpeed(1.4f)
+      harness.player.seekTo(1, 0L)
+      val onTheOtherBook = harness.player.playbackParameters.speed
+      harness.player.seekTo(2, 0L)
+      val onMusic = harness.player.playbackParameters.speed
+      harness.player.seekTo(0, 0L)
+      listOf(onTheOtherBook, onMusic, harness.player.playbackParameters.speed)
+    }
+
+    // The book it was picked for has it back although nothing has been stored yet.
+    assertThat(speeds).containsExactly(0.75f, 1.0f, 1.4f)
+  }
+
+  @Test
+  fun aFinishedWriteDoesNotForgetALaterPick(): Unit = runBlocking {
+    val first = book(LONG_BOOK, speed = 1.0f)
+    val harness = startQueue(listOf(first))
+    val firstWrite = CompletableDeferred<Unit>()
+    val secondWrite = CompletableDeferred<Unit>()
+
+    persisting = firstWrite
+    harness.onMain { harness.player.setPlaybackSpeed(1.4f) }
+    harness.onMain { harness.player.setPlaybackSpeed(1.6f) }
+    persisting = secondWrite
+    // The first is stored, the second is not. A re-read now still finds 1.0 in the snapshot.
+    harness.onMain { firstWrite.complete(Unit) }
+    harness.onMain { controllers.single().applyCurrent() }
+
+    assertThat(persisted).containsExactly(bookIdOf(first) to 1.4f)
+    assertThat(harness.onMain { harness.player.playbackParameters.speed }).isEqualTo(1.6f)
+    harness.onMain { secondWrite.complete(Unit) }
+    assertThat(persisted.last()).isEqualTo(bookIdOf(first) to 1.6f)
+  }
+
+  @Test
+  fun aSettingsChangeWithNothingLoadedLeavesThePlayerAtNormalPlayback(): Unit = runBlocking {
+    val harness = startQueue(emptyList())
+    harness.onMain { harness.player.skipSilenceEnabled = true }
+
+    harness.onMain { controllers.single().applyCurrent() }
+
+    assertThat(harness.onMain { harness.player.playbackParameters.speed }).isEqualTo(1.0f)
+    assertThat(harness.onMain { harness.player.skipSilenceEnabled }).isFalse
   }
 
   @Test
@@ -461,7 +598,9 @@ class BookSpeedControllerTest {
    * `MuPlaybackService.onCreate` -- before any queue exists -- where the transition does fire. A
    * test that relied on that ordering would be relying on an ordering it set up itself.
    */
-  private fun startQueue(songs: List<Song>): PlayingHarness {
+  private fun startQueue(songs: List<Song>): PlayingHarness = startItems(songs.map(::itemFor))
+
+  private fun startItems(queue: List<MediaItem>): PlayingHarness {
     val cache = MediaCache.create(context, File(cacheDir, "run-${System.nanoTime()}"))
     cleanups += { cache.release() }
     lateinit var started: PlayingHarness
@@ -474,10 +613,15 @@ class BookSpeedControllerTest {
       ).createExoPlayer()
       val harness = PlayerHarness(player)
       harnesses += harness
-      val controller =
-        BookSpeedController(player, source) { bookId, speed -> persisted += bookId to speed }
+      // Unconfined, so a write runs inside the call that asked for it unless [persisting] is held.
+      val controller = BookSpeedController(player, source, CoroutineScope(Dispatchers.Unconfined)) {
+          bookId, speed ->
+        persisting?.await()
+        persisted += bookId to speed
+      }
+      controllers += controller
       controller.start()
-      player.setMediaItems(songs.map(::itemFor))
+      player.setMediaItems(queue)
       controller.applyFor(player.currentMediaItem?.mediaId)
       player.prepare()
       player.play()

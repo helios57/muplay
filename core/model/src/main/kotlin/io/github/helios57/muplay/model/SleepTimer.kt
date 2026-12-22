@@ -11,12 +11,25 @@ package io.github.helios57.muplay.model
  * position in whatever happens to be playing when the tick fires, so a book that advanced to its
  * next file would keep counting toward a millisecond mark that belongs to the file before it --
  * silently, and only on multi-file books.
+ *
+ * [UntilPosition.chapterEnds] are the places the timer may be moved to when the listener jumps: the
+ * end of every chapter of the book, in play order. "End of chapter" means the chapter being heard,
+ * so pressing "next chapter" has to carry the timer along. Without them the timer found its mark
+ * already behind it, or in a file no longer playing, and paused the chapter just chosen. Still no
+ * chapter knowledge in the timer: these are positions, and the caller made the list.
  */
 sealed interface SleepTimerRequest {
   data class Duration(val millis: Long) : SleepTimerRequest
 
-  data class UntilPosition(val mediaId: String, val positionMs: Long) : SleepTimerRequest
+  data class UntilPosition(
+    val mediaId: String,
+    val positionMs: Long,
+    val chapterEnds: List<StopMark> = emptyList(),
+  ) : SleepTimerRequest
 }
+
+/** A millisecond mark inside one file. */
+data class StopMark(val mediaId: String, val positionMs: Long)
 
 /**
  * What the sleep timer is doing, as the UI sees it.

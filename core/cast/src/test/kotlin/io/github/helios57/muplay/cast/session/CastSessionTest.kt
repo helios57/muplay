@@ -26,10 +26,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 
 /**
  * **A cast session against a real renderer, a real proxy and a real router, over real sockets.**
@@ -56,7 +59,8 @@ class CastSessionTest {
 
   private val closeables = mutableListOf<Closeable>()
   private val registry = ProxyRegistry()
-  private val proxy = MediaProxyServer(ConstantUpstream(CONTENT), registry, InetAddress.getLoopbackAddress())
+  private val upstream = ConstantUpstream(CONTENT)
+  private val proxy = MediaProxyServer(upstream, registry, InetAddress.getLoopbackAddress())
     .also { closeables += it; it.start() }
   private val http = CastHttpClient()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -173,7 +177,7 @@ class CastSessionTest {
     runBlocking { session.play() }
     awaitPlaying()
     assertThat(session.playback.failure).isNull()
-    assertThat(proxy.requestLog).isNotEmpty
+    awaitCondition("the proxy answered it") { proxy.requestLog.isNotEmpty() }
   }
 
   // ---- the clock -------------------------------------------------------------------------------
@@ -312,6 +316,424 @@ class CastSessionTest {
     assertThat(fake.soapRequests.count { it.action == "SetAVTransportURI" }).isEqualTo(1)
   }
 
+  /**
+   * **"After one song it stops."** Every shape a renderer's end of track comes in.
+   *
+   * The first shape is the only one the session used to survive: the end was decided from the
+   * position read *after* the stop, and a renderer that has stopped usually says `0:00:00`.
+   */
+  @ParameterizedTest
+  @EnumSource(FakeRenderer.EndOfTrack::class)
+  fun `the queue goes on after a track ends, whatever the renderer reports once it has`(
+    ending: FakeRenderer.EndOfTrack,
+  ) {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.advance(TRACK_MS - 1_000L)
+    awaitCondition("the last seconds were heard") { session.playback.positionMs >= TRACK_MS - 1_000L }
+
+    fake.finishTrack(ending)
+    awaitCondition("the second track plays") {
+      session.playback.currentIndex == 1 && session.playback.positionAdvancing
+    }
+    fake.advance(TRACK_MS - 1_000L)
+    awaitCondition("the last seconds were heard") { session.playback.positionMs >= TRACK_MS - 1_000L }
+    fake.finishTrack(ending)
+    awaitCondition("the third track plays") {
+      session.playback.currentIndex == 2 && session.playback.positionAdvancing
+    }
+
+    assertThat(session.playback.failure).isNull()
+    // Never IDLE between two tracks: Media3 drops the foreground service of an idle player, and an
+    // app in the background is not allowed to start it again.
+    val afterStart = snapshots.dropWhile { it.playbackState != CastPlaybackState.READY }
+    assertThat(afterStart.map { it.playbackState }).doesNotContain(CastPlaybackState.IDLE)
+  }
+
+  @Test
+  fun `a track that ends while the renderer is between states still ends`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.advance(TRACK_MS - 1_000L)
+    awaitCondition("the last seconds were heard") { session.playback.positionMs >= TRACK_MS - 1_000L }
+
+    fake.transitionTo("TRANSITIONING")
+    awaitCondition("the session saw it") { !session.playback.positionAdvancing }
+    fake.finishTrack(FakeRenderer.EndOfTrack.REWINDS)
+
+    awaitCondition("the second track") { session.playback.currentIndex == 1 }
+  }
+
+  @Test
+  fun `a track that ends a few seconds before its declared length still ends`() {
+    // Libraries round durations and estimate them for VBR files, so the last position heard can be
+    // seconds short of the declared end.
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.advance(TRACK_MS - 4_000L)
+    awaitCondition("the last seconds were heard") { session.playback.positionMs >= TRACK_MS - 4_000L }
+
+    fake.finishTrack(FakeRenderer.EndOfTrack.REWINDS)
+
+    awaitCondition("the second track") { session.playback.currentIndex == 1 }
+  }
+
+  @Test
+  fun `stopping the speaker by hand is not the end of the track, even when it forgets the position`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.advance(60_000L)
+    awaitCondition("a minute was heard") { session.playback.positionMs >= 60_000L }
+
+    fake.finishTrack(FakeRenderer.EndOfTrack.FORGETS_TRACK)
+
+    awaitCondition("the session reads as paused") { !session.playback.playWhenReady }
+    assertThat(session.playback.currentIndex).isZero()
+    assertThat(fake.soapRequests.count { it.action == "SetAVTransportURI" }).isEqualTo(1)
+    // ...at the minute it reached, not at the zero the renderer answers once it has stopped.
+    assertThat(session.playback.positionMs).isGreaterThanOrEqualTo(60_000L)
+    assertThat(session.playback.durationMs).isEqualTo(TRACK_MS)
+  }
+
+  @Test
+  fun `play after the speaker was stopped by hand picks the track up where it was`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.advance(60_000L)
+    awaitCondition("a minute was heard") { session.playback.positionMs >= 60_000L }
+    fake.finishTrack(FakeRenderer.EndOfTrack.FORGETS_TRACK)
+    awaitCondition("the session reads as paused") { !session.playback.playWhenReady }
+
+    runBlocking { session.play() }
+
+    awaitPlaying()
+    assertThat(session.playback.currentIndex).isZero()
+    assertThat(session.playback.positionMs).isGreaterThanOrEqualTo(60_000L)
+    assertThat(fake.soapRequests.last { it.action == "Seek" }.arguments!!.last().second).isEqualTo("0:01:00")
+  }
+
+  @Test
+  fun `pausing and resuming on the speaker itself is followed`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+
+    fake.transitionTo("PAUSED_PLAYBACK")
+    awaitCondition("the app shows paused") { !session.playback.playWhenReady }
+    fake.transitionTo("PLAYING")
+    awaitCondition("the app shows playing") { session.playback.playWhenReady }
+
+    assertThat(session.playback.currentIndex).isZero()
+  }
+
+  @Test
+  fun `a packet lost at the track change is tried again instead of ending the music`() =
+    listOf("SetAVTransportURI", "Play").forEach { lost -> loseAtTheTrackChange(lost) }
+
+  private fun loseAtTheTrackChange(lost: String) {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.advance(TRACK_MS - 1_000L)
+    awaitCondition("the last seconds were heard") { session.playback.positionMs >= TRACK_MS - 1_000L }
+
+    fake.loseNext(lost)
+    fake.finishTrack(FakeRenderer.EndOfTrack.REWINDS)
+
+    awaitCondition("the second track plays after a lost $lost") {
+      session.playback.currentIndex == 1 && session.playback.positionAdvancing
+    }
+    assertThat(fake.hasLostRequest).describedAs("a $lost was lost at all").isTrue
+    // Asking for `Play` alone would start what the speaker still holds, under the next one's name.
+    assertThat(fake.currentTrackMetadata()).contains("Track 2")
+    assertThat(session.playback.failure).isNull()
+    runBlocking { session.release() }
+  }
+
+  @Test
+  fun `a renderer that is not ready for Play yet is asked again`() {
+    // 701 right after `SetAVTransportURI` is a renderer still opening the stream.
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.refuseNext("Play", count = 2, errorCode = UpnpError.TRANSITION_NOT_AVAILABLE)
+
+    runBlocking { session.seekTo(1, 0L) }
+
+    awaitCondition("the second track plays") { session.playback.positionAdvancing }
+    assertThat(session.playback.failure).isNull()
+    assertThat(session.playback.currentIndex).isEqualTo(1)
+  }
+
+  @Test
+  fun `a renderer that accepts Play and does nothing is asked again`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS) }
+    fake.swallowNextPlay()
+
+    runBlocking { session.play() }
+
+    awaitPlaying()
+    assertThat(fake.soapRequests.count { it.action == "Play" }).isEqualTo(2)
+  }
+
+  @Test
+  fun `a renderer that is never ready to play is reported with what it said last`() {
+    val session = session()
+    fake.refuseNext("Play", count = 100, errorCode = UpnpError.TRANSITION_NOT_AVAILABLE)
+
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+
+    assertThat(session.playback.failure!!.kind).isEqualTo(CastFailureKind.RENDERER_REFUSED)
+    assertThat(session.playback.failure!!.message).contains("Fake Speaker").contains("701")
+  }
+
+  @Test
+  fun `a renderer that refuses to play for another reason is not asked again`() {
+    val session = session()
+    fake.refuseNext("Play", count = 100, errorCode = UpnpError.ACTION_FAILED)
+
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+
+    assertThat(session.playback.failure!!.kind).isEqualTo(CastFailureKind.RENDERER_REFUSED)
+    assertThat(fake.soapRequests.count { it.action == "Play" }).isEqualTo(1)
+  }
+
+  @Test
+  fun `a renderer that is asked again and refuses is asked once more`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS) }
+    fake.swallowNextPlay()
+    runBlocking { session.play() }
+    fake.refuseNext("Play", count = 1, errorCode = UpnpError.TRANSITION_NOT_AVAILABLE)
+
+    awaitPlaying()
+
+    assertThat(fake.soapRequests.count { it.action == "Play" }).isEqualTo(3)
+    assertThat(session.playback.failure).isNull()
+  }
+
+  @Test
+  fun `a resume position refused while the renderer is still loading is asked for again`() {
+    // For a book this is the difference between chapter nine and the title page. It used to be
+    // worse than that: the refusal ended the session.
+    val session = session()
+    fake.refuseNext("Seek", count = 1, errorCode = UpnpError.TRANSITION_NOT_AVAILABLE)
+
+    runBlocking { session.setQueue(THREE_TRACKS, startPositionMs = 90_000L); session.play() }
+
+    awaitPlaying()
+    awaitCondition("the renderer is at the resume position") { session.playback.positionMs >= 90_000L }
+    awaitCondition("the seek was repeated") { fake.soapRequests.count { it.action == "Seek" } == 2 }
+    assertThat(session.playback.failure).isNull()
+  }
+
+  @Test
+  fun `a renderer that starts at zero after accepting a resume position is asked for it again`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS, startPositionMs = 90_000L) }
+    fake.rewind()
+
+    runBlocking { session.play() }
+
+    awaitCondition("the seek was repeated") { fake.soapRequests.count { it.action == "Seek" } == 2 }
+    awaitCondition("the session reports it") {
+      session.playback.positionAdvancing && session.playback.positionMs >= 90_000L
+    }
+  }
+
+  @Test
+  fun `a seek refused while playing does not end the session`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.refuseNext("Seek", count = 1, errorCode = UpnpError.TRANSITION_NOT_AVAILABLE)
+
+    runBlocking { session.seekTo(0, 83_000L) }
+
+    awaitCondition("the seek went through") { session.playback.positionMs >= 83_000L && session.playback.positionAdvancing }
+    assertThat(session.playback.failure).isNull()
+  }
+
+  @Test
+  fun `a renderer that cannot pause is stopped, and play picks the track up again`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.advance(60_000L)
+    awaitCondition("a minute was heard") { session.playback.positionMs >= 60_000L }
+    fake.refuseNext("Pause", count = 1, errorCode = UpnpError.TRANSITION_NOT_AVAILABLE)
+
+    runBlocking { session.pause() }
+
+    assertThat(session.playback.failure).isNull()
+    assertThat(fake.currentTransportState()).isEqualTo("STOPPED")
+    runBlocking { session.play() }
+    awaitPlaying()
+    assertThat(session.playback.positionMs).isGreaterThanOrEqualTo(60_000L)
+  }
+
+  @Test
+  fun `a speaker whose volume cannot be changed goes on playing`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    val before = session.playback.volumePercent
+    fake.refuseNext("SetVolume", count = 1, errorCode = UpnpError.ACTION_FAILED)
+
+    runBlocking { session.setVolumePercent(before + 20) }
+
+    assertThat(session.playback.failure).isNull()
+    // The slider shows what the speaker does, not what was asked of it.
+    assertThat(session.playback.volumePercent).isEqualTo(before)
+  }
+
+  @Test
+  fun `a speaker that will not say how loud it is plays all the same`() {
+    val session = session()
+    fake.refuseNext("GetVolume", count = 1, errorCode = UpnpError.ACTION_FAILED)
+
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+
+    awaitPlaying()
+    assertThat(session.playback.failure).isNull()
+    assertThat(session.playback.volumePercent).isEqualTo(CastSession.DEFAULT_VOLUME_PERCENT)
+  }
+
+  @Test
+  fun `a renderer that takes a new track only when stopped is stopped first`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.refuseNext("SetAVTransportURI", count = 1, errorCode = UpnpError.TRANSPORT_IS_LOCKED)
+
+    runBlocking { session.seekTo(1, 0L) }
+
+    assertThat(session.playback.failure).isNull()
+    assertThat(fake.soapRequests.count { it.action == "Stop" }).isEqualTo(1)
+    awaitCondition("the second track plays") { session.playback.positionAdvancing }
+  }
+
+  @Test
+  fun `play after the queue has ended starts the last track again`() {
+    val session = session()
+    runBlocking { session.setQueue(listOf(THREE_TRACKS.last())); session.play() }
+    awaitPlaying()
+    fake.advance(TRACK_MS - 1_000L)
+    awaitCondition("the last seconds were heard") { session.playback.positionMs >= TRACK_MS - 1_000L }
+    fake.finishTrack(FakeRenderer.EndOfTrack.FORGETS_TRACK)
+    awaitCondition("the queue ended") { session.playback.playbackState == CastPlaybackState.ENDED }
+    // The seek bar stays at the end of what was heard, whatever the renderer has forgotten.
+    assertThat(session.playback.positionMs).isEqualTo(TRACK_MS)
+
+    runBlocking { session.play() }
+
+    awaitPlaying()
+    assertThat(session.playback.playbackState).isEqualTo(CastPlaybackState.READY)
+    assertThat(session.playback.positionMs).isLessThan(TRACK_MS / 2)
+  }
+
+  @Test
+  fun `dragging back into a track that has ended plays it from there`() {
+    val session = session()
+    runBlocking { session.setQueue(listOf(THREE_TRACKS.last())); session.play() }
+    awaitPlaying()
+    fake.advance(TRACK_MS - 1_000L)
+    awaitCondition("the last seconds were heard") { session.playback.positionMs >= TRACK_MS - 1_000L }
+    fake.finishTrack(FakeRenderer.EndOfTrack.FORGETS_TRACK)
+    awaitCondition("the queue ended") { session.playback.playbackState == CastPlaybackState.ENDED }
+
+    runBlocking { session.seekTo(0, TRACK_MS / 2); session.play() }
+
+    awaitPlaying()
+    assertThat(session.playback.positionMs).isBetween(TRACK_MS / 2 - 2_000L, TRACK_MS / 2 + 2_000L)
+    assertThat(session.playback.durationMs).isEqualTo(TRACK_MS)
+  }
+
+  @Test
+  fun `a renderer that never starts what it accepted is reported, not waited for forever`() {
+    val session = session()
+    fake.swallowEveryPlay()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    // While there is hope it is loading, and says so.
+    assertThat(session.playback.playbackState).isEqualTo(CastPlaybackState.BUFFERING)
+
+    awaitCondition("the session gave up") { session.playback.failure != null }
+
+    assertThat(session.playback.failure!!.kind).isEqualTo(CastFailureKind.RENDERER_REFUSED)
+    assertThat(session.playback.failure!!.message).contains("Fake Speaker").contains("did not start")
+  }
+
+  @Test
+  fun `a track the speaker refuses in the middle of a queue is skipped, not the end of the queue`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.advance(TRACK_MS - 1_000L)
+    awaitCondition("the last seconds were heard") { session.playback.positionMs >= TRACK_MS - 1_000L }
+    fake.refuseNext("SetAVTransportURI", count = 1, errorCode = UpnpError.ILLEGAL_MIME_TYPE)
+
+    fake.finishTrack(FakeRenderer.EndOfTrack.REWINDS)
+
+    awaitCondition("the third track plays") {
+      session.playback.currentIndex == 2 && session.playback.positionAdvancing
+    }
+    assertThat(session.playback.failure).isNull()
+  }
+
+  @Test
+  fun `a track the speaker takes and cannot decode is skipped as well`() {
+    // The other way to say no: `200` to the track and to `Play`, and an error in the next poll.
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.advance(TRACK_MS - 1_000L)
+    awaitCondition("the last seconds were heard") { session.playback.positionMs >= TRACK_MS - 1_000L }
+    fake.failToDecodeNextTrack()
+
+    fake.finishTrack(FakeRenderer.EndOfTrack.REWINDS)
+
+    awaitCondition("the third track plays") {
+      session.playback.currentIndex == 2 && session.playback.positionAdvancing
+    }
+    assertThat(session.playback.failure).isNull()
+  }
+
+  @Test
+  fun `a queue of which the speaker can play nothing is not raced through to its end`() {
+    val session = session()
+    val evening = (1..20).map { THREE_TRACKS.first().copy(mediaId = "evening-$it") }
+    runBlocking { session.setQueue(evening); session.play() }
+    awaitPlaying()
+    fake.refuseNext("SetAVTransportURI", count = 100, errorCode = UpnpError.ILLEGAL_MIME_TYPE)
+
+    playToTheEnd(session)
+
+    awaitCondition("the refusals are said") { session.playback.failure != null }
+    assertThat(session.playback.failure!!.kind).isEqualTo(CastFailureKind.RENDERER_REFUSED)
+    assertThat(session.playback.currentIndex).isLessThan(10)
+  }
+
+  @Test
+  fun `a last track the speaker refuses is reported`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS.take(2)); session.play() }
+    awaitPlaying()
+    fake.advance(TRACK_MS - 1_000L)
+    awaitCondition("the last seconds were heard") { session.playback.positionMs >= TRACK_MS - 1_000L }
+    fake.refuseNext("SetAVTransportURI", count = 1, errorCode = UpnpError.ILLEGAL_MIME_TYPE)
+
+    fake.finishTrack(FakeRenderer.EndOfTrack.REWINDS)
+
+    awaitCondition("the refusal is said") { session.playback.failure != null }
+    assertThat(session.playback.failure!!.kind).isEqualTo(CastFailureKind.RENDERER_REFUSED)
+  }
+
   // ---- failures ---------------------------------------------------------------------------------
 
   @Test
@@ -351,14 +773,15 @@ class CastSessionTest {
     val session = session(identity = FakeRenderer.Identity(followingCoordinator = "x-rincon:RINCON_OTHER"))
     runBlocking { session.setQueue(THREE_TRACKS) }
     val diagnosis = session.playback.failure!!
+    val asked = fake.soapRequests.size
 
     runBlocking { session.play(); session.seekTo(0, 1_000L); session.stop() }
 
     assertThat(session.playback.failure).isEqualTo(diagnosis)
     assertThat(diagnosis.message).doesNotContain("701")
-    // ...and the refusal really refused: nothing further reached the speaker.
-    assertThat(fake.soapRequests.none { it.action == "Play" }).isTrue()
-    assertThat(fake.soapRequests.none { it.action == "Seek" }).isTrue()
+    // ...and the refusal really refused: nothing further reached the speaker. Not even the track
+    // again, which this one would refuse with the very same words.
+    assertThat(fake.soapRequests).hasSize(asked)
   }
 
   @Test
@@ -498,21 +921,145 @@ class CastSessionTest {
   }
 
   @Test
-  fun `an empty queue loads nothing, and asking it to play reports the renderer's refusal`() {
+  fun `an empty queue loads nothing, and play waits for something to play`() {
+    // A speaker chosen before any music is. Sending `Play` to a renderer with nothing in it is
+    // answered 701, and that used to end the cast before the first track was picked.
     val session = session()
 
-    runBlocking { session.setQueue(emptyList()) }
+    runBlocking { session.setQueue(emptyList()); session.play() }
+
     assertThat(session.playback.playbackState).isEqualTo(CastPlaybackState.IDLE)
     assertThat(session.playback.failure).isNull()
-    assertThat(fake.soapRequests.none { it.action == "SetAVTransportURI" }).isTrue()
+    assertThat(fake.soapRequests.none { it.action in setOf("SetAVTransportURI", "Play") }).isTrue()
 
-    runBlocking { session.play() }
+    runBlocking { session.setQueue(THREE_TRACKS) }
 
-    // 701 Transition not available, which is exactly what a real renderer answers to `Play` with
-    // nothing loaded. Reported rather than swallowed: a play button that does nothing and says
-    // nothing is the failure this class is written against.
-    assertThat(session.playback.failure!!.kind).isEqualTo(CastFailureKind.RENDERER_REFUSED)
-    assertThat(session.playback.failure!!.message).contains("Fake Speaker refused")
+    awaitPlaying()
+  }
+
+  // ---- editing the queue -------------------------------------------------------------------------
+
+  @Test
+  fun `adding, moving and removing other tracks does not disturb the one playing`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS, startIndex = 1); session.play() }
+    awaitPlaying()
+    val (first, second, third) = THREE_TRACKS
+    val added = first.copy(mediaId = "track-4")
+
+    runBlocking { session.editQueue(listOf(third, first, second, added), cameFrom = listOf(2, 0, 1, NEW)) }
+
+    assertThat(session.playback.currentIndex).isEqualTo(2)
+    assertThat(session.playback.queueSize).isEqualTo(4)
+    runBlocking { session.editQueue(listOf(second, added), cameFrom = listOf(2, 3)) }
+
+    assertThat(session.playback.currentIndex).isEqualTo(0)
+    assertThat(session.playback.currentMediaId).isEqualTo("track-2")
+    assertThat(session.playback.positionAdvancing).isTrue()
+    assertThat(sentToRenderer()).isEqualTo(1)
+  }
+
+  @Test
+  fun `a track added while the last one plays is what comes next`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS.take(1)); session.play() }
+    awaitPlaying()
+
+    runBlocking { session.editQueue(THREE_TRACKS.take(2), cameFrom = listOf(0, NEW)) }
+    playToTheEnd(session)
+
+    awaitCondition("the added track plays") {
+      session.playback.currentMediaId == "track-2" && session.playback.positionAdvancing
+    }
+  }
+
+  @Test
+  fun `removing the track that is playing goes on with the one after it`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+
+    runBlocking { session.editQueue(THREE_TRACKS.drop(1), cameFrom = listOf(1, 2)) }
+
+    awaitCondition("the next track plays") {
+      session.playback.currentMediaId == "track-2" && session.playback.positionAdvancing
+    }
+    assertThat(session.playback.currentIndex).isEqualTo(0)
+  }
+
+  @Test
+  fun `removing the last track while it plays ends the queue and stops the speaker`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS, startIndex = 2); session.play() }
+    awaitPlaying()
+
+    runBlocking { session.editQueue(THREE_TRACKS.take(2), cameFrom = listOf(0, 1)) }
+
+    assertThat(session.playback.playbackState).isEqualTo(CastPlaybackState.ENDED)
+    assertThat(session.playback.currentIndex).isEqualTo(1)
+    assertThat(fake.currentTransportState()).isEqualTo("STOPPED")
+  }
+
+  @Test
+  fun `clearing the queue stops the speaker and leaves the session usable`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+
+    runBlocking { session.editQueue(emptyList(), cameFrom = emptyList()) }
+
+    assertThat(session.playback.playbackState).isEqualTo(CastPlaybackState.IDLE)
+    assertThat(session.playback.failure).isNull()
+    assertThat(fake.currentTransportState()).isEqualTo("STOPPED")
+
+    // And the first thing added to an empty queue is loaded, like on the phone.
+    runBlocking { session.editQueue(THREE_TRACKS.take(1), cameFrom = listOf(NEW)); session.play() }
+
+    awaitPlaying()
+    assertThat(session.playback.currentMediaId).isEqualTo("track-1")
+  }
+
+  @Test
+  fun `clearing the queue of a speaker that refuses to stop leaves the session usable`() {
+    // 701 to a `Stop` is a renderer that has stopped already, and that is no reason to give it up.
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    fake.refuseNext("Stop", count = 1, errorCode = UpnpError.TRANSITION_NOT_AVAILABLE)
+
+    runBlocking { session.editQueue(emptyList(), cameFrom = emptyList()) }
+
+    assertThat(session.playback.failure).isNull()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+  }
+
+  @Test
+  fun `editing the queue of a failed session sends nothing to the speaker`() {
+    // The queue is still shown and can still be edited. The speaker is not to be asked again.
+    val session = session(identity = FakeRenderer.Identity(followingCoordinator = "x-rincon:RINCON_OTHER"))
+    runBlocking { session.setQueue(THREE_TRACKS) }
+    val diagnosis = session.playback.failure!!
+    val asked = fake.soapRequests.size
+
+    runBlocking { session.editQueue(THREE_TRACKS.drop(1), cameFrom = listOf(1, 2)) }
+    runBlocking { session.editQueue(emptyList(), cameFrom = emptyList()) }
+
+    assertThat(session.playback.failure).isEqualTo(diagnosis)
+    assertThat(fake.soapRequests).hasSize(asked)
+  }
+
+  @Test
+  fun `clearing the queue after a track the speaker could not play sends nothing to it`() {
+    // Unlike the one above, this speaker had taken the track. There is something to stop, but nobody
+    // to ask: the session is over and the next one may already be talking to the same speaker.
+    val session = session(identity = FakeRenderer.Identity(transportStatus = ERROR_OCCURRED))
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitCondition("the session failed") { session.playback.failure != null }
+
+    runBlocking { session.editQueue(emptyList(), cameFrom = emptyList()) }
+
+    assertThat(fake.soapRequests.map { it.action }).contains("Play").doesNotContain("Stop")
   }
 
   @Test
@@ -647,6 +1194,102 @@ class CastSessionTest {
   }
 
   @Test
+  fun `the queue goes on after a track ends on a renderer that always says it is at zero`() {
+    val short = THREE_TRACKS.map { it.copy(durationMs = SHORT_TRACK_MS) }
+    val session = session(identity = FakeRenderer.Identity(positionStuckAtZero = true))
+    runBlocking { session.setQueue(short); session.play() }
+    awaitPlaying()
+
+    awaitCondition("the track's length went by") {
+      session.playback.positionAtMs(System.currentTimeMillis()) >= SHORT_TRACK_MS
+    }
+    fake.finishTrack(FakeRenderer.EndOfTrack.REWINDS)
+
+    awaitCondition("the next track was sent") { session.playback.currentIndex == 1 }
+  }
+
+  @Test
+  fun `a renderer that says zero until it has buffered does not lose its real position`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    awaitCondition("several polls said zero") { pollCount() >= 4 }
+
+    fake.advance(20_000L)
+
+    awaitCondition("the real position arrived") { session.playback.positionMs == 20_000L }
+  }
+
+  // ---- repeat ------------------------------------------------------------------------------------
+
+  @Test
+  fun `repeating the queue goes back to its first track after its last`() {
+    val session = session()
+    runBlocking { session.setRepeat(CastRepeat.ALL); session.setQueue(THREE_TRACKS, startIndex = 2); session.play() }
+    awaitPlaying()
+
+    playToTheEnd(session)
+
+    awaitCondition("the first track was sent") { session.playback.currentIndex == 0 && sentToRenderer() == 2 }
+    awaitPlaying()
+    assertThat(session.playback.playWhenReady).isTrue()
+    assertThat(session.playback.repeat).isEqualTo(CastRepeat.ALL)
+  }
+
+  @Test
+  fun `repeating a track sends that track again`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS, startIndex = 1); session.setRepeat(CastRepeat.ONE); session.play() }
+    awaitPlaying()
+
+    playToTheEnd(session)
+
+    awaitCondition("a track was sent") { sentToRenderer() == 2 }
+    awaitPlaying()
+    assertThat(session.playback.currentIndex).isEqualTo(1)
+    assertThat(session.playback.currentMediaId).isEqualTo("track-2")
+  }
+
+  @Test
+  fun `a repeated track the speaker cannot play is reported and not tried forever`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.setRepeat(CastRepeat.ONE); session.play() }
+    awaitPlaying()
+
+    fake.refuseNext("SetAVTransportURI", count = 10, errorCode = UpnpError.RESOURCE_NOT_FOUND)
+    playToTheEnd(session)
+
+    awaitCondition("the session failed") { session.playback.failure != null }
+    assertThat(session.playback.currentIndex).isZero()
+  }
+
+  @Test
+  fun `removing the last track while it plays goes back to the first when the queue repeats`() {
+    val session = session()
+    runBlocking { session.setRepeat(CastRepeat.ALL); session.setQueue(THREE_TRACKS, startIndex = 2); session.play() }
+    awaitPlaying()
+
+    runBlocking { session.editQueue(THREE_TRACKS.take(2), cameFrom = listOf(0, 1)) }
+
+    assertThat(session.playback.currentMediaId).isEqualTo("track-1")
+    awaitPlaying()
+  }
+
+  // ---- the track after this one --------------------------------------------------------------------
+
+  @Test
+  fun `the next track is asked for while the current one plays, so that it is ready`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+
+    awaitCondition("the next track was measured") {
+      upstream.measured.contains(THREE_TRACKS[1].upstreamUrl)
+    }
+    assertThat(upstream.measured).doesNotContain(THREE_TRACKS[2].upstreamUrl)
+  }
+
+  @Test
   fun `a transport state this client cannot parse is not read as the end of a track`() {
     // `TransportState` keeps `UNKNOWN` apart from `STOPPED` for exactly this: folded together, one
     // unrecognised value from one firmware skips a track every second.
@@ -755,6 +1398,56 @@ class CastSessionTest {
   }
 
   @Test
+  fun `a session that is left while its route is unproved stops at once and sends nothing more`() {
+    // The proof waits for a fetch, and whoever takes playback back revokes what would be fetched.
+    // Sitting that out sent the `Stop` seconds later, into the next cast to the same speaker -- and
+    // with renderer-direct on, the abandoned track was sent once more first.
+    val session = session(router = router(allowRendererDirect = true))
+    fake.fetchesMedia = false
+    val playing = scope.launch { session.setQueue(THREE_TRACKS); session.play() }
+    awaitCondition("the renderer to be told to play") { fake.soapRequests.any { it.action == "Play" } }
+
+    val elapsed = kotlin.system.measureTimeMillis {
+      session.leave()
+      runBlocking { playing.join(); session.release() }
+    }
+
+    assertThat(elapsed).isLessThan(PROOF_TIMEOUT_MS / 2)
+    assertThat(fake.currentTransportState()).isEqualTo("STOPPED")
+    assertThat(sentToRenderer()).isEqualTo(1)
+    // Nobody is told about a failure: the listener left, nothing went wrong.
+    assertThat(sessionStates.filterIsInstance<CastSessionState.Failed>()).isEmpty()
+  }
+
+  @Test
+  fun `only the track that is loaded can be fetched from this phone`() {
+    val session = session()
+    runBlocking { session.setQueue(THREE_TRACKS); session.play() }
+    awaitPlaying()
+    val first = servedPath()
+
+    runBlocking { session.seekTo(1, 0L) }
+
+    assertThat(servedPath()).isNotEqualTo(first)
+    assertThat(registry.resolve(servedPath())).isNotNull
+    assertThat(registry.resolve(first)).isNull()
+  }
+
+  @Test
+  fun `releasing one session leaves what another one is serving alone`() {
+    // Changing speakers: the old session is still saying goodbye while the new one is already
+    // playing. Dropping every token there silences the speaker that was just chosen.
+    val old = session()
+    runBlocking { old.setQueue(THREE_TRACKS) }
+    val new = session()
+    runBlocking { new.setQueue(THREE_TRACKS) }
+
+    runBlocking { old.release() }
+
+    assertThat(registry.resolve(servedPath())).isNotNull
+  }
+
+  @Test
   fun `a session released after the renderer has gone still revokes its tokens`() {
     // The commonest reason a session is released is that the speaker went away, so a `Stop` that
     // throws must not be allowed to skip the revoke.
@@ -832,6 +1525,18 @@ class CastSessionTest {
     return session
   }
 
+  /** The path the renderer was last told to fetch, off its own recorded request. */
+  private fun servedPath(): String =
+    URI(fake.soapRequests.last { it.action == "SetAVTransportURI" }.arguments!![1].second).path
+
+  private fun sentToRenderer(): Int = fake.soapRequests.count { it.action == "SetAVTransportURI" }
+
+  private fun playToTheEnd(session: CastSession) {
+    fake.advance(TRACK_MS - 1_000L)
+    awaitCondition("the last seconds were heard") { session.playback.positionMs >= TRACK_MS - 1_000L }
+    fake.finishTrack(FakeRenderer.EndOfTrack.REWINDS)
+  }
+
   /** A `Stop` from outside this session -- somebody pressing the button on the speaker. */
   private fun hardwareStop() = runBlocking {
     UpnpRenderer(device(), SoapClient(http), http).stop()
@@ -857,7 +1562,13 @@ class CastSessionTest {
 
   /** Serves whatever range it is asked for, out of one fixed body. */
   private class ConstantUpstream(private val content: ByteArray) : ProxyUpstream {
-    override fun totalLength(url: String): Long = content.size.toLong()
+    /** Every URL whose length was asked for. */
+    val measured = CopyOnWriteArrayList<String>()
+
+    override fun totalLength(url: String): Long {
+      measured += url
+      return content.size.toLong()
+    }
 
     override fun open(url: String, range: ByteRange): InputStream =
       content.copyOfRange(range.firstByte.toInt(), range.lastByte.toInt() + 1).inputStream()
@@ -873,7 +1584,11 @@ class CastSessionTest {
     const val PROOF_TIMEOUT_MS = 6_000L
     const val SHORT_PROOF_MS = 400L
     const val TRACK_MS = 300_000L
+    const val SHORT_TRACK_MS = 2_000L
     const val ERROR_OCCURRED = "ERROR_OCCURRED"
+
+    /** In an edit: an item that was not in the queue before. */
+    const val NEW = -1
 
     val CONTENT = ByteArray(4_096) { it.toByte() }
     val MP3: ServedMedia = ServedMedia.of("mp3", StreamFormat.Raw)

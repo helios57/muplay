@@ -4,7 +4,9 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Transaction
+import androidx.sqlite.db.SupportSQLiteQuery
 import io.github.helios57.muplay.database.entity.AlbumEntity
 import io.github.helios57.muplay.database.entity.ArtistEntity
 import io.github.helios57.muplay.database.entity.SongEntity
@@ -78,27 +80,17 @@ abstract class BrowseDao {
   )
   abstract suspend fun songsInLibraries(libraryIds: List<Int>): List<SongEntity>
 
-  // `pattern` is a full LIKE pattern including its wildcards, built by the caller -- so a query
-  // containing a literal % or _ is the caller's problem to escape, once, rather than every query
-  // here silently doing something different. SQLite's LIKE is case-insensitive for ASCII by
-  // default, which is why these compare against the raw column and not against sortName.
-  @Query(
-    "SELECT * FROM artists WHERE libraryId = :libraryId AND name LIKE :pattern ESCAPE '\\' " +
-      "ORDER BY sortName LIMIT :limit",
-  )
-  abstract suspend fun searchArtists(libraryId: Int, pattern: String, limit: Int): List<ArtistEntity>
+  // The three searches. `MirrorSearch` builds the statements, and a raw query because the number of
+  // words to match is not known when this file is compiled; each still names the one library it may
+  // read, as every other query here does.
+  @RawQuery
+  abstract suspend fun searchArtists(query: SupportSQLiteQuery): List<ArtistEntity>
 
-  @Query(
-    "SELECT * FROM albums WHERE libraryId = :libraryId AND name LIKE :pattern ESCAPE '\\' " +
-      "ORDER BY sortName LIMIT :limit",
-  )
-  abstract suspend fun searchAlbums(libraryId: Int, pattern: String, limit: Int): List<AlbumEntity>
+  @RawQuery
+  abstract suspend fun searchAlbums(query: SupportSQLiteQuery): List<AlbumEntity>
 
-  @Query(
-    "SELECT * FROM songs WHERE libraryId = :libraryId AND title LIKE :pattern ESCAPE '\\' " +
-      "ORDER BY sortTitle LIMIT :limit",
-  )
-  abstract suspend fun searchSongs(libraryId: Int, pattern: String, limit: Int): List<SongEntity>
+  @RawQuery
+  abstract suspend fun searchSongs(query: SupportSQLiteQuery): List<SongEntity>
 
   /**
    * Every mirrored song beneath one folder, at any depth, ordered by path.
@@ -149,13 +141,7 @@ abstract class BrowseDao {
   @Query("SELECT id FROM songs WHERE libraryId = :libraryId AND id IN (:ids)")
   abstract suspend fun songIdsInLibrary(libraryId: Int, ids: List<String>): List<String>
 
-  /**
-   * The mirror's rows for [ids], in no particular order and possibly fewer than were asked for.
-   *
-   * Backs `PlaylistRepository`'s library re-stamp. A playlist is not library-scoped in the
-   * protocol, so the server's answer says nothing about which library each entry belongs to; the
-   * mirror is the only thing that knows, and a song it has never seen simply is not returned.
-   */
+  /** The mirror's rows for [ids], in no particular order and possibly fewer than were asked for. */
   @Query("SELECT * FROM songs WHERE id IN (:ids)")
   abstract suspend fun songsByIds(ids: List<String>): List<SongEntity>
 
@@ -182,12 +168,16 @@ abstract class BrowseDao {
   abstract suspend fun setUserRating(songId: String, userRating: Int)
 
   /**
-   * Replaces **everything** the mirror holds for one library, in one transaction.
+   * Makes the mirror hold **exactly** these rows for one library, in one transaction.
    *
-   * A full replace rather than a diff because Subsonic never reports deletions: there is no delta
-   * primitive that can say "this album is gone", so the only reliable way to notice is to keep
-   * exactly what the server just listed. Scoped to one library so a failure while reconciling the
-   * audiobook library cannot empty the music library.
+   * Everything the server lists rather than what it says has changed, because Subsonic never
+   * reports deletions: there is no delta primitive that can say "this album is gone", so the only
+   * reliable way to notice is to keep exactly what the server just listed. Scoped to one library so
+   * a failure while reconciling the audiobook library cannot empty the music library.
+   *
+   * **Only what differs is written.** A server scans on a timer and stamps each scan, so most
+   * reconciles find the library as it was. Deleting and inserting every row for those held the
+   * database's one writer for seconds and made every open list read itself again.
    *
    * The three `require` checks catch one specific caller bug, not every one: [libraryId] scopes
    * the deletes and the counts, but the inserts write whatever `libraryId` each entity already
@@ -229,13 +219,27 @@ abstract class BrowseDao {
     val albumsBefore = countAlbums(libraryId)
     val songsBefore = countSongs(libraryId)
 
-    deleteSongs(libraryId)
-    deleteAlbums(libraryId)
-    deleteArtists(libraryId)
+    (artistIds(libraryId) - artists.mapTo(HashSet()) { it.id })
+      .chunked(ROWS_AT_ONCE).forEach { deleteArtists(libraryId, it) }
+    (albumIds(libraryId) - albums.mapTo(HashSet()) { it.id })
+      .chunked(ROWS_AT_ONCE).forEach { deleteAlbums(it) }
+    (songIds(libraryId) - songs.mapTo(HashSet()) { it.id })
+      .chunked(ROWS_AT_ONCE).forEach { deleteSongs(it) }
 
-    insertArtists(artists)
-    insertAlbums(albums)
-    insertSongs(songs)
+    // `associateBy` first: a row listed twice is stored as it was listed last, as it always was. A
+    // comparison of each on its own would leave the first one standing where the second is what is
+    // already stored.
+    artists.associateBy { it.id }.values.chunked(ROWS_AT_ONCE).forEach { rows ->
+      insertArtists(rows - artistsByIds(libraryId, rows.map { it.id }).toSet())
+    }
+    // By id alone, not within the library: an album or a song that moved here from another library
+    // is a row that differs, and is taken over.
+    albums.associateBy { it.id }.values.chunked(ROWS_AT_ONCE).forEach { rows ->
+      insertAlbums(rows - albumsByIds(rows.map { it.id }).toSet())
+    }
+    songs.associateBy { it.id }.values.chunked(ROWS_AT_ONCE).forEach { rows ->
+      insertSongs(rows - songsByIds(rows.map { it.id }).toSet())
+    }
 
     return MirrorReplacement(
       artistsBefore = artistsBefore,
@@ -273,14 +277,29 @@ abstract class BrowseDao {
   @Query("SELECT COUNT(*) FROM songs WHERE libraryId = :libraryId")
   protected abstract suspend fun countSongs(libraryId: Int): Int
 
-  @Query("DELETE FROM artists WHERE libraryId = :libraryId")
-  protected abstract suspend fun deleteArtists(libraryId: Int)
+  @Query("SELECT id FROM artists WHERE libraryId = :libraryId")
+  protected abstract suspend fun artistIds(libraryId: Int): List<String>
 
-  @Query("DELETE FROM albums WHERE libraryId = :libraryId")
-  protected abstract suspend fun deleteAlbums(libraryId: Int)
+  @Query("SELECT id FROM albums WHERE libraryId = :libraryId")
+  protected abstract suspend fun albumIds(libraryId: Int): List<String>
 
-  @Query("DELETE FROM songs WHERE libraryId = :libraryId")
-  protected abstract suspend fun deleteSongs(libraryId: Int)
+  @Query("SELECT id FROM songs WHERE libraryId = :libraryId")
+  protected abstract suspend fun songIds(libraryId: Int): List<String>
+
+  @Query("SELECT * FROM artists WHERE libraryId = :libraryId AND id IN (:ids)")
+  protected abstract suspend fun artistsByIds(libraryId: Int, ids: List<String>): List<ArtistEntity>
+
+  @Query("SELECT * FROM albums WHERE id IN (:ids)")
+  protected abstract suspend fun albumsByIds(ids: List<String>): List<AlbumEntity>
+
+  @Query("DELETE FROM artists WHERE libraryId = :libraryId AND id IN (:ids)")
+  protected abstract suspend fun deleteArtists(libraryId: Int, ids: List<String>)
+
+  @Query("DELETE FROM albums WHERE id IN (:ids)")
+  protected abstract suspend fun deleteAlbums(ids: List<String>)
+
+  @Query("DELETE FROM songs WHERE id IN (:ids)")
+  protected abstract suspend fun deleteSongs(ids: List<String>)
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   protected abstract suspend fun insertArtists(artists: List<ArtistEntity>)
@@ -290,4 +309,9 @@ abstract class BrowseDao {
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   protected abstract suspend fun insertSongs(songs: List<SongEntity>)
+
+  private companion object {
+    /** Below the 999 variables an SQLite statement may have on the oldest supported Android. */
+    const val ROWS_AT_ONCE = 500
+  }
 }

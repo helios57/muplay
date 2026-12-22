@@ -105,6 +105,9 @@ class NavidromeLoadErrorHandlingPolicy @Inject constructor() :
    */
   override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
     val exception = loadErrorInfo.exception
+    // An error document where the song should be (`AudioOnlyDataSource`). The server has answered;
+    // asking five more times only delays telling the listener.
+    if (exception is HttpDataSource.InvalidContentTypeException) return C.TIME_UNSET
     if (exception is HttpDataSource.InvalidResponseCodeException) {
       val delay = StreamRetryPolicy.retryDelayMs(
         responseCode = exception.responseCode,

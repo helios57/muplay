@@ -39,7 +39,7 @@ import org.junit.runner.RunWith
  *    takes from a `Player.Listener` callback carrying the **wrapped** player's commands. A
  *    `ForwardingPlayer` that answers differently has to say so itself, or every seek from the app's
  *    own UI is dropped in silence.
- *  * **`PlaybackLauncher` is the only place `TranscodeOffsetSupport.refreshIfUnknown()` runs.**
+ *  * **`QueueRepository` is the only place `TranscodeOffsetSupport.refreshIfUnknown()` runs.**
  *    Without it the gate answers "not supported" forever and the seek is withdrawn -- correct
  *    behaviour for a server that cannot do it, and a silent removal of the whole feature here.
  *    (It ran in `MuPlaybackService.onCreate` first, which is *earlier than signing in*: the service
@@ -73,6 +73,15 @@ class TranscodeSeekSessionTest {
       connection = PlaybackConnection(context, appArtworkUrls())
     }
     controller = runBlocking { connection.controller() }
+    // `TranscodeSeekJourneyTest` leaves this very song playing, half a minute in, and a wait for a
+    // position is met by that before the queue asked for here has begun.
+    onMain {
+      controller.stop()
+      controller.clearMediaItems()
+    }
+    awaitState("the queue of the class before to be gone") {
+      onMain { controller.mediaItemCount == 0 && controller.currentPosition == 0L }
+    }
   }
 
   /**
@@ -195,17 +204,16 @@ class TranscodeSeekSessionTest {
   /**
    * The app's own [PlaybackLauncher], and **not** `PlaybackLauncher(queueRepository(), connection)`.
    *
-   * That two-argument hand construction is what this class shipped with, and it takes
-   * `PlaybackLauncher`'s inert `TranscodeSeekSupport.None` default -- so `refreshIfUnknown()`, which
-   * this class's own documentation calls the one place the capability is ever negotiated, was never
-   * called at all. The gate then answered "not supported", `MuPlayer` withdrew the seek command,
+   * That hand construction is what this class shipped with, and it took the launcher's then
+   * default, the inert `TranscodeSeekSupport.None` -- so `refreshIfUnknown()` was never called at
+   * all. `QueueRepository` asks now, and has no such default. The gate then answered "not supported", `MuPlayer` withdrew the seek command,
    * and `MediaControllerImplBase.seekTo` returned before the player was reached. Measured alone:
    * `MuPlayer.seekTo` never ran, and the assertion that failed was the position rather than the
    * command -- the diagnostic this class's `describedAs` chain exists to separate, defeated by the
    * one line that fed it.
    *
    * It passed in a full suite because `TranscodeOffsetSupport` is a `@Singleton` and some earlier
-   * class had negotiated through the real launcher first. See `PlaybackEntryPoint.playbackLauncher`.
+   * class had negotiated through the real one first. See `PlaybackEntryPoint.playbackLauncher`.
    */
   private fun playbackLauncher() =
     EntryPointAccessors.fromApplication(context, PlaybackEntryPoint::class.java).playbackLauncher()

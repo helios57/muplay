@@ -34,8 +34,13 @@ class QueueKeeper(
   private var pending: Job? = null
   private var ticker: Job? = null
 
+  /** Counts what the listener did to the queue, and [stored] what of it is in the file. */
+  private var changes = 0
+  private var stored = -1
+
   private val listener = object : Player.Listener {
     override fun onEvents(player: Player, events: Player.Events) {
+      if (events.containsAny(*QUEUE_CHANGES)) changes++
       if (events.containsAny(*TRIGGERS)) schedule()
       if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) tick(player.isPlaying)
     }
@@ -45,6 +50,7 @@ class QueueKeeper(
     if (next === player) return
     player?.removeListener(listener)
     player = next
+    changes++
     next.addListener(listener)
     tick(next.isPlaying)
   }
@@ -55,9 +61,18 @@ class QueueKeeper(
     schedule()
   }
 
-  /** Writes now, on the calling thread. For `onDestroy` and `onTaskRemoved`. */
+  /**
+   * Writes now, on the calling thread. For `onDestroy` and `onTaskRemoved`. A queue emptied less
+   * than [SETTLE_MS] before is forgotten here as it would have been a moment later, or it was back
+   * at the next start.
+   */
   fun flushBlocking() {
     pending?.cancel()
+    if (player?.mediaItemCount == 0) {
+      if (hadItems) store.clearBlocking()
+      hadItems = false
+      return
+    }
     snapshot()?.let(store::saveBlocking)
   }
 
@@ -95,8 +110,21 @@ class QueueKeeper(
       return
     }
     hadItems = true
-    snapshot()?.let { store.save(it) }
+    if (stored == changes) {
+      store.savePlace(savedIndexOf(current, current.currentMediaItemIndex), positionOf(current))
+      return
+    }
+    val saving = changes
+    // Only once it is written, and only as far as that: a write that was cancelled, that failed or
+    // that the next change overtook is made again in full.
+    snapshot()?.let { if (store.save(it)) stored = saving }
   }
+
+  /** Where the item at [index] is among the songs [snapshot] keeps. */
+  private fun savedIndexOf(player: Player, index: Int): Int =
+    ((0..index).count { songFor(player.getMediaItemAt(it).mediaId) != null } - 1).coerceAtLeast(0)
+
+  private fun positionOf(player: Player): Long = player.currentPosition.coerceAtLeast(0L)
 
   private fun snapshot(): SavedQueue? {
     val current = player ?: return null
@@ -113,7 +141,7 @@ class QueueKeeper(
     return SavedQueue(
       songs = songs,
       currentIndex = index,
-      positionMs = current.currentPosition.coerceAtLeast(0L),
+      positionMs = positionOf(current),
       repeatMode = current.repeatMode,
       shuffle = current.shuffleModeEnabled,
     )
@@ -122,6 +150,13 @@ class QueueKeeper(
   companion object {
     const val SETTLE_MS = 500L
     const val TICK_MS = 15_000L
+
+    /** What is written with the songs. Anything else only moves the place in them. */
+    private val QUEUE_CHANGES = intArrayOf(
+      Player.EVENT_TIMELINE_CHANGED,
+      Player.EVENT_REPEAT_MODE_CHANGED,
+      Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+    )
 
     private val TRIGGERS = intArrayOf(
       Player.EVENT_TIMELINE_CHANGED,

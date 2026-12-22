@@ -59,6 +59,10 @@ object ProxyRetry {
   const val BASE_BACKOFF_MS: Long = 500L
   const val MAX_BACKOFF_MS: Long = 8_000L
 
+  /** How often, and how many times, a transcode that is still being made is asked for its length. */
+  const val LENGTH_RETRY_MS: Long = 500L
+  const val LENGTH_ATTEMPTS: Int = 60
+
   /**
    * How long to wait before attempt [attempt] + 1, or `null` to stop.
    *
@@ -107,9 +111,10 @@ interface ProxyUpstream {
   /**
    * The resource's total length, or `null` when the origin will not say.
    *
-   * `null` is a real answer rather than a failure: a live Navidrome transcode declares no length
-   * at all (spec section 4), and [MediaProxyServer] turns that into a 502 rather than into a 200
-   * a renderer cannot tell the end of.
+   * `null` is a real answer rather than a failure, and [MediaProxyServer] turns it into a 502
+   * rather than into a 200 a renderer cannot tell the end of.
+   *
+   * May take a while: a transcode has no length until it is whole.
    *
    * @throws UpstreamThrottledException when the origin answered 429 until this client gave up.
    */
@@ -153,9 +158,8 @@ interface ProxyUpstream {
  * `Content-Range: bytes 0-0/N`. Whether `/rest/stream` answers a `HEAD` is a separate question
  * `LiveNavidromeProxyTest` measures and pins -- and the answer, measured against
  * `deluan/navidrome:0.63.2`, is *yes, with an accurate `Content-Length`, for `format=raw`*. The
- * probe stays anyway: it costs one byte, it is right for both answers, and on a **live transcode**
- * -- where a `HEAD` returns 200 with no length at all -- it gives the same `null` by a route that
- * does not depend on Navidrome continuing to implement `HEAD`.
+ * probe stays anyway: it costs one byte, it is right for both answers, and it does not depend on
+ * Navidrome continuing to implement `HEAD`.
  *
  * @param sleep how the backoff waits. A seam, so `ProxyUpstreamTest` can observe the delays this
  *   class actually asks for -- four attempts of real backoff is eight seconds of a unit suite, and
@@ -166,18 +170,23 @@ class OkHttpProxyUpstream(
   private val sleep: (Long) -> Unit = Thread::sleep,
 ) : ProxyUpstream {
 
-  override fun totalLength(url: String): Long? =
-    fetch(url, "bytes=0-0").use { response ->
-      // A live transcode answers 200 with no Content-Range at all, and `null` is the correct answer
-      // there: it is not seekable, it is not length-declared, and this server must not pretend
-      // otherwise. Written as an early return rather than as a second `?.` in the chain below,
-      // because `substringAfterLast` cannot return null and a safe call on it is a branch no test
-      // could ever reach -- the silent kind of unreachable arm a coverage floor then has to be
-      // lowered for.
-      val contentRange = response.header("Content-Range") ?: return@use null
-      // `bytes 0-0/12345` -> 12345.
-      contentRange.substringAfterLast('/').toLongOrNull()
+  /**
+   * The first request for a transcode starts it, and is answered live: 200, audio, no length. Once
+   * it is whole Navidrome serves the same URL as an ordinary file -- a second later for a song, half
+   * a minute for a long one. So that answer, and only that one, is asked for again.
+   */
+  override fun totalLength(url: String): Long? {
+    repeat(ProxyRetry.LENGTH_ATTEMPTS) {
+      val beingMade = fetch(url, "bytes=0-0").use { response ->
+        // `bytes 0-0/12345` -> 12345.
+        response.header("Content-Range")?.let { return it.substringAfterLast('/').toLongOrNull() }
+        response.isSuccessful && response.header("Content-Type").orEmpty().startsWith("audio/")
+      }
+      if (!beingMade) return null
+      sleep(ProxyRetry.LENGTH_RETRY_MS)
     }
+    return null
+  }
 
   /**
    * No `Range` header at all, which is the point: the origins this is used against ignore one, and

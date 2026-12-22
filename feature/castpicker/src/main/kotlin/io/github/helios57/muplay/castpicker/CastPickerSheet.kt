@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -16,6 +18,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
@@ -23,10 +27,10 @@ import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 /**
  * The picker.
  *
- * Renders, in order: a title; the connected speaker with [CAST_DISCONNECT_LABEL] when there is one;
- * the other speakers, tappable; the remembered speakers that did not answer, named and **not**
- * tappable; a search-again action; and — only while something is connected — a volume slider and
- * [CAST_SPEED_LIMIT_NOTICE].
+ * Renders, in order: a title; the connected speaker with [CAST_DISCONNECT_LABEL], a volume slider
+ * and [CAST_SPEED_LIMIT_NOTICE] when there is one; the other speakers, tappable; the remembered
+ * speakers that did not answer, named and **not** tappable; and a search-again action, or the word
+ * that a search is running.
  *
  * Split into a stateful entry point and an `internal` stateless overload for the same reason
  * `PlayerScreen` is: the overload is what `CastPickerSheetTest` composes on a device against a
@@ -65,7 +69,9 @@ internal fun CastPickerSheet(
   modifier: Modifier = Modifier,
 ) {
   Column(
-    modifier = modifier.fillMaxWidth().padding(MuPlaySpacing.xl),
+    // Scrolls, because how many speakers there are is up to the house and a phone on its side shows
+    // four rows. A sheet does not scroll what it holds by itself.
+    modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(MuPlaySpacing.xl),
     verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
   ) {
     Text(text = CAST_TITLE, style = MaterialTheme.typography.headlineSmall)
@@ -114,12 +120,16 @@ private fun Devices(
     DeviceRow(row = connected, onClick = null)
     TextButton(onClick = onDisconnect) { Text(CAST_DISCONNECT_LABEL) }
   }
+  // Absent, not inert, when nothing is connected -- there is no speaker whose volume this would be.
+  if (uiState.volumePercent != null) {
+    Volume(percent = uiState.volumePercent, onVolume = onVolume)
+  }
 
   uiState.devices
     .filterNot { it.isConnected }
     .forEach { row -> DeviceRow(row = row, onClick = { onSelect(row.udn) }) }
 
-  if (uiState.devices.isEmpty()) {
+  if (uiState.devices.isEmpty() && !uiState.isSearching) {
     Text(text = CAST_NO_DEVICES_LABEL, style = MaterialTheme.typography.bodyMedium)
   }
 
@@ -133,20 +143,26 @@ private fun Devices(
     )
   }
 
-  TextButton(onClick = onRefresh) { Text(CAST_REFRESH_LABEL) }
-
-  // Absent, not inert, when nothing is connected -- there is no speaker whose volume this would be.
-  if (uiState.volumePercent != null) {
-    Text(text = CAST_VOLUME_LABEL, style = MaterialTheme.typography.bodyMedium)
-    Slider(
-      value = uiState.volumePercent / PERCENT,
-      onValueChange = onVolume,
-      modifier = Modifier.fillMaxWidth(),
-    )
-    // Task 5: a renderer accepts only `Speed = "1"`. Said out loud while casting, because a per-item
-    // speed that is silently not applied is a setting the user believes is on.
-    Text(text = CAST_SPEED_LIMIT_NOTICE, style = MaterialTheme.typography.bodySmall)
+  if (uiState.isSearching) {
+    CircularProgressIndicator()
+    Text(text = CAST_SEARCHING_LABEL, style = MaterialTheme.typography.bodyMedium)
+  } else {
+    TextButton(onClick = onRefresh) { Text(CAST_REFRESH_LABEL) }
   }
+}
+
+/** Beside the speaker it belongs to, and not below however many others there are. */
+@Composable
+private fun Volume(percent: Int, onVolume: (Float) -> Unit) {
+  Text(text = CAST_VOLUME_LABEL, style = MaterialTheme.typography.bodyMedium)
+  Slider(
+    value = percent / PERCENT,
+    onValueChange = onVolume,
+    modifier = Modifier.fillMaxWidth().semantics { contentDescription = CAST_VOLUME_LABEL },
+  )
+  // Task 5: a renderer accepts only `Speed = "1"`. Said out loud while casting, because a per-item
+  // speed that is silently not applied is a setting the user believes is on.
+  Text(text = CAST_SPEED_LIMIT_NOTICE, style = MaterialTheme.typography.bodySmall)
 }
 
 /**

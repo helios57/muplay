@@ -6,6 +6,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import dagger.hilt.android.HiltAndroidApp
+import okhttp3.OkHttpClient
 
 /**
  * Builds Coil's image loader explicitly rather than relying on service-loader discovery of the
@@ -15,8 +16,10 @@ import dagger.hilt.android.HiltAndroidApp
 @HiltAndroidApp
 class MuPlayApplication : Application(), SingletonImageLoader.Factory {
 
+  private val covers by lazy { OkHttpClient.Builder().addInterceptor(ImagesOnly).build() }
+
   override fun newImageLoader(context: PlatformContext): ImageLoader =
     ImageLoader.Builder(context)
-      .components { add(OkHttpNetworkFetcherFactory()) }
+      .components { add(OkHttpNetworkFetcherFactory(callFactory = { covers })) }
       .build()
 }

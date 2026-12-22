@@ -7,8 +7,11 @@ import io.github.helios57.muplay.model.SongRating
 import io.github.helios57.muplay.network.SubsonicSource
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The thumbs: one tap, three consequences.
@@ -37,6 +40,7 @@ class RatingRepository @Inject constructor(
   private val browseDao: BrowseDao,
   private val credentialStore: CredentialStore,
   private val sourceProvider: SubsonicSourceProvider,
+  private val playlistRepository: PlaylistRepository,
 ) {
 
   /**
@@ -51,6 +55,13 @@ class RatingRepository @Inject constructor(
     browseDao.observeUserRating(songId).map(SongRating::ofUserRating)
 
   /**
+   * One tap at a time. The mirror only changes once the server has answered, so a second tap made
+   * meanwhile read the rating from before the first, did not take it back, and put the song into
+   * the playlist a second time -- or made a second playlist.
+   */
+  private val oneAtATime = Mutex()
+
+  /**
    * Applies a tap on [tapped] to [songId] and returns the rating it now carries.
    *
    * A tap on the thumb a song already has clears it — `SongRating.toggledTo` owns that rule — so
@@ -58,7 +69,7 @@ class RatingRepository @Inject constructor(
    * from the mirror rather than passed in, because the screen's copy of it can be a moment stale
    * and two taps in quick succession would otherwise both compute the same "next".
    */
-  suspend fun rate(songId: String, tapped: SongRating): SongRating {
+  suspend fun rate(songId: String, tapped: SongRating): SongRating = oneAtATime.withLock {
     val current = SongRating.ofUserRating(browseDao.findSong(songId)?.userRating)
     val next = current.toggledTo(tapped)
     val source = sourceProvider.current()
@@ -66,8 +77,7 @@ class RatingRepository @Inject constructor(
     source.setRating(songId, next.userRating)
     browseDao.setUserRating(songId, next.userRating)
     syncPromotedPlaylist(source, songId, promoted = next == SongRating.Promoted)
-
-    return next
+    next
   }
 
   /**
@@ -86,22 +96,40 @@ class RatingRepository @Inject constructor(
     // real library id and makes this method need one.
     val existing = listed?.let { source.getPlaylist(it.id, LIBRARY_STAMP_UNUSED) }
 
-    when (val action = PromotedPlaylist.actionFor(existing, songId, promoted)) {
-      PromotedPlaylistAction.None -> Unit
+    val edited = when (val action = PromotedPlaylist.actionFor(existing, songId, promoted)) {
+      PromotedPlaylistAction.None -> return
       PromotedPlaylistAction.Create ->
-        source.createPlaylist(PromotedPlaylist.nameFor(username), listOf(songId))
-      PromotedPlaylistAction.Add ->
+        source.createPlaylist(PromotedPlaylist.nameFor(username), listOf(songId)).id
+      PromotedPlaylistAction.Add -> requireNotNull(listed).id.also {
         source.updatePlaylist(
-          playlistId = requireNotNull(listed).id,
+          playlistId = it,
           songIdsToAdd = listOf(songId),
           songIndexesToRemove = emptyList(),
         )
-      is PromotedPlaylistAction.Remove ->
+      }
+      is PromotedPlaylistAction.Remove -> requireNotNull(listed).id.also {
         source.updatePlaylist(
-          playlistId = requireNotNull(listed).id,
+          playlistId = it,
           songIdsToAdd = emptyList(),
           songIndexesToRemove = action.indices,
         )
+      }
+    }
+    refreshStoredCopy(edited)
+  }
+
+  /**
+   * Brings the playlist screens' stored copy up to the edit just made.
+   *
+   * Quietly: the rating and the playlist are saved on the server by now, so a failure here is not
+   * one the thumb should report, and the next refresh finds the changed stamp and reads it anyway.
+   */
+  private suspend fun refreshStoredCopy(playlistId: String) {
+    try {
+      playlistRepository.refresh(playlistId)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
     }
   }
 

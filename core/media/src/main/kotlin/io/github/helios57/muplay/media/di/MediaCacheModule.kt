@@ -48,7 +48,7 @@ object MediaCacheModule {
   fun provideMediaCache(@ApplicationContext context: Context, database: DatabaseProvider): Cache =
     MediaCache.create(context, database = database)
 
-  /** Saved playlists' audio. See [OfflineAudioCache]. */
+  /** Saved playlists and often-played songs. See [OfflineAudioCache]. */
   @Provides
   @Singleton
   @OfflineAudioCache

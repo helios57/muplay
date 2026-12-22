@@ -69,6 +69,12 @@ class FakeSubsonicSource : SubsonicSource {
    */
   var beforeCall: ((String) -> Unit)? = null
 
+  /**
+   * Suspends a playlist read part-way, for what may happen *between* a request and its answer.
+   * [beforeCall] cannot: it is not a suspending function.
+   */
+  var gate: (suspend (String) -> Unit)? = null
+
   private fun record(call: String) {
     beforeCall?.invoke(call)
     callLog += call
@@ -144,12 +150,6 @@ class FakeSubsonicSource : SubsonicSource {
     "https://fake.invalid/rest/stream?id=$songId&format=${format.wireValue}" +
       (timeOffsetSeconds?.let { "&timeOffset=$it" } ?: "")
 
-  /**
-   * The sync engine does not mirror playlists -- they are read live by their own repository, and
-   * nothing in this suite exercises them. Returning empty rather than throwing keeps a future
-   * caller from mistaking "the fake does not model this" for "the server has none"; the two are
-   * different answers and only one of them is a defect worth a loud failure.
-   */
   /** Playlists this fake server holds, by id. `RatingRepositoryTest` mutates it as the app writes. */
   var playlists: MutableMap<String, PlaylistWithSongs> = linkedMapOf()
 
@@ -158,6 +158,7 @@ class FakeSubsonicSource : SubsonicSource {
 
   override suspend fun getPlaylists(): List<Playlist> {
     record("getPlaylists()")
+    gate?.invoke("getPlaylists()")
     return playlists.values.map { it.playlist }
   }
 

@@ -1,5 +1,6 @@
 package io.github.helios57.muplay.media.cast
 
+import io.github.helios57.muplay.media.NeverResume
 import io.github.helios57.muplay.media.ResumePolicy
 import io.github.helios57.muplay.media.ResumeTarget
 import org.assertj.core.api.Assertions.assertThat
@@ -21,6 +22,15 @@ class OneShotResumePolicyTest {
    * answering `ResumeTarget(requestedIndex, 0)` would not be.
    */
   private val delegate = ResumePolicy { _, requestedIndex -> ResumeTarget(requestedIndex, 99_000L) }
+
+  @Test
+  fun `of a track that is queued twice, the copy that was asked for goes on`() {
+    val policy = OneShotResumePolicy(NeverResume)
+    policy.armFor("a", ResumeTarget(startIndex = 2, startPositionMs = 9_000L))
+
+    assertThat(policy.resolve(listOf("a", "b", "a"), requestedIndex = 2))
+      .isEqualTo(ResumeTarget(startIndex = 2, startPositionMs = 9_000L))
+  }
 
   @Test
   fun `with nothing armed, the delegate's answer is passed straight through`() {

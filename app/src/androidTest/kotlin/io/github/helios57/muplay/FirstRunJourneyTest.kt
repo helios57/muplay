@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
+import io.github.helios57.muplay.database.CredentialStoreEntryPoint
 import io.github.helios57.muplay.setup.LibraryRepositoryEntryPoint
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.flow.first
@@ -134,8 +135,17 @@ class FirstRunJourneyTest {
     override fun before() = runBlocking {
       val repository = libraryRepository()
       repository.allIds().forEach { id -> repository.setRole(id, LibraryRole.UNASSIGNED) }
+      // Signed out as well. Signed in with nothing tagged is somebody whose server got a new
+      // library, and the app then asks about the library alone: see `NewLibraryJourneyTest`.
+      credentialStore().clear()
     }
   }
+
+  private fun credentialStore() =
+    EntryPointAccessors.fromApplication(
+      InstrumentationRegistry.getInstrumentation().targetContext.applicationContext,
+      CredentialStoreEntryPoint::class.java,
+    ).credentialStore()
 
   /**
    * The real, singleton `LibraryRepository` the app's own `SetupViewModel` writes through --

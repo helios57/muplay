@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Stands in for the real service in PlaybackConnectionTest, which has to take a session away. -->
+    <service
+        android:name="io.github.helios57.muplay.media.OneSessionService"
+        android:exported="false" />
+  </application>
+</manifest>

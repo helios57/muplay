@@ -45,7 +45,7 @@ class QueueKeeperTest {
 
   @Before
   fun setUp() {
-    file.delete()
+    runBlocking { store.clear() }
     // Through `MuPlayerFactory`: `PlayerConstructionTest` refuses any other construction site.
     cache = MediaCache.create(context, File(context.cacheDir, "queue-keeper-${System.nanoTime()}"))
     val player = onMain {
@@ -66,7 +66,7 @@ class QueueKeeperTest {
     if (::keeper.isInitialized) onMain { keeper.stop() }
     if (::harness.isInitialized) harness.release()
     scope.cancel()
-    file.delete()
+    runBlocking { store.clear() }
     if (::cache.isInitialized) cache.release()
   }
 
@@ -113,6 +113,7 @@ class QueueKeeperTest {
     onMain { harness.player.clearMediaItems() }
 
     harness.await("the saved queue to be cleared") { !file.exists() }
+    assertThat(runBlocking { store.load() }).isNull()
   }
 
   @Test
@@ -134,6 +135,27 @@ class QueueKeeperTest {
   }
 
   @Test
+  fun aSeekWritesThePlaceAndNotTheSongsAgain() {
+    onMain {
+      keeper.restoreFinished()
+      harness.player.setMediaItems(songs.map(::item), 0, 0L)
+    }
+    awaitSaved { true }
+    val written = file.readText()
+
+    onMain { harness.player.seekTo(2, 30_000L) }
+
+    assertThat(awaitSaved { it.currentIndex == 2 }.positionMs).isEqualTo(30_000L)
+    assertThat(file.readText()).isEqualTo(written)
+
+    // ...and the next change of the queue is written in full, from its own start.
+    onMain { harness.player.setMediaItems(songs.take(2).map(::item), 1, 0L) }
+    val next = awaitSaved { it.songs.size == 2 }
+    assertThat(next.currentIndex).isEqualTo(1)
+    assertThat(next.positionMs).isZero()
+  }
+
+  @Test
   fun flushingWritesAtOnceForAServiceThatIsGoingAway() {
     onMain {
       keeper.restoreFinished()
@@ -142,6 +164,24 @@ class QueueKeeperTest {
     }
 
     assertThat(runBlocking { store.load() }?.currentIndex).isEqualTo(3)
+  }
+
+  /** The service can end before the moment is over in which the keeper waits to write. */
+  @Test
+  fun aQueueEmptiedJustBeforeTheServiceEndsDoesNotComeBack() {
+    onMain {
+      keeper.restoreFinished()
+      harness.player.setMediaItems(songs.map(::item), 0, 0L)
+    }
+    awaitSaved { true }
+
+    onMain {
+      harness.player.clearMediaItems()
+      keeper.flushBlocking()
+      keeper.stop()
+    }
+
+    assertThat(runBlocking { store.load() }).isNull()
   }
 
   private fun awaitSaved(condition: (SavedQueue) -> Boolean): SavedQueue {

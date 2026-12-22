@@ -95,6 +95,8 @@ class RequestsUiStateTest {
     searching = false,
     results = emptyList(),
     error = null,
+    asking = emptySet(),
+    refusals = emptyMap(),
   )
 
   @Test

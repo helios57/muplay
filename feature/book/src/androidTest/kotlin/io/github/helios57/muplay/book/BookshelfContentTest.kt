@@ -3,11 +3,18 @@ package io.github.helios57.muplay.book
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.ShelfSort
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -21,12 +28,6 @@ import org.junit.runner.RunWith
  * **not** prove is the hop out of `BookshelfViewModel.uiState` into it, nor the `hiltViewModel()`
  * default argument; only an `:app` journey reaches those.
  *
- * **These tests have never been executed.** They were written while the emulator was unavailable,
- * so every assertion below is an argument about the code rather than a measurement of it. Nothing
- * in this repository has yet observed one of them pass or fail. See the `:feature:book` entry in
- * the root `coverageFloors` table for what has to be run and measured before any of it is
- * believed.
- *
  * camelCase method names, per `CLAUDE.md`: D8 refuses a space in any `SimpleName` at DEX 035,
  * which `minSdk 26` compiles, and the JVM tier's backticked style does not transfer here.
  */
@@ -38,6 +39,8 @@ class BookshelfContentTest {
 
   private val opened = mutableListOf<String>()
   private val resumed = mutableListOf<String>()
+  private val sorts = mutableListOf<ShelfSort>()
+  private val filters = mutableListOf<ShelfFilter>()
 
   private fun show(state: BookshelfUiState) {
     composeRule.setContent {
@@ -45,10 +48,19 @@ class BookshelfContentTest {
         state = state,
         onBookClick = { opened += it },
         onResume = { resumed += it },
+        onSort = { sorts += it },
+        onFilter = { filters += it },
         coverArtUrl = NO_COVER,
       )
     }
   }
+
+  private fun shelf(
+    books: List<BookSummary>,
+    sort: ShelfSort = ShelfSort.RECENT,
+    filter: ShelfFilter = ShelfFilter.ALL,
+    speeds: Map<String, Float> = emptyMap(),
+  ) = bookshelfUiState(books, speeds, sort, filter)
 
   private fun topOf(text: String): Float =
     composeRule.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
@@ -88,7 +100,7 @@ class BookshelfContentTest {
    */
   @Test
   fun aStartedBookSitsUnderContinueListeningAndAnUnopenedOneUnderTheShelfHeading() {
-    show(BookshelfUiState.Content(listOf(startedBook(), unstartedBook())))
+    show(shelf(listOf(startedBook(), unstartedBook())))
 
     val continueY = topOf(CONTINUE_LISTENING_LABEL)
     val startedY = topOf(STARTED_TITLE)
@@ -102,7 +114,7 @@ class BookshelfContentTest {
 
   @Test
   fun theContinueListeningHeadingIsAbsentWhenNothingHasBeenStarted() {
-    show(BookshelfUiState.Content(listOf(unstartedBook())))
+    show(shelf(listOf(unstartedBook())))
 
     // A heading over an empty list is a heading for nothing, which is what the two `isNotEmpty`
     // guards in `BookshelfContent` exist to avoid.
@@ -113,7 +125,7 @@ class BookshelfContentTest {
 
   @Test
   fun theShelfHeadingIsAbsentWhenEveryBookIsPartWayThrough() {
-    show(BookshelfUiState.Content(listOf(startedBook())))
+    show(shelf(listOf(startedBook())))
 
     composeRule.onNodeWithText(BOOKSHELF_TITLE).assertDoesNotExist()
     composeRule.onNodeWithText(CONTINUE_LISTENING_LABEL).assertIsDisplayed()
@@ -133,7 +145,7 @@ class BookshelfContentTest {
       positionMs = BOOK_DURATION_MS,
       isFinished = true,
     )
-    show(BookshelfUiState.Content(listOf(finished)))
+    show(shelf(listOf(finished)))
 
     composeRule.onNodeWithText("A Finished Book").assertIsDisplayed()
     composeRule.onNodeWithText(BOOKSHELF_TITLE).assertIsDisplayed()
@@ -147,7 +159,7 @@ class BookshelfContentTest {
    */
   @Test
   fun onlyAStartedBookCarriesProgressATimeLeftAndAResumeButton() {
-    show(BookshelfUiState.Content(listOf(startedBook(), unstartedBook())))
+    show(shelf(listOf(startedBook(), unstartedBook())))
 
     composeRule.onNodeWithText(formatRemaining(BOOK_DURATION_MS - STARTED_POSITION_MS))
       .assertIsDisplayed()
@@ -167,7 +179,7 @@ class BookshelfContentTest {
    */
   @Test
   fun tappingResumeNamesTheBookOnThatRowRatherThanTheFirstOne() {
-    show(BookshelfUiState.Content(listOf(startedBook(), secondStartedBook())))
+    show(shelf(listOf(startedBook(), secondStartedBook())))
 
     val buttons = composeRule.onAllNodesWithText(RESUME_LABEL)
     assertThat(buttons.fetchSemanticsNodes()).hasSize(2)
@@ -185,7 +197,7 @@ class BookshelfContentTest {
   /** The row itself opens the book, and it opens *its own* book. */
   @Test
   fun tappingARowOpensTheBookThatRowIsFor() {
-    show(BookshelfUiState.Content(listOf(startedBook(), secondStartedBook())))
+    show(shelf(listOf(startedBook(), secondStartedBook())))
 
     composeRule.onNodeWithText(SECOND_STARTED_TITLE).performClick()
 
@@ -205,7 +217,7 @@ class BookshelfContentTest {
    */
   @Test
   fun theTitleAndTheAuthorEachRenderInTheirOwnPlaceOnARow() {
-    show(BookshelfUiState.Content(listOf(unstartedBook())))
+    show(shelf(listOf(unstartedBook())))
 
     val titleY = composeRule.onNodeWithText(UNSTARTED_TITLE, useUnmergedTree = true)
       .fetchSemanticsNode().positionInRoot.y
@@ -216,11 +228,65 @@ class BookshelfContentTest {
   }
 
   @Test
+  fun aStartedBookSaysHowFarAndHowLongAtItsOwnSpeed() {
+    // An hour of four is a quarter, and three hours at 1.5x are two.
+    show(shelf(listOf(startedBook()), speeds = mapOf(STARTED_BOOK_ID to 1.5f)))
+
+    composeRule.onNodeWithText("25%").assertIsDisplayed()
+    composeRule.onNodeWithText("2 h 0 m left").assertIsDisplayed()
+  }
+
+  @Test
+  fun aFilterChipAsksForItsOwnFilterAndTheChosenOneIsMarked() {
+    show(shelf(listOf(startedBook(), unstartedBook()), filter = ShelfFilter.IN_PROGRESS))
+
+    composeRule.onNodeWithText(ShelfFilter.IN_PROGRESS.label).assertIsSelected()
+    composeRule.onNodeWithText(ShelfFilter.ALL.label).assertIsNotSelected()
+    // Under a filter there is one list, with no heading that promises more.
+    composeRule.onNodeWithText(CONTINUE_LISTENING_LABEL).assertDoesNotExist()
+    composeRule.onNodeWithText(ShelfFilter.NOT_STARTED.label).performClick()
+
+    assertThat(filters).containsExactly(ShelfFilter.NOT_STARTED)
+  }
+
+  @Test
+  fun aFilterThatNothingPassesSaysSoAndLeavesTheWayOut() {
+    show(shelf(listOf(startedBook(), unstartedBook()), filter = ShelfFilter.FINISHED))
+
+    composeRule.onNodeWithText(NOTHING_IN_FILTER_LABEL).assertIsDisplayed()
+    composeRule.onNodeWithText(NO_BOOKS_LABEL).assertDoesNotExist()
+    composeRule.onNodeWithText(ShelfFilter.ALL.label).performClick()
+
+    assertThat(filters).containsExactly(ShelfFilter.ALL)
+  }
+
+  @Test
+  fun theSortMenuNamesTheOrderInUseAndAsksForTheOneChosen() {
+    show(shelf(listOf(startedBook(), unstartedBook()), sort = ShelfSort.TITLE))
+
+    composeRule.onNodeWithContentDescription(sortLabel(ShelfSort.TITLE)).performClick()
+    composeRule.onNode(hasText(ShelfSort.TITLE.label) and isSelected()).assertExists()
+    composeRule.onNodeWithText(ShelfSort.AUTHOR.label).performClick()
+
+    assertThat(sorts).containsExactly(ShelfSort.AUTHOR)
+    composeRule.onNodeWithText(ShelfSort.AUTHOR.label).assertDoesNotExist()
+  }
+
+  /** The button lives on the heading of the list it orders, and that list can be a filtered one. */
+  @Test
+  fun oneBookIsOfferedNeitherAFilterNorAnOrder() {
+    show(shelf(listOf(unstartedBook())))
+
+    composeRule.onNodeWithText(ShelfFilter.ALL.label).assertDoesNotExist()
+    composeRule.onNodeWithContentDescription(sortLabel(ShelfSort.RECENT)).assertDoesNotExist()
+  }
+
+  @Test
   fun noTwoBooksOnTheShelfFightOverTheSamePixels() {
     // A started book carries a resume control *inside* its clickable row, which is the nesting the
     // sweep deliberately excludes -- a button in a row is the one overlap that is meant to be
     // there. An unstarted one beside it is the plain case.
-    show(BookshelfUiState.Content(listOf(startedBook(), unstartedBook())))
+    show(shelf(listOf(startedBook(), unstartedBook())))
 
     composeRule.assertEveryTapTargetIsBigEnough()
   }

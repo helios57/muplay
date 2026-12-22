@@ -165,7 +165,7 @@ class RequestArrivalDetectorTest {
   @Test
   fun `an up-to-date mirror is searched, and so is one that just synced`() = runTest {
     // Both success states of `SyncState`, so a detector that only accepted one of them fails.
-    for (state in listOf(SyncState.UpToDate, SyncState.Synced(emptyMap()))) {
+    for (state in listOf(SyncState.UpToDate, SyncState.Synced(emptyMap(), refused = emptyMap()))) {
       val search = FakeAlbumSearch(mapOf(1 to listOf(album("al-1", 1, "Kind of Blue", "Miles Davis"))))
       val detector = RequestArrivalDetector(FakeMirrorSync(state), search, roles)
       assertThat(detector.locate(request())).describedAs("%s", state).isEqualTo("al-1")

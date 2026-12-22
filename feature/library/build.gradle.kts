@@ -20,6 +20,7 @@ dependencies {
   // launcher exists rather than three ViewModels each assembling a queue.
   implementation(project(":core:media"))
 
+  implementation(libs.activity.compose)
   implementation(libs.compose.ui)
   implementation(libs.compose.material3)
   implementation(libs.lifecycle.viewmodel.compose)
@@ -31,7 +32,7 @@ dependencies {
   testImplementation(libs.coroutines.test)
   testImplementation(libs.turbine)
 
-  // The device tier, added 2026-09-09 to close a hole `:app` cannot reach. Two of `ShuffledRow`'s
+  // The device tier, added 2026-09-09 to close a hole `:app` cannot reach. Two of `SongRow`'s
   // callbacks and the A-Z rail's `scrollToItem` had sat at 0.00 LINE since 2026-09-06 -- not for
   // want of a test but because the shared CI Navidrome's music library holds **one album**, and
   // `FastScrollBar` refuses to draw over fewer than `FAST_SCROLL_MIN_ITEMS` rows. No `:app` journey

@@ -369,6 +369,44 @@ class BrowseTreeBrowserTest {
   }
 
   @Test
+  fun thePlaylistsWithMusicInThemAreOneFolderOnTheAlbumsTab() {
+    // One of music, one of a book and nothing else, one of both.
+    graph.havePlaylists(
+      "Running" to listOf("tr-r1", "tr-a2"),
+      "Bedtime" to listOf("bk-multi-p1"),
+      "Mixed" to listOf("bk-multi-p2", "tr-h1"),
+    )
+
+    assertThat(childIds(BrowseSurfaces.HINT_CAR, "muplay/albums")).startsWith(
+      "muplay/shuffle/1",
+      "muplay/playlists",
+      "muplay/album/al-abbey",
+    )
+    assertThat(childIds(BrowseSurfaces.HINT_CAR, "muplay/playlists"))
+      .containsExactly("muplay/playlist/pl-running", "muplay/playlist/pl-mixed")
+    assertThat(childTitles(BrowseSurfaces.HINT_CAR, "muplay/playlists"))
+      .containsExactly("Running", "Mixed")
+    // Playable and closed: see `BrowseId.Playlist`.
+    assertThat(childrenResult(hint = null, parentId = "muplay/playlist/pl-running").resultCode)
+      .isNotEqualTo(LibraryResult.RESULT_SUCCESS)
+  }
+
+  @Test
+  fun getItemAnswersForThePlaylistsAndRefusesOneThatIsNotOffered() {
+    assertThat(awaitResult(browser(null)) { it.getItem("muplay/playlists") }.resultCode)
+      .isNotEqualTo(LibraryResult.RESULT_SUCCESS)
+
+    graph.havePlaylists("Running" to listOf("tr-r1"), "Bedtime" to listOf("bk-multi-p1"))
+
+    val titles = listOf("muplay/playlists", "muplay/playlist/pl-running").map { id ->
+      awaitResult(browser(null)) { it.getItem(id) }.value?.mediaMetadata?.title?.toString()
+    }
+    assertThat(titles).containsExactly("Playlists", "Running")
+    assertThat(awaitResult(browser(null)) { it.getItem("muplay/playlist/pl-bedtime") }.resultCode)
+      .isNotEqualTo(LibraryResult.RESULT_SUCCESS)
+  }
+
+  @Test
   fun theArtistsTabHoldsOnlyMusicLibraryArtists() {
     // The audiobook library carries an artist row of its own (`ar-narrator`), so this is an
     // assertion about a row that exists and is excluded rather than about one that was never there.

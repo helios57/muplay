@@ -458,4 +458,23 @@ class MediaItemsTest {
     assertThat(MediaItems.timeOffsetMsOf(reissued)).isEqualTo(24_000L)
   }
 
+  /** Only a song can carry a place to go on from: a book's place is `media_progress`'s alone. */
+  @Test
+  fun aSongCanSayWhereItGoesOnAndABookCannot() {
+    val song = MediaItems.of(first, "https://host/s", null, isAudiobook = false, format = StreamFormat.Raw)
+    val book = MediaItems.of(first, "https://host/s", null, isAudiobook = true, format = StreamFormat.Raw)
+
+    val resuming = MediaItems.resumingAt(song, 24_000L)
+
+    assertThat(MediaItems.resumeAtMsOf(resuming)).isEqualTo(24_000L)
+    // The rest of the item is untouched, the format in the same extras included.
+    assertThat(MediaItems.streamFormatOf(resuming)).isEqualTo(StreamFormat.Raw)
+    assertThat(resuming.mediaMetadata.title).isEqualTo(song.mediaMetadata.title)
+    assertThat(MediaItems.resumeAtMsOf(MediaItems.resumed(resuming))).isZero
+    assertThat(MediaItems.streamFormatOf(MediaItems.resumed(resuming))).isEqualTo(StreamFormat.Raw)
+
+    assertThat(MediaItems.resumeAtMsOf(MediaItems.resumingAt(book, 24_000L))).isZero
+    assertThat(MediaItems.resumeAtMsOf(MediaItems.resumingAt(song, 0L))).isZero
+    assertThat(MediaItems.resumeAtMsOf(MediaItem.Builder().setMediaId("x").build())).isZero
+  }
 }

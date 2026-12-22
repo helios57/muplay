@@ -108,4 +108,10 @@ class TranscodeSeekTest {
     assertThat(TranscodeSeek.cacheKeyFor("song-1", 0)).isEqualTo("song-1")
     assertThat(TranscodeSeek.cacheKeyFor("song-1", -1)).isEqualTo("song-1")
   }
+
+  @Test
+  fun `a key made for an offset is told from the key of the whole song`() {
+    assertThat(TranscodeSeek.isOffsetKey(TranscodeSeek.cacheKeyFor("song-1", 20))).isTrue
+    assertThat(TranscodeSeek.isOffsetKey(TranscodeSeek.cacheKeyFor("song-1", 0))).isFalse
+  }
 }

@@ -6,6 +6,7 @@ import io.github.helios57.muplay.database.LibraryRepository
 import io.github.helios57.muplay.database.LibrarySelection
 import io.github.helios57.muplay.database.PlaylistRepository
 import io.github.helios57.muplay.database.OfflinePlaylist
+import io.github.helios57.muplay.database.StoredPlaylists
 import io.github.helios57.muplay.database.SyncFailure
 import io.github.helios57.muplay.media.DownloadActivity
 import io.github.helios57.muplay.media.OfflineDownloads
@@ -16,33 +17,43 @@ import io.github.helios57.muplay.model.PlaylistWithSongs
 import io.github.helios57.muplay.model.Song
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
  * What the two playlist screens need.
  *
- * Both are on one seam because they read the same two calls and fail the same way; splitting them
- * would be two interfaces with one implementation each and the same fake written twice.
+ * Both are on one seam because they read the same store and fail the same way; splitting them would
+ * be two interfaces with one implementation each and the same fake written twice.
  */
 interface PlaylistSource : QueueSink, LibraryFilterSource {
-  suspend fun playlists(): List<Playlist>
 
-  /**
-   * Which libraries each of these playlists' tracks are mirrored in -- `PlaylistRepository`.
-   *
-   * On this seam rather than derived on the screen because it costs one `getPlaylist` per playlist
-   * the repository has not already cached, and because the answer is a fact about the mirror rather
-   * than a decision about the UI. What is done with it is [playlistsContent]'s, and pure.
-   */
-  suspend fun librariesOf(playlists: List<Playlist>): Map<String, Set<Int>>
-  suspend fun playlist(playlistId: String, fallbackLibraryId: Int): PlaylistWithSongs
+  /** The playlists stored on this phone, now and whenever that changes. */
+  fun stored(): Flow<StoredPlaylists>
+
+  /** One stored playlist with its songs, or null while there is none. */
+  fun stored(playlistId: String, fallbackLibraryId: Int): Flow<PlaylistWithSongs?>
+
+  /** Brings the stored playlists up to date, and says how many the server listed. */
+  suspend fun refresh(): Int
+
+  /** Brings one stored playlist up to date. */
+  suspend fun refresh(playlistId: String)
+
   suspend fun play(songs: List<Song>, startIndex: Int)
 
   /** Playlists kept on this phone, and how much of each has arrived. */
@@ -60,28 +71,13 @@ interface PlaylistSource : QueueSink, LibraryFilterSource {
   fun resumeDownloads()
 }
 
-/** One playlist. */
-sealed interface PlaylistUiState {
-  data object Loading : PlaylistUiState
-  data class Content(
-    val playlist: Playlist,
-    val songs: List<Song>,
-    val offline: OfflineStatus = OfflineStatus.NotKept,
-    /** The server could not be reached; this is the copy kept on the phone. */
-    val fromKept: Boolean = false,
-  ) : PlaylistUiState
-  data class Failed(val failure: SyncFailure) : PlaylistUiState
-}
-
 /**
- * Wiring for the playlist list.
+ * Wiring for the playlist list: the stored playlists, refreshed behind the reader's back.
  *
- * **`Failed` is a first-class state here, and that is the whole design.** Playlists are the one
- * browse surface this app does not mirror, so a server that cannot be reached is ordinary
- * operation rather than an exception -- and a `runCatching { }.getOrDefault(emptyList())` would
- * render that as "you have no playlists", which is a different and untrue statement. That exact
- * collapse was a live defect in `LibraryViewModel.shuffle`; this is the same shape, so it gets the
- * same treatment.
+ * **`Failed` is a first-class state here.** A server that cannot be reached is ordinary operation
+ * rather than an exception -- and a `runCatching { }.getOrDefault(emptyList())` would render that as
+ * "you have no playlists", which is a different and untrue statement. That exact collapse was a live
+ * defect in `LibraryViewModel.shuffle`; this is the same shape, so it gets the same treatment.
  */
 @HiltViewModel
 class PlaylistsViewModel(
@@ -108,16 +104,21 @@ class PlaylistsViewModel(
   )
 
   /**
-   * The server's answer, before the library filter -- which is a separate flow and must not
-   * re-fetch when it changes. Switching library re-folds this value; it does not re-read the
-   * server, and a user flicking between two chips would otherwise issue a `getPlaylists` per tap.
+   * How the last refresh went. It keeps saying so while the next one runs, so a refresh that finds
+   * nothing new changes nothing on the screen, and one that fails again does not blink.
    */
-  private val fetch = MutableStateFlow<PlaylistsFetch>(PlaylistsFetch.Loading)
+  private val refreshed = MutableStateFlow<PlaylistsRefresh>(PlaylistsRefresh.Running)
+  private var refreshing: Job? = null
 
   val uiState: StateFlow<PlaylistsUiState> =
-    combine(fetch, source.libraries, source.selectedLibraryId, source.kept()) { answer, libraries, selected, kept ->
-      playlistsContent(answer, LibraryFilterState(libraries, selected), kept)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), PlaylistsUiState.Loading)
+    combine(
+      source.stored(),
+      refreshed,
+      // Switching library re-folds what is stored; it asks the server nothing.
+      combine(source.libraries, source.selectedLibraryId, ::LibraryFilterState),
+      source.kept(),
+      ::playlistsContent,
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), PlaylistsUiState.Loading)
 
   init {
     refresh()
@@ -131,37 +132,23 @@ class PlaylistsViewModel(
   private var shown = false
 
   /**
-   * The screen came (back) into view. Playlists are fetched live, and this view model outlives
-   * the screen -- measured, it outlived a sign-out and a sign-in to another server, and went on
-   * listing the first server's playlists until the process died. The first showing is covered by
-   * `init`; every later one asks again, keeping what is on screen until the answer arrives.
+   * The screen came (back) into view. This view model outlives the screen, and the playlists may
+   * have been edited in another client meanwhile, or belong to another server by now. The first
+   * showing is covered by `init`; every later one asks again, behind the list that is on screen.
    */
   fun onShown() {
     if (shown) refresh()
     shown = true
   }
 
-  /**
-   * Re-reads the list from the server.
-   *
-   * Offered as a control, because not mirroring playlists is only useful if the user has a way to
-   * ask again: the alternative is waiting for a library rescan that has nothing to do with the
-   * edit they just made in another client.
-   */
+  /** Asks the server what has changed. One still running is dropped: this one asks the same. */
   fun refresh() {
-    viewModelScope.launch {
-      fetch.value = runCatching {
-        val playlists = source.playlists()
-        // **Only when there is a choice to make.** Placing a playlist costs a `getPlaylist` for
-        // every one the repository has not already cached, and on a single-library server the
-        // answer cannot change anything: `playlistsContent` filters nothing at all in that case,
-        // so paying for the derivation would be N requests spent on a value nobody reads.
-        val libraries =
-          if (source.libraries.first().size > 1) source.librariesOf(playlists) else emptyMap()
-        PlaylistsFetch.Loaded(playlists, libraries)
-      }.fold(
-        onSuccess = { it },
-        onFailure = { PlaylistsFetch.Failed(SyncFailure.of(it)) },
+    refreshing?.cancel()
+    refreshed.update { if (it is PlaylistsRefresh.Failed) it.copy(retrying = true) else it }
+    refreshing = viewModelScope.launch {
+      refreshed.value = attempt { source.refresh() }.fold(
+        onSuccess = { PlaylistsRefresh.Done(listed = it) },
+        onFailure = { PlaylistsRefresh.Failed(SyncFailure.of(it)) },
       )
     }
   }
@@ -171,7 +158,20 @@ class PlaylistsViewModel(
   }
 }
 
-/** Wiring for one playlist's songs. */
+/**
+ * [block]'s result or what it threw. Not `runCatching`, which would also catch being cancelled --
+ * and a refresh dropped for a newer one would then report itself as failed.
+ */
+private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
+  Result.success(block())
+} catch (e: CancellationException) {
+  throw e
+} catch (e: Exception) {
+  Result.failure(e)
+}
+
+/** Wiring for one playlist's songs: the stored copy at once, and what the server says after that. */
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class PlaylistViewModel(
   private val source: PlaylistSource,
@@ -196,47 +196,57 @@ class PlaylistViewModel(
     ),
   )
 
-  private val state = MutableStateFlow<PlaylistUiState>(PlaylistUiState.Loading)
+  /** The playlist this screen is on, with its own [refreshed] so that a late answer about the one
+   *  before it has nowhere to go. */
+  private class Opened(val playlistId: String) {
+    val refreshed = MutableStateFlow<PlaylistRefresh>(PlaylistRefresh.Running)
+    var refreshing: Job? = null
+  }
+
+  private val opened = MutableStateFlow<Opened?>(null)
+
+  private val state: StateFlow<PlaylistUiState> =
+    opened.flatMapLatest { opened ->
+      if (opened == null) flowOf(PlaylistUiState.Loading) else playlist(opened)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, PlaylistUiState.Loading)
+
   val uiState: StateFlow<PlaylistUiState> =
     combine(state, source.kept(), source.downloads) { current, kept, activity ->
       if (current !is PlaylistUiState.Content) return@combine current
       current.copy(offline = offlineStatus(kept.firstOrNull { it.playlist.id == current.playlist.id }, activity))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, PlaylistUiState.Loading)
 
-  private var openedId: String? = null
+  private fun playlist(opened: Opened): Flow<PlaylistUiState> = flow {
+    // Not the playlist before this one, for as long as it takes to read this one.
+    emit(PlaylistUiState.Loading)
+    val library = source.selectedLibraryId.first() ?: NO_LIBRARY
+    emitAll(combine(source.stored(opened.playlistId, library), opened.refreshed, ::playlistContent))
+  }
 
-  /** Called from the screen's `LaunchedEffect(playlistId)`, the way `AlbumViewModel.load` is. */
+  /**
+   * Called from the screen's `LaunchedEffect(playlistId)`, the way `AlbumViewModel.load` is -- so
+   * also on every return to the screen and every rotation. Each of those asks the server again and
+   * none of them takes away what is shown while it does.
+   */
   fun open(playlistId: String) {
-    val current = state.value
-    val showingLive = current is PlaylistUiState.Loading ||
-      (current is PlaylistUiState.Content && !current.fromKept)
-    // Only a live answer (or one on its way) is worth keeping on a reopen. A kept copy or a
-    // failure is what the server could not give last time, so the next showing asks again.
-    if (openedId == playlistId && showingLive) return
-    if (openedId != playlistId) state.value = PlaylistUiState.Loading
-    openedId = playlistId
-    fetch(playlistId)
+    if (opened.value?.playlistId != playlistId) opened.value = Opened(playlistId)
+    retry()
   }
 
   /** Asks the server again for the playlist on screen, keeping what is shown until it answers. */
   fun retry() {
-    openedId?.let(::fetch)
-  }
-
-  private fun fetch(playlistId: String) {
-    viewModelScope.launch {
-      val fallback = source.selectedLibraryId.first()
-      val answer = runCatching { source.playlist(playlistId, fallback ?: 0) }
-        .fold(
-          onSuccess = { PlaylistUiState.Content(it.playlist, it.songs) },
-          onFailure = { error ->
-            val failure = SyncFailure.of(error)
-            val kept = if (failure.isUnreachable()) source.keptCopy(playlistId) else null
-            kept?.let { PlaylistUiState.Content(it.playlist, it.songs, fromKept = true) }
-              ?: PlaylistUiState.Failed(failure)
-          },
-        )
-      if (openedId == playlistId) state.value = answer
+    val opened = opened.value ?: return
+    opened.refreshing?.cancel()
+    opened.refreshed.update { if (it is PlaylistRefresh.Failed) it.copy(retrying = true) else it }
+    opened.refreshing = viewModelScope.launch {
+      opened.refreshed.value = attempt { source.refresh(opened.playlistId) }.fold(
+        onSuccess = { PlaylistRefresh.Done },
+        onFailure = {
+          val failure = SyncFailure.of(it)
+          val kept = if (failure.isUnreachable()) source.keptCopy(opened.playlistId) else null
+          PlaylistRefresh.Failed(failure, kept)
+        },
+      )
     }
   }
 
@@ -305,6 +315,11 @@ class PlaylistViewModel(
    *  non-null, so a null check on it is a branch nothing can take. Measured at 29/32 before. */
   private fun songAt(index: Int): Song? =
     (state.value as? PlaylistUiState.Content)?.songs.orEmpty().getOrNull(index)
+
+  private companion object {
+    /** Stamped on a song the mirror does not know, when no library has been chosen either. */
+    const val NO_LIBRARY = 0
+  }
 }
 
 /**
@@ -323,11 +338,19 @@ private class PlaylistRepositorySource(
 ) : PlaylistSource,
   QueueSink by QueueEditorSink(queueEditor),
   LibraryFilterSource by LibrarySelectionFilter(libraryRepository, librarySelection) {
-  override suspend fun playlists(): List<Playlist> = playlistRepository.playlists()
-  override suspend fun librariesOf(playlists: List<Playlist>): Map<String, Set<Int>> =
-    playlistRepository.librariesOf(playlists)
-  override suspend fun playlist(playlistId: String, fallbackLibraryId: Int): PlaylistWithSongs =
-    playlistRepository.playlist(playlistId, fallbackLibraryId)
+  override fun stored(): Flow<StoredPlaylists> = playlistRepository.observe()
+  override fun stored(playlistId: String, fallbackLibraryId: Int): Flow<PlaylistWithSongs?> =
+    playlistRepository.observe(playlistId, fallbackLibraryId)
+
+  // The downloader after each refresh: a playlist that is kept on this phone may have changed.
+  override suspend fun refresh(): Int =
+    playlistRepository.refresh().also { offlineDownloads.resume() }
+
+  override suspend fun refresh(playlistId: String) {
+    playlistRepository.refresh(playlistId)
+    offlineDownloads.resume()
+  }
+
   override suspend fun play(songs: List<Song>, startIndex: Int) =
     playbackLauncher.play(songs, startIndex)
 

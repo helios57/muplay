@@ -52,6 +52,17 @@ sealed interface BrowseId {
     override fun encode(): String = "$PREFIX$KIND_LIBRARIES"
   }
 
+  /** The server-side playlists with music in them. Inside [Albums]: a car has no fifth tab. */
+  data object Playlists : BrowseId {
+    override fun encode(): String = "$PREFIX$KIND_PLAYLISTS"
+  }
+
+  /** Playable, not browsable: a [Track] opened from inside it would play that track's album. */
+  data class Playlist(val playlistId: String) : BrowseId {
+    init { require(playlistId.isNotEmpty()) { "a playlist id may not be empty" } }
+    override fun encode(): String = "$PREFIX$KIND_PLAYLIST$SEPARATOR$playlistId"
+  }
+
   /** One Navidrome library, by its numeric id. See this file's note on why the type is `Int`. */
   data class Library(val libraryId: Int) : BrowseId {
     override fun encode(): String = "$PREFIX$KIND_LIBRARY$SEPARATOR$libraryId"
@@ -109,6 +120,8 @@ sealed interface BrowseId {
     const val KIND_ALBUMS: String = "albums"
     const val KIND_ARTISTS: String = "artists"
     const val KIND_LIBRARIES: String = "libraries"
+    const val KIND_PLAYLISTS: String = "playlists"
+    const val KIND_PLAYLIST: String = "playlist"
     const val KIND_LIBRARY: String = "library"
     const val KIND_SHUFFLE: String = "shuffle"
     const val KIND_BOOK: String = "book"
@@ -145,6 +158,8 @@ sealed interface BrowseId {
         KIND_ALBUMS -> Albums.takeUnless { hasPayload }
         KIND_ARTISTS -> Artists.takeUnless { hasPayload }
         KIND_LIBRARIES -> Libraries.takeUnless { hasPayload }
+        KIND_PLAYLISTS -> Playlists.takeUnless { hasPayload }
+        KIND_PLAYLIST -> payload.takeIf { it.isNotEmpty() }?.let(::Playlist)
         KIND_LIBRARY -> canonicalInt(payload)?.let(::Library)
         KIND_SHUFFLE -> canonicalInt(payload)?.let(::Shuffle)
         KIND_BOOK -> payload.takeIf { it.isNotEmpty() }?.let(::Book)

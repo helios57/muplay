@@ -8,6 +8,7 @@ import io.github.helios57.muplay.database.LibrarySelection
 import io.github.helios57.muplay.media.PlaybackLauncher
 import io.github.helios57.muplay.media.QueueEditor
 import io.github.helios57.muplay.model.FolderListing
+import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.Song
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -90,8 +91,13 @@ class FolderViewModel(
         if (at == null || libraryId == null) {
           flowOf(null)
         } else {
-          combine(source.listing(libraryId, at), source.pathedSongCount(libraryId)) { listing, count ->
-            folderContent(listing, count)
+          combine(
+            source.listing(libraryId, at),
+            source.pathedSongCount(libraryId),
+            source.libraries,
+          ) { listing, count, libraries ->
+            val role = libraries.firstOrNull { it.id == libraryId }?.role
+            folderContent(listing, count, areBooks = role == LibraryRole.AUDIOBOOKS)
           }
         }
       }

@@ -1,6 +1,7 @@
 package io.github.helios57.muplay.book
 
 import io.github.helios57.muplay.media.BookChapter
+import io.github.helios57.muplay.model.ShelfSort
 import java.util.Locale
 
 /**
@@ -34,6 +35,32 @@ internal const val LOADING_BOOKS_LABEL = "Loading books"
 internal const val NO_BOOKS_LABEL = "No audiobooks yet. Mark a library as audiobooks in setup."
 internal const val RESUME_LABEL = "Resume"
 
+/** Books there are, and the filter lets none of them through. */
+internal const val NOTHING_IN_FILTER_LABEL = "No books here. Choose another filter to see the rest."
+
+/** What each filter chip says. */
+internal val ShelfFilter.label: String
+  get() = when (this) {
+    ShelfFilter.ALL -> "All"
+    ShelfFilter.IN_PROGRESS -> "In progress"
+    ShelfFilter.NOT_STARTED -> "Not started"
+    ShelfFilter.FINISHED -> "Finished"
+  }
+
+/** What each order is called in the menu, and on the button that opens it. */
+internal val ShelfSort.label: String
+  get() = when (this) {
+    ShelfSort.RECENT -> "Recent"
+    ShelfSort.TITLE -> "Title"
+    ShelfSort.AUTHOR -> "Author"
+  }
+
+/** The accessible name of the sort button, whose text is the order alone. */
+internal fun sortLabel(sort: ShelfSort): String = "Sorted by ${sort.label.lowercase(Locale.ROOT)}"
+
+/** "45%". Whole percent, and 1% for a book just opened: "0%" says nothing was heard. */
+internal fun percentLabel(fraction: Double): String = "${(fraction * 100).toInt().coerceAtLeast(1)}%"
+
 // ---- One book ----
 
 internal const val LOADING_BOOK_LABEL = "Loading this book…"
@@ -44,6 +71,9 @@ internal const val LISTEN_AGAIN_LABEL = "Listen again"
 internal const val FINISHED_LABEL = "Finished"
 internal const val MARK_FINISHED_LABEL = "Mark as finished"
 internal const val MARK_UNFINISHED_LABEL = "Mark as not finished"
+internal const val MARK_NOT_STARTED_LABEL = "Mark as not started"
+internal const val NOT_STARTED_CONFIRM_TITLE = "Mark this book as not started?"
+internal const val NOT_STARTED_CONFIRM = "Forget my place"
 internal const val START_OVER_CONFIRM_TITLE = "Start this book again?"
 internal const val START_OVER_CONFIRM_TEXT = "Your place in this book will be forgotten."
 internal const val START_OVER_CONFIRM = "Start again"
@@ -81,6 +111,28 @@ internal const val RETRY_CHAPTERS_LABEL = "Try again"
 internal const val SKIP_SILENCE_LABEL = "Skip silence"
 internal const val BOOK_SCRUBBER_LABEL = "Position in the book"
 
+// ---- Bookmarks, on the book screen and in the player ----
+
+internal const val BOOKMARKS_LABEL = "Bookmarks"
+internal const val ADD_BOOKMARK_LABEL = "Add bookmark"
+internal const val BOOKMARK_NOTE_LABEL = "Note (optional)"
+internal const val SAVE_BOOKMARK_LABEL = "Save"
+internal const val BOOKMARK_DELETED_LABEL = "Bookmark deleted"
+internal const val UNDO_LABEL = "Undo"
+
+/** The title of a bookmark with no note, in a file whose chapter is not known. */
+internal const val UNTITLED_BOOKMARK_LABEL = "Bookmark"
+
+/** In the place of the time, for a bookmark in a file the server no longer has. */
+internal const val BOOKMARK_FILE_GONE_LABEL = "No longer in this book"
+
+/** One name per row: "Delete" on each of five buttons tells a screen reader nothing. */
+internal fun deleteBookmarkLabel(row: BookmarkRow): String =
+  "Delete bookmark: ${row.title}, ${row.place}"
+
+/** "Bookmarks (3)", on the player's button that opens the list. */
+internal fun bookmarksButtonLabel(count: Int): String = "$BOOKMARKS_LABEL ($count)"
+
 // ---- The player ----
 
 internal const val NOTHING_PLAYING_LABEL = "Nothing playing"
@@ -100,20 +152,48 @@ internal const val PAUSE_LABEL = "Pause"
 internal const val RETRY_PLAYBACK_LABEL = "Try again"
 internal const val PREVIOUS_CHAPTER_LABEL = "Previous chapter"
 internal const val NEXT_CHAPTER_LABEL = "Next chapter"
-internal const val BACK_30_LABEL = "Back 30 seconds"
-internal const val FORWARD_30_LABEL = "Forward 30 seconds"
+internal const val CHAPTER_SCRUBBER_LABEL = "Position in the chapter"
+internal const val SKIP_LENGTHS_LABEL = "Skip buttons"
+internal const val SHOW_CURRENT_CHAPTER_LABEL = "Show current chapter"
 internal const val SPEED_LABEL = "Speed"
+
+/** Where the speed controls were, while the book plays on [speaker]. */
+internal fun playingOnLabel(speaker: String): String =
+  "Playing on $speaker at normal speed. Speed and skip silence work on this phone only."
+
 internal const val SLOWER_LABEL = "Slower"
 internal const val FASTER_LABEL = "Faster"
 internal const val SLEEP_TIMER_LABEL = "Sleep timer"
 internal const val END_OF_CHAPTER_LABEL = "End of chapter"
 internal const val CANCEL_TIMER_LABEL = "Cancel sleep timer"
 
+/** What the running timer's extend button says, and what it is called. */
+internal const val EXTEND_TIMER_LABEL = "+5 min"
+internal const val EXTEND_TIMER_DESCRIPTION = "Add 5 minutes"
+
 /** The player's cover art. The shelf's rows pass `null` -- see `BookCover`. */
 internal const val BOOK_COVER_LABEL = "Book cover"
 
-/** What a nudge moves. Thirty back and thirty forward is the audiobook convention. */
-internal const val NUDGE_MS = 30_000L
+internal fun skipBackLabel(seconds: Int): String = "Back $seconds seconds"
+
+internal fun skipForwardLabel(seconds: Int): String = "Forward $seconds seconds"
+
+/** The two headings over the lengths a skip button can have. */
+internal const val SKIP_BACK_HEADING = "Skip back"
+internal const val SKIP_FORWARD_HEADING = "Skip forward"
+
+/** One length to choose. */
+internal fun skipChoiceLabel(seconds: Int): String = "$seconds s"
+
+/** Its accessible name: the same five lengths are on screen twice, under two headings. */
+internal fun skipChoiceDescription(heading: String, seconds: Int): String = "$heading $seconds seconds"
+
+/** "Chapter 3 of 12". */
+internal fun chapterCounterLabel(number: Int, count: Int): String = "Chapter $number of $count"
+
+/** Under the chapter's slider. Rounded down like the clock beside it, and at the book's speed. */
+internal fun chapterRemainingLabel(remainingMs: Long): String =
+  "${formatClock(remainingMs)} left in chapter"
 
 /**
  * "Speed 1.4x".

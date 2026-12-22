@@ -3,7 +3,9 @@ package io.github.helios57.muplay.book
 import io.github.helios57.muplay.media.BookChapter
 import io.github.helios57.muplay.model.BookSettings
 import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.Bookmark
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -65,6 +67,11 @@ class BookViewModelTest {
     fun settingsFor(bookId: String): MutableStateFlow<BookSettings> =
       settings.getOrPut(bookId) { MutableStateFlow(BookSettings.default(bookId)) }
 
+    override val bookmarks = FakeBookmarkStore()
+
+    /** Hold a book's chapter read back until this is completed. */
+    val held = mutableMapOf<String, CompletableDeferred<Unit>>()
+
     override fun bookshelf(): Flow<List<BookSummary>> = shelf
 
     override fun observeSettings(bookId: String): Flow<BookSettings> = settingsFor(bookId)
@@ -82,7 +89,8 @@ class BookViewModelTest {
       return read(bookId)
     }
 
-    private fun read(bookId: String): List<BookChapter> {
+    private suspend fun read(bookId: String): List<BookChapter> {
+      held[bookId]?.await()
       if (serverDown) {
         val failure = IOException("the server is not reachable")
         remembered = failure
@@ -111,8 +119,12 @@ class BookViewModelTest {
       calls += "playFile($bookId, $mediaId)"
     }
 
-    override suspend fun seekTo(itemIndex: Int, positionMs: Long) {
-      calls += "seekTo($itemIndex, $positionMs)"
+    override suspend fun markNotStarted(bookId: String) {
+      calls += "markNotStarted($bookId)"
+    }
+
+    override suspend fun seekTo(mediaId: String, positionMs: Long) {
+      calls += "seekTo($mediaId, $positionMs)"
     }
 
     override suspend fun setSpeed(bookId: String, speed: Float) {
@@ -273,6 +285,67 @@ class BookViewModelTest {
     viewModel.setFinished(false)
     advanceUntilIdle()
     assertThat(source.calls).containsExactly("markUnfinished(wanted)")
+
+    source.calls.clear()
+    viewModel.markNotStarted()
+    advanceUntilIdle()
+    assertThat(source.calls).containsExactly("markNotStarted(wanted)")
+  }
+
+  @Test
+  fun `a slow chapter read for the book just left does not land on the one just opened`() =
+    runTest(dispatcher) {
+      val source = source()
+      source.timelines = mapOf("wanted" to wantedChapters, "other" to emptyList())
+      val slow = CompletableDeferred<Unit>().also { source.held["wanted"] = it }
+      val viewModel = warm(source)
+
+      viewModel.load("wanted")
+      advanceUntilIdle()
+      viewModel.load("other")
+      advanceUntilIdle()
+      slow.complete(Unit)
+      advanceUntilIdle()
+
+      val content = viewModel.uiState.value as BookUiState.Content
+      assertThat(content.book.bookId).isEqualTo("other")
+      assertThat(content.chapters).isEqualTo(BookUiState.Chapters.Ready(emptyList()))
+    }
+
+  @Test
+  fun `a bookmark plays its own place in its own file`() = runTest(dispatcher) {
+    val source = source()
+    val viewModel = warm(source)
+    viewModel.load("wanted")
+    advanceUntilIdle()
+    source.calls.clear()
+
+    viewModel.playBookmark(Bookmark(1, "wanted", "m4b", 6_500, "", 0))
+    advanceUntilIdle()
+
+    assertThat(source.calls).containsExactly("playFile(wanted, m4b)", "seekTo(m4b, 6500)")
+  }
+
+  @Test
+  fun `a bookmark deleted here is off the list, and undo puts it back`() = runTest(dispatcher) {
+    val source = source()
+    val bookmark = Bookmark(1, "wanted", "m4b", 6_500, "The letter", 0)
+    source.bookmarks.rows.value = listOf(bookmark, bookmark.copy(id = 2, bookId = "other"))
+    val viewModel = warm(source)
+    viewModel.load("wanted")
+    advanceUntilIdle()
+    fun content() = viewModel.uiState.value as BookUiState.Content
+    assertThat(content().bookmarks.map { it.bookmark }).containsExactly(bookmark)
+
+    viewModel.deleteBookmark(bookmark)
+    advanceUntilIdle()
+    assertThat(content().bookmarks).isEmpty()
+    assertThat(content().offersBookmarkUndo).isTrue
+
+    viewModel.undoDeleteBookmark()
+    advanceUntilIdle()
+    assertThat(content().bookmarks.map { it.bookmark }).containsExactly(bookmark)
+    assertThat(content().offersBookmarkUndo).isFalse
   }
 
   @Test
@@ -289,7 +362,7 @@ class BookViewModelTest {
     viewModel.playChapter(wantedChapters[1])
     advanceUntilIdle()
 
-    assertThat(source.calls).containsExactly("playFile(wanted, m4b)", "seekTo(1, 4000)")
+    assertThat(source.calls).containsExactly("playFile(wanted, m4b)", "seekTo(m4b, 4000)")
   }
 
   @Test
@@ -305,7 +378,7 @@ class BookViewModelTest {
     viewModel.playChapter(wantedChapters[0])
     advanceUntilIdle()
 
-    assertThat(source.calls).containsExactly("playFile(wanted, p1)", "seekTo(0, 0)")
+    assertThat(source.calls).containsExactly("playFile(wanted, p1)", "seekTo(p1, 0)")
   }
 
   @Test
@@ -339,6 +412,9 @@ class BookViewModelTest {
       viewModel.playChapter(wantedChapters[0])
       viewModel.setSpeed(1.4f)
       viewModel.setSkipSilence(true)
+      viewModel.setFinished(true)
+      viewModel.markNotStarted()
+      viewModel.playBookmark(Bookmark(1, "wanted", "m4b", 6_500, "", 0))
       advanceUntilIdle()
 
       assertThat(source.calls).isEmpty()
@@ -393,7 +469,7 @@ class BookViewModelTest {
 
     assertThat(viewModel.uiState.value).isInstanceOf(BookUiState.Content::class.java)
     assertThat(source.calls)
-      .containsExactly("resume(wanted)", "playFile(wanted, m4b)", "seekTo(1, 4000)")
+      .containsExactly("resume(wanted)", "playFile(wanted, m4b)", "seekTo(m4b, 4000)")
   }
 
   @Test

@@ -5,25 +5,36 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
+import io.github.helios57.muplay.database.AccountScopedData
 import io.github.helios57.muplay.database.AudiobookRepository
 import io.github.helios57.muplay.database.Bookshelf
 import io.github.helios57.muplay.database.CastPreferences
 import io.github.helios57.muplay.database.LibraryRepository
+import io.github.helios57.muplay.database.ListeningPreferences
+import io.github.helios57.muplay.database.MIGRATION_10_11
+import io.github.helios57.muplay.database.MIGRATION_11_12
+import io.github.helios57.muplay.database.MIGRATION_12_13
 import io.github.helios57.muplay.database.MIGRATION_6_7
 import io.github.helios57.muplay.database.MIGRATION_7_8
 import io.github.helios57.muplay.database.MIGRATION_8_9
 import io.github.helios57.muplay.database.MIGRATION_9_10
 import io.github.helios57.muplay.database.MuPlayDatabase
+import io.github.helios57.muplay.database.PlaybackPreferences
+import io.github.helios57.muplay.database.PlaylistRepository
 import io.github.helios57.muplay.database.RendererStore
+import io.github.helios57.muplay.database.SongPlayRepository
 import io.github.helios57.muplay.database.SubsonicSourceProvider
 import io.github.helios57.muplay.database.SyncEngine
 import io.github.helios57.muplay.database.dao.AudiobookDao
 import io.github.helios57.muplay.database.dao.BookSettingsDao
+import io.github.helios57.muplay.database.dao.BookmarkDao
 import io.github.helios57.muplay.database.dao.BrowseDao
 import io.github.helios57.muplay.database.dao.ChapterDao
 import io.github.helios57.muplay.database.dao.LibraryDao
 import io.github.helios57.muplay.database.dao.MediaProgressDao
 import io.github.helios57.muplay.database.dao.OfflineDao
+import io.github.helios57.muplay.database.dao.PlaylistDao
+import io.github.helios57.muplay.database.dao.SongPlayDao
 import io.github.helios57.muplay.database.dao.SyncWatermarkDao
 import io.github.helios57.muplay.model.RememberedRenderers
 import io.github.helios57.muplay.network.DefaultSubsonicSourceFactory
@@ -62,7 +73,15 @@ object DataModule {
       // every listener's book position -- the one thing this application exists to keep -- and no
       // migration test that is handed `MIGRATION_6_7` by name can see it happen.
       // `MigrationTest.theRealBuilderMigratesRatherThanDropping` is the one that can.
-      .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+      .addMigrations(
+        MIGRATION_6_7,
+        MIGRATION_7_8,
+        MIGRATION_8_9,
+        MIGRATION_9_10,
+        MIGRATION_10_11,
+        MIGRATION_11_12,
+        MIGRATION_12_13,
+      )
       // Pre-release only, and still needed. Versions 1 through 6 have no `Migration` between them
       // -- Plan 2 Tasks 4, 5 and 6 and Plan 3 Task 11 each bumped `version` and wrote none -- so a
       // developer's device (and the emulator that runs the required Tier 2 gate) must be allowed
@@ -104,10 +123,32 @@ object DataModule {
   @Provides
   fun provideOfflineDao(database: MuPlayDatabase): OfflineDao = database.offlineDao()
 
+  @Provides
+  fun providePlaylistDao(database: MuPlayDatabase): PlaylistDao = database.playlistDao()
+
+  /** The stored copy of the server's playlists is one account's; sign-out forgets it. */
+  @Provides
+  @dagger.multibindings.IntoSet
+  fun providePlaylistSignOut(repository: PlaylistRepository): AccountScopedData =
+    AccountScopedData { repository.clear() }
+
+  @Provides
+  fun provideBookmarkDao(database: MuPlayDatabase): BookmarkDao = database.bookmarkDao()
+
   /** Saved playlists belong to the account that saved them; sign-out forgets them. */
   @Provides
   @dagger.multibindings.IntoSet
   fun provideOfflineSignOut(repository: io.github.helios57.muplay.database.OfflineRepository):
+    io.github.helios57.muplay.database.AccountScopedData =
+    io.github.helios57.muplay.database.AccountScopedData { repository.clear() }
+
+  @Provides
+  fun provideSongPlayDao(database: MuPlayDatabase): SongPlayDao = database.songPlayDao()
+
+  /** What was played belongs to the account it was played from; sign-out forgets it. */
+  @Provides
+  @dagger.multibindings.IntoSet
+  fun provideSongPlaySignOut(repository: SongPlayRepository):
     io.github.helios57.muplay.database.AccountScopedData =
     io.github.helios57.muplay.database.AccountScopedData { repository.clear() }
 
@@ -189,6 +230,23 @@ object DataModule {
   fun provideCastDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
     PreferenceDataStoreFactory.create {
       File(context.filesDir, "cast.preferences_pb")
+    }
+
+  /** A third file rather than a key in either of the two above: see `OftenPlayedSettings`. */
+  @Provides
+  @Singleton
+  @PlaybackPreferences
+  fun providePlaybackDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
+    PreferenceDataStoreFactory.create {
+      File(context.filesDir, "playback.preferences_pb")
+    }
+
+  @Provides
+  @Singleton
+  @ListeningPreferences
+  fun provideListeningDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
+    PreferenceDataStoreFactory.create {
+      File(context.filesDir, "listening.preferences_pb")
     }
 
   /**

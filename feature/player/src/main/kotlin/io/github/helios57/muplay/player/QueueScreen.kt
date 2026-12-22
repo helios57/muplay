@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -185,6 +186,8 @@ private fun QueueRowItem(
       modifier = Modifier
         .weight(1f)
         .clickable(onClick = onPlay)
+        // The filled background says it to the eye only.
+        .semantics { if (row.isCurrent) stateDescription = CURRENT_ROW_STATE }
         .heightIn(min = MuPlaySpacing.minTouchTarget)
         .padding(start = MuPlaySpacing.md, top = MuPlaySpacing.sm, bottom = MuPlaySpacing.sm),
       verticalArrangement = Arrangement.Center,
@@ -239,3 +242,6 @@ const val MOVE_UP_LABEL: String = "Move up"
 const val MOVE_DOWN_LABEL: String = "Move down"
 
 const val REMOVE_LABEL: String = "Remove from queue"
+
+/** What a screen reader says of the row that is playing. */
+internal const val CURRENT_ROW_STATE = "Playing now"

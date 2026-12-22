@@ -3,6 +3,7 @@ package io.github.helios57.muplay.database.entity
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import io.github.helios57.muplay.database.SearchText
 
 /**
  * A mirrored album. [libraryId] came from the `musicFolderId` of the request that fetched it —
@@ -40,4 +41,6 @@ data class AlbumEntity(
   val songCount: Int,
   val durationSeconds: Int,
   val sortName: String,
+  /** Name and artist as a search compares them. See [SongEntity.searchText]. */
+  val searchText: String = SearchText.of(name, artistName),
 )

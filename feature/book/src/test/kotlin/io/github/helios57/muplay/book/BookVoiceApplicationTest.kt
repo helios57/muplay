@@ -78,7 +78,7 @@ class BookVoiceApplicationTest {
     // Non-vacuity, and it is the half that would rot: a renamed file or a fourth book screen with
     // no bar leaves the assertion below true and meaningless.
     assertThat(tracks.flatMap { it.second })
-      .describedAs("every `trackColor =` in the three book screens")
+      .describedAs("every track colour named in the three book screens")
       .hasSize(3)
 
     assertThat(tracks.filterNot { (_, roles) -> roles.all { it == "outlineVariant" } }.map { it.first })
@@ -86,14 +86,17 @@ class BookVoiceApplicationTest {
       .isEmpty()
   }
 
-  /** The colour-scheme role named by each `trackColor =` in [file], comments removed. */
+  /**
+   * The colour-scheme role named by each bar's `trackColor =` and each slider's
+   * `inactiveTrackColor =` in [file], comments removed.
+   */
   private fun trackColoursIn(file: String): List<String> {
     val source = File("src/main/kotlin/io/github/helios57/muplay/book/$file")
     assertThat(source).describedAs("source file %s", file).exists()
     val code = source.readText()
       .replace(Regex("""/\*[\s\S]*?\*/"""), "")
       .replace(Regex("""//.*"""), "")
-    return Regex("""trackColor\s*=\s*MaterialTheme\.colorScheme\.(\w+)""")
+    return Regex("""\b(?:trackColor|inactiveTrackColor)\s*=\s*MaterialTheme\.colorScheme\.(\w+)""")
       .findAll(code).map { it.groupValues[1] }.toList()
   }
 

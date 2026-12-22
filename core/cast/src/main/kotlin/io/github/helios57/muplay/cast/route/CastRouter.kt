@@ -169,8 +169,7 @@ class CastRouter(
     // It did not fetch. Whatever happens next, these tokens are no longer wanted -- the cover's as
     // well as the track's. A cover token left published for a renderer that has just been declared
     // unable to reach this phone is a capability lying on the LAN with nothing to fetch it.
-    registry.revoke(route.media.token)
-    route.artwork?.let { registry.revoke(it.media.token) }
+    revoke(route)
 
     return if (allowRendererDirect()) {
       CastRoute.RendererDirect(upstreamUrl)
@@ -184,12 +183,21 @@ class CastRouter(
     }
   }
 
+  /** Has the server make the track at [upstreamUrl] ready for a renderer. Blocks. */
+  fun prepare(upstreamUrl: String) = proxy.prepare(upstreamUrl)
+
+  /** Drops what [candidate] published for [route], and nothing else. */
+  fun revoke(route: CastRoute) {
+    if (route !is CastRoute.Proxied) return
+    registry.revoke(route.media.token)
+    route.artwork?.let { registry.revoke(it.media.token) }
+  }
+
   /**
-   * Drops every published token.
+   * Drops every published token, whichever session published it.
    *
-   * Called when a session ends (`UpnpPlayer` on release, and the session manager on handover
-   * back). A proxy still serving after the session that published it has gone is a capability
-   * lying on the LAN with nobody watching it.
+   * For playback coming back to the phone, when nothing is cast any more. A session that ends calls
+   * [revoke] for its own: another one may have taken over already.
    */
   fun revokeAll() = registry.revokeAll()
 

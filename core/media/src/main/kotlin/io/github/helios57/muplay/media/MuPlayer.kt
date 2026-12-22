@@ -6,7 +6,9 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import io.github.helios57.muplay.model.SkipLengths
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -39,6 +41,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  * to remove. The policy is asked instead, every time. Those overloads name no index either, so the
  * requested index they report is 0 -- Media3's own default for them.
  *
+ * One place besides the policy may name a position: the item itself, when it is the song a restored
+ * queue stopped at ([MediaItems.resumingAt]). It counts once, and never for a book.
+ *
  * ### Threading
  *
  * Every override runs on the player's application thread, because `ForwardingPlayer` does no
@@ -54,7 +59,11 @@ class MuPlayer(
   player: Player,
   private val resumePolicy: ResumePolicy,
   private val transcodeSeek: TranscodeSeekSupport = TranscodeSeekSupport.None,
+  private val pauseRewind: PauseRewind? = null,
 ) : ForwardingPlayer(player) {
+
+  /** How far the skip buttons go in a book: notification, headset, car, watch. */
+  var bookSkips: SkipLengths = SkipLengths()
 
   /** Every listener added through this class, so its own command changes can reach them. */
   private val listeners = CopyOnWriteArrayList<Player.Listener>()
@@ -64,6 +73,9 @@ class MuPlayer(
 
   private var announcedCommands: Player.Commands? = null
 
+  /** Whether the queue may hold an item whose URL begins inside its track. */
+  private var holdsReissued = false
+
   init {
     // On the WRAPPED player, so this class hears every event without competing with the listeners
     // its own callers registered. `onEvents` rather than the individual callbacks: the command set
@@ -72,6 +84,25 @@ class MuPlayer(
     player.addListener(
       object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = scheduleCommandAnnouncement()
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+          if (!playWhenReady) pauseRewind?.paused()
+        }
+
+        override fun onPositionDiscontinuity(
+          oldPosition: Player.PositionInfo,
+          newPosition: Player.PositionInfo,
+          reason: Int,
+        ) {
+          if (reason == Player.DISCONTINUITY_REASON_SEEK) pauseRewind?.forget()
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+          pauseRewind?.forget()
+          if (!holdsReissued) return
+          if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && offsetBaseMs() > 0L) seekCurrentTo(0L)
+          restoreTheTracksLeftBehind()
+        }
       },
     )
   }
@@ -103,7 +134,24 @@ class MuPlayer(
    */
   private fun setResolved(mediaItems: List<MediaItem>, requestedIndex: Int) {
     val target = resumePolicy.resolve(mediaItems.map { it.mediaId }, requestedIndex)
-    super.setMediaItems(mediaItems.toMutableList(), target.startIndex, target.startPositionMs)
+    // A book is heard from front to back, and ends. With repeat left on from the music before it,
+    // it would start again instead, and the end is what marks it as finished. Shuffle, which a car
+    // or a watch can turn on and no screen here can turn off, would play its files in any order.
+    if (mediaItems.any(MediaItems::isBookFile)) {
+      super.setRepeatMode(Player.REPEAT_MODE_OFF)
+      super.setShuffleModeEnabled(false)
+    }
+    val queue = mediaItems.mapTo(mutableListOf()) { MediaItems.resumed(fromItsStart(it)) }
+    val startPositionMs = target.startPositionMs.takeIf { it > 0L }
+      ?: mediaItems.getOrNull(target.startIndex)?.let(MediaItems::resumeAtMsOf)
+      ?: 0L
+    val startsLater = queue.getOrNull(target.startIndex)?.let { startingAt(it, startPositionMs) }
+    if (startsLater == null) {
+      super.setMediaItems(queue, target.startIndex, startPositionMs)
+    } else {
+      queue[target.startIndex] = startsLater
+      super.setMediaItems(queue, target.startIndex, 0L)
+    }
   }
 
   // ---- Transcoded seek (Task 12) -------------------------------------------------------------
@@ -117,22 +165,100 @@ class MuPlayer(
   // offset lives in the URI, not in a position argument -- so it is still true that no
   // caller-supplied position reaches the wrapped player. What reaches it is a different URI.
 
+  // ---- Starting again ------------------------------------------------------------------------
+
+  override fun play() {
+    rewindAfterPause()
+    super.play()
+  }
+
+  override fun setPlayWhenReady(playWhenReady: Boolean) {
+    if (playWhenReady) rewindAfterPause()
+    super.setPlayWhenReady(playWhenReady)
+  }
+
+  private fun rewindAfterPause() {
+    if (playWhenReady) return
+    pauseRewind?.resumeFrom(isBook(), currentPosition)?.let(::seekCurrentTo)
+  }
+
+  private fun isBook(): Boolean = currentMediaItem?.let(MediaItems::isBookFile) == true
+
+  /**
+   * What Media3 calls when Play is pressed on a player that has reached the end.
+   *
+   * Its own answer is the default position of the *current* item, which at the end of a queue is the
+   * last one: Play after an album replayed its last track, and after a book its last chapter. A
+   * finished queue starts again from the top.
+   */
+  override fun seekToDefaultPosition() {
+    val first = currentTimeline.getFirstWindowIndex(shuffleModeEnabled)
+    when {
+      playbackState != Player.STATE_ENDED || first == C.INDEX_UNSET -> super.seekToDefaultPosition()
+      // A re-issued transcode's own zero is wherever it was last seeked to.
+      first == currentMediaItemIndex && offsetBaseMs() > 0L -> seekCurrentTo(0L)
+      else -> super.seekToDefaultPosition(first)
+    }
+  }
+
   override fun seekTo(positionMs: Long) = seekCurrentTo(positionMs)
 
   /**
    * A seek that names an item.
    *
-   * An index other than the current one is queue navigation, and goes straight through: the target
-   * item's format is not this item's, and `MuPlayer` has never guarded a position on
-   * `seekTo(index, position)` -- it guards `setMediaItem(s)`, which is where a queue is chosen.
-   * Widening it here would be a behaviour change wearing a transcode's clothes.
+   * An index other than the current one is queue navigation, and its position is the caller's: this
+   * class guards `setMediaItem(s)`, which is where a queue is chosen. Only how the position is
+   * reached depends on the target item, because a live transcode cannot start inside itself.
    */
   override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
-    if (mediaItemIndex != currentMediaItemIndex) {
-      super.seekTo(mediaItemIndex, positionMs)
+    if (mediaItemIndex == currentMediaItemIndex) {
+      seekCurrentTo(positionMs)
       return
     }
-    seekCurrentTo(positionMs)
+    val startsLater = if (mediaItemIndex !in 0 until mediaItemCount) null
+    else startingAt(getMediaItemAt(mediaItemIndex), positionMs)
+    if (startsLater == null) {
+      super.seekTo(mediaItemIndex, positionMs)
+    } else {
+      wrappedPlayer.replaceMediaItem(mediaItemIndex, startsLater)
+      wrappedPlayer.seekTo(mediaItemIndex, 0L)
+    }
+  }
+
+  /** The wrapped player takes the re-issued stream's zero, and its clock, for the track's own. */
+  override fun seekToPrevious() {
+    when {
+      offsetBaseMs() == 0L -> super.seekToPrevious()
+      hasPreviousMediaItem() && currentPosition <= maxSeekToPreviousPosition -> seekToPreviousMediaItem()
+      else -> seekCurrentTo(0L)
+    }
+  }
+
+  /** [item] as a stream that begins at [positionMs], or null where an ordinary start gets there. */
+  private fun startingAt(item: MediaItem, positionMs: Long): MediaItem? {
+    if (positionMs <= 0L) return null
+    val method = transcodeSeek.methodFor(item, positionMs) as? SeekMethod.ReissueWithOffset
+    if (method == null || transcodeSeek.isWholeOnPhone(item)) return null
+    return reissued(item, method.timeOffsetSeconds)
+  }
+
+  private fun reissued(item: MediaItem, timeOffsetSeconds: Int): MediaItem {
+    if (timeOffsetSeconds > 0) holdsReissued = true
+    return transcodeSeek.reissue(item, timeOffsetSeconds)
+  }
+
+  /** [item] as the whole track, whatever part of it was asked for the last time it played. */
+  private fun fromItsStart(item: MediaItem): MediaItem =
+    if (MediaItems.timeOffsetMsOf(item) == 0L) item else transcodeSeek.reissue(item, 0)
+
+  /** A track that was seeked and then left would begin at that second when the queue returns to it. */
+  private fun restoreTheTracksLeftBehind() {
+    for (index in 0 until wrappedPlayer.mediaItemCount) {
+      if (index == wrappedPlayer.currentMediaItemIndex) continue
+      val item = wrappedPlayer.getMediaItemAt(index)
+      if (MediaItems.timeOffsetMsOf(item) > 0L) wrappedPlayer.replaceMediaItem(index, fromItsStart(item))
+    }
+    holdsReissued = offsetBaseMs() > 0L
   }
 
   private fun seekCurrentTo(positionMs: Long) {
@@ -141,7 +267,7 @@ class MuPlayer(
       super.seekTo(positionMs)
       return
     }
-    when (val method = transcodeSeek.methodFor(item, positionMs)) {
+    when (val method = seekMethodFor(item, positionMs)) {
       SeekMethod.InPlace -> super.seekTo(positionMs)
       // Withdrawn, not swallowed: `isCommandAvailable` already said no, so nothing in a
       // well-behaved controller can reach this. Reaching it anyway must not move the bar.
@@ -155,7 +281,7 @@ class MuPlayer(
         // user request -- nothing is being decided here that the seam has not already decided,
         // and routing it through `setMediaItem` would hand the whole queue back to the resume
         // policy in the middle of a seek.
-        wrappedPlayer.replaceMediaItem(index, transcodeSeek.reissue(item, method.timeOffsetSeconds))
+        wrappedPlayer.replaceMediaItem(index, reissued(item, method.timeOffsetSeconds))
         wrappedPlayer.seekTo(index, 0L)
         wrappedPlayer.prepare()
         wrappedPlayer.playWhenReady = wasPlaying
@@ -211,9 +337,19 @@ class MuPlayer(
    *
    * `currentPosition` here is this class's own, so the arithmetic is in real-track time.
    */
-  override fun seekBack() = seekCurrentTo(currentPosition - seekBackIncrement)
+  override fun seekBack() = seekCurrentTo((currentPosition - seekBackIncrement).coerceAtLeast(0L))
 
-  override fun seekForward() = seekCurrentTo(currentPosition + seekForwardIncrement)
+  override fun seekForward() {
+    val target = currentPosition + seekForwardIncrement
+    seekCurrentTo(if (duration == C.TIME_UNSET) target else minOf(target, duration))
+  }
+
+  /** The lengths the listener picked for books, so a headset skips as far as the screen does. */
+  override fun getSeekBackIncrement(): Long =
+    if (isBook()) bookSkips.backMs else super.getSeekBackIncrement()
+
+  override fun getSeekForwardIncrement(): Long =
+    if (isBook()) bookSkips.forwardMs else super.getSeekForwardIncrement()
 
   /**
    * The honest form of spec section 4's *"unsupported features are silent no-ops, not errors"* --
@@ -264,7 +400,28 @@ class MuPlayer(
    * [SeekMethod.InPlace] for no item at all, which is `super`'s answer and therefore no change.
    */
   private fun seekMethodForCurrentItem(): SeekMethod =
-    currentMediaItem?.let { transcodeSeek.methodFor(it, 0L) } ?: SeekMethod.InPlace
+    currentMediaItem?.let { seekMethodFor(it, 0L) } ?: SeekMethod.InPlace
+
+  /**
+   * A transcode that is whole on the phone is a file like any other, so it is seeked as one: a kept
+   * song has to seek with no server there to start it later.
+   *
+   * The bytes alone do not settle it, because they can become whole while the item plays. It was
+   * prepared as a stream with no length then, and an in-place seek on that restarts it at zero.
+   */
+  private fun seekMethodFor(item: MediaItem, positionMs: Long): SeekMethod {
+    val method = transcodeSeek.methodFor(item, positionMs)
+    val inPlace = method != SeekMethod.InPlace &&
+      isSeekableOrNotReadYet() && transcodeSeek.isWholeOnPhone(item)
+    return if (inPlace) SeekMethod.InPlace else method
+  }
+
+  private fun isSeekableOrNotReadYet(): Boolean {
+    val timeline = wrappedPlayer.currentTimeline
+    if (timeline.isEmpty) return false
+    val window = timeline.getWindow(wrappedPlayer.currentMediaItemIndex, Timeline.Window())
+    return window.isSeekable || window.isPlaceholder
+  }
 
   // ---- announcing a command set the wrapped player does not know it has ----------------------
   //
@@ -371,12 +528,15 @@ interface TranscodeSeekSupport {
 
   fun reissue(mediaItem: MediaItem, timeOffsetSeconds: Int): MediaItem
 
+  /** Whether every byte of [mediaItem]'s stream is on the phone, so no server is needed to seek it. */
+  fun isWholeOnPhone(mediaItem: MediaItem): Boolean
+
   /**
    * Makes sure this server's capabilities have been negotiated, if they have not been already.
    *
    * `suspend`, and therefore **not** something [MuPlayer] can call: a seek runs on the player's
-   * application thread and cannot wait for a network round trip. `PlaybackLauncher` calls it, which
-   * is both the one entry point to playback in this app and the earliest moment at which the answer
+   * application thread and cannot wait for a network round trip. `QueueRepository` calls it, which
+   * is both the one place every queue is built and the earliest moment at which the answer
    * can be obtained at all -- credentials have to exist before a stream URL can be built, and a
    * capability query made before the user has signed in cannot succeed.
    *
@@ -393,6 +553,8 @@ interface TranscodeSeekSupport {
     override fun methodFor(mediaItem: MediaItem, targetPositionMs: Long) = SeekMethod.InPlace
 
     override fun reissue(mediaItem: MediaItem, timeOffsetSeconds: Int) = mediaItem
+
+    override fun isWholeOnPhone(mediaItem: MediaItem) = false
 
     override suspend fun refreshIfUnknown() = Unit
   }

@@ -5,6 +5,7 @@ import io.github.helios57.muplay.media.BookChapter
 import io.github.helios57.muplay.media.BookFile
 import io.github.helios57.muplay.media.BookTimeline
 import io.github.helios57.muplay.media.ChapterRepository
+import io.github.helios57.muplay.model.Song
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -35,10 +36,20 @@ class BookTimelineReader @Inject constructor(
 
   suspend fun timeline(bookId: String): List<BookChapter> {
     val files = audiobookRepository.files(bookId)
-    return BookTimeline.of(
-      files.map { BookFile(it.id, it.title, it.durationSeconds * 1_000L) },
-      chapterRepository.chaptersFor(files),
-    )
+    return BookTimeline.of(files.map(::bookFile), chapterRepository.chaptersFor(files))
+  }
+
+  /**
+   * The files of a multi-file book as its chapters, from Room and with no request.
+   *
+   * What the player goes by until [timeline] answers, and all it has when that read fails. Without
+   * it the third file of a book counted as the book from its first second: the clock, the time left
+   * and the scrubber were all wrong by everything before it. Empty for a single file, whose only
+   * "chapter" would be the whole book.
+   */
+  suspend fun fileChapters(bookId: String): List<BookChapter> {
+    val files = audiobookRepository.files(bookId)
+    return if (files.size > 1) BookTimeline.of(files.map(::bookFile), emptyMap()) else emptyList()
   }
 
   /**
@@ -55,4 +66,6 @@ class BookTimelineReader @Inject constructor(
     chapterRepository.forgetFailures()
     return timeline(bookId)
   }
+
+  private fun bookFile(song: Song) = BookFile(song.id, song.title, song.durationSeconds * 1_000L)
 }

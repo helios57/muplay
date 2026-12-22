@@ -464,6 +464,24 @@ class HttpWireTest {
   }
 
   @Test
+  fun `a body that arrives a byte at a time is read to its end`() {
+    // What a socket does: a read answers with what has arrived, which is rarely all of it.
+    fun dribbling(raw: String) = object : ByteArrayInputStream(raw.toByteArray(Charsets.US_ASCII)) {
+      override fun read(into: ByteArray, offset: Int, length: Int): Int = super.read(into, offset, minOf(length, 1))
+    }
+
+    val declared = HttpWire.readBody(dribbling("abcdefghij"), HttpHeaders.of("Content-Length" to "8"), 1024)
+    val chunked = HttpWire.readBody(
+      dribbling("5\r\nabcde\r\n0\r\n\r\n"),
+      HttpHeaders.of("Transfer-Encoding" to "chunked"),
+      1024,
+    )
+
+    assertThat(String(declared)).isEqualTo("abcdefgh")
+    assertThat(String(chunked)).isEqualTo("abcde")
+  }
+
+  @Test
   fun `a body with a content length is exactly that many bytes, up to and including the cap`() {
     // The accepting side of the cap, at the boundary: `> maxBytes` and `>= maxBytes` differ by
     // exactly this observation, and the second would refuse a body that fits.

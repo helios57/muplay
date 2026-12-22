@@ -82,11 +82,40 @@ fun AlbumScreen(
 ) {
   LaunchedEffect(albumId) { viewModel.load(albumId) }
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  AlbumContent(
+    uiState = uiState,
+    coverArtUrl = viewModel::coverArtUrl,
+    // Play first, then navigate, for the `stateIn(WhileSubscribed)` reason `LibraryScreen` notes.
+    onPlay = { index ->
+      viewModel.play(index)
+      onOpenPlayer()
+    },
+    // No `onOpenPlayer()` in these four, and that is the whole distinction: queueing leaves the
+    // user where they are, on the album, adding more.
+    onPlayNext = viewModel::playNext,
+    onAddToQueue = viewModel::enqueue,
+    onPlayAllNext = viewModel::playAllNext,
+    onAddAllToQueue = viewModel::enqueueAll,
+    modifier = modifier,
+  )
+}
+
+/** [AlbumScreen] without its view model, so each of the three states can be drawn by a test. */
+@Composable
+internal fun AlbumContent(
+  uiState: AlbumUiState,
+  coverArtUrl: suspend (String, Int) -> String,
+  onPlay: (Int) -> Unit,
+  onPlayNext: (Int) -> Unit,
+  onAddToQueue: (Int) -> Unit,
+  onPlayAllNext: () -> Unit,
+  onAddAllToQueue: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
   when (uiState) {
-    AlbumUiState.Loading -> Message(text = LOADING_LABEL, loading = true, modifier = modifier)
+    AlbumUiState.Loading -> Message(text = ALBUM_LOADING_LABEL, loading = true, modifier = modifier)
     AlbumUiState.NotFound -> Message(text = NOT_FOUND_LABEL, modifier = modifier)
     is AlbumUiState.Content -> {
-      val content = uiState as AlbumUiState.Content
       // A scrolling `Column` and deliberately **not** a `LazyColumn`. An album's track list is tens
       // of rows, not thousands, so laziness buys nothing here and costs the one property four
       // `:app` journeys rely on: a `Column` composes every row whether or not it is on screen, so
@@ -106,12 +135,12 @@ fun AlbumScreen(
         verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
       ) {
         CoverArtImage(
-          coverArtId = content.album.coverArtId,
+          coverArtId = uiState.album.coverArtId,
           sizePx = COVER_DETAIL_PX,
           // Null: the name is rendered as text immediately below, and a graphic repeating it
           // reads the album out twice. `BookshelfScreen` makes the same call.
           contentDescription = null,
-          urlProvider = viewModel::coverArtUrl,
+          urlProvider = coverArtUrl,
           modifier = Modifier.size(COVER_DETAIL_DP.dp),
         )
         // Title, artist, and the one control that queues the **whole record**. It sits on the
@@ -122,11 +151,11 @@ fun AlbumScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = content.album.name,
+              text = uiState.album.name,
               style = MaterialTheme.typography.headlineSmall,
               modifier = Modifier.semantics { heading() },
             )
-            content.album.artistName?.let {
+            uiState.album.artistName?.let {
               Text(
                 text = it,
                 style = MaterialTheme.typography.bodyMedium,
@@ -135,8 +164,8 @@ fun AlbumScreen(
             }
           }
           AddToQueueButton(
-            onPlayNext = viewModel::playAllNext,
-            onAddToQueue = viewModel::enqueueAll,
+            onPlayNext = onPlayAllNext,
+            onAddToQueue = onAddAllToQueue,
             menuLabel = QUEUE_ALL_MENU_LABEL,
             playNextLabel = PLAY_ALL_NEXT_LABEL,
             addToQueueLabel = ADD_ALL_TO_QUEUE_LABEL,
@@ -144,21 +173,14 @@ fun AlbumScreen(
         }
         Spacer(Modifier.height(MuPlaySpacing.sm))
         // The index is this row's position in the list being rendered, so the track that plays
-        // is the track that was tapped -- see `LibraryScreen`'s own note. Play first, then
-        // navigate, for the same `stateIn(WhileSubscribed)` reason.
-        content.songs.forEachIndexed { index, song ->
+        // is the track that was tapped -- see `LibraryScreen`'s own note.
+        uiState.songs.forEachIndexed { index, song ->
           TrackRow(
             position = index + 1,
             song = song,
-            onClick = {
-              viewModel.play(index)
-              onOpenPlayer()
-            },
-            // No `onOpenPlayer()` here, and that is the whole distinction: queueing a track leaves
-            // the user where they are, on the album, adding more. Navigating to the player would
-            // make the two controls do the same thing with different words.
-            onPlayNext = { viewModel.playNext(index) },
-            onAddToQueue = { viewModel.enqueue(index) },
+            onClick = { onPlay(index) },
+            onPlayNext = { onPlayNext(index) },
+            onAddToQueue = { onAddToQueue(index) },
           )
         }
       }
@@ -220,7 +242,7 @@ private fun TrackRow(
   }
 }
 
-private const val LOADING_LABEL = "Loading…"
+internal const val ALBUM_LOADING_LABEL = "Loading…"
 
 /**
  * Only ever shown after a lookup has actually come back empty -- see [AlbumUiState.NotFound].

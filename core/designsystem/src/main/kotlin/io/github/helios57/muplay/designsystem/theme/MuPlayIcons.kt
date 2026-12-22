@@ -339,6 +339,17 @@ object MuPlayIcons {
     close()
   }
 
+  /** Two arrows round in a loop: the queue starts again when it ends. */
+  val Repeat: ImageVector = stroked("MuPlayRepeat") { loop() }
+
+  /** [Repeat] around a figure one: this track, and no other. */
+  val RepeatOne: ImageVector = stroked("MuPlayRepeatOne") {
+    loop()
+    moveTo(10.8f, 10.6f)
+    lineTo(12.4f, 9.4f)
+    lineTo(12.4f, 14.6f)
+  }
+
   /** Dismisses the sleep timer. */
   val Close: ImageVector = stroked("MuPlayClose") {
     moveTo(6.8f, 6.8f)
@@ -419,6 +430,24 @@ object MuPlayIcons {
     lineTo(right, bottom)
     lineTo(left, bottom)
     close()
+  }
+
+  /** What [Repeat] and [RepeatOne] share: over the top to the right, and back underneath. */
+  private fun PathBuilder.loop() {
+    moveTo(4f, 11f)
+    lineTo(4f, 9f)
+    quadTo(4f, 6.5f, 6.5f, 6.5f)
+    lineTo(20f, 6.5f)
+    moveTo(17f, 3.5f)
+    lineTo(20f, 6.5f)
+    lineTo(17f, 9.5f)
+    moveTo(20f, 13f)
+    lineTo(20f, 15f)
+    quadTo(20f, 17.5f, 17.5f, 17.5f)
+    lineTo(4f, 17.5f)
+    moveTo(7f, 14.5f)
+    lineTo(4f, 17.5f)
+    lineTo(7f, 20.5f)
   }
 
   private fun PathBuilder.circle(cx: Float, cy: Float, r: Float) {

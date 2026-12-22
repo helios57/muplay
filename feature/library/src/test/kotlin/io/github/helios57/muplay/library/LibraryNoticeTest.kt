@@ -257,7 +257,7 @@ class LibraryNoticeTest {
   @Test
   fun `a screen that does not sync names its own failure instead of the sync's`() {
     // `describe`'s catch-all sentence is "The last sync did not finish", which is simply false on
-    // the playlists screens -- they fetch live and never sync anything. Every other arm names a
+    // the playlists screens -- they never sync the library. Every other arm names a
     // cause that is true wherever it is shown; only this one belongs to the caller.
     val message = SyncFailure.Unknown.describe("Could not load your playlists.")
 

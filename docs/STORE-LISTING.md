@@ -36,8 +36,8 @@ Music and audiobooks from the Navidrome or Subsonic server you run yourself.
 MuPlay plays the music and audiobooks that are already on your own server.
 
 It is a client, not a service: no catalogue, no account, no subscription. It plays what is on the
-Navidrome — or any Subsonic / OpenSubsonic — server you run. If you do not run one, MuPlay has
-nothing to play. Start at navidrome.org, then come back.
+Navidrome — or any Subsonic / OpenSubsonic — server you run. If you do not run one, start at
+navidrome.org.
 
 MUSIC AND AUDIOBOOKS, KEPT APART
 
@@ -75,17 +75,18 @@ winding back a little in proportion to how long you were away. Each book keeps i
 
 IN THE CAR
 
-MuPlay is an Android Auto media app: Continue, Books, Albums and Artists, with how much of each
-book is left. "Hey Google, play <a title> on MuPlay" works with the app closed.
+MuPlay is an Android Auto media app: Continue, Books, Albums, Artists and playlists, with how
+much of each book is left. "Hey Google, play <a title> on MuPlay" works with the app closed.
 
 ON YOUR SPEAKERS
 
-Send music to a Sonos speaker or any DLNA/UPnP renderer. By default the audio is relayed through
-your phone, so the speaker never gets your server's password. Audiobooks cannot be sent yet.
+Send music or a book to a Sonos speaker or any DLNA/UPnP renderer. By default the audio is relayed
+through your phone, so the speaker never gets your server's password. Books play at normal speed.
 
 PLAYLISTS FOR WHEN THERE IS NO SIGNAL
 
-Keep a playlist on the phone and it plays with no connection at all. Signing out removes it.
+Keep a playlist on the phone and it plays with no connection at all. Songs you play often are kept
+by themselves. Signing out removes both.
 
 WAVES: BINAURAL BEATS, MADE ON THE PHONE
 
@@ -113,8 +114,7 @@ WHAT YOU LISTEN TO STAYS YOURS
 
 NOT IN THIS VERSION
 
-There is no Chromecast support (Sonos and
-DLNA/UPnP only), no Wear OS app, and no Material You.
+There is no Chromecast support, no Wear OS app, and no Material You.
 Nothing you listen to is ever scrobbled back to your server, and that is a promise, not a gap.
 
 Needs Android 8.0 or newer and a server you can reach from your phone.
@@ -266,6 +266,7 @@ symbol. It is deliberately a weak check of a strong discipline: it cannot tell y
 | Volume levelling from ReplayGain tags, automatically | `core/media/src/main/kotlin/io/github/helios57/muplay/media/ReplayGainController.kt` | `class ReplayGainController` |
 | Seeking works on a re-encoded stream | `core/media/src/main/kotlin/io/github/helios57/muplay/media/TranscodeSeek.kt` | `TranscodeSeek` |
 | Android Auto browse tree: Continue, Books, Albums, Artists | `core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseTree.kt` | `Continue` |
+| Playlists in the car, above the albums | `core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseTree.kt` | `playlistsFolder` |
 | Books show how much is left and resume in the right part | `core/database/src/main/kotlin/io/github/helios57/muplay/database/AudiobookRepository.kt` | `resumeFileId` |
 | One tap shuffles a library in the car | `core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseTree.kt` | `Shuffle ` |
 | "Play … on MuPlay" works with the app closed | `core/media/src/main/kotlin/io/github/helios57/muplay/media/MuPlaybackService.kt` | `playFromSearch` |
@@ -291,8 +292,10 @@ symbol. It is deliberately a weak check of a strong discipline: it cannot tell y
 | Renderers are found on the network, by SSDP | `core/cast/src/main/kotlin/io/github/helios57/muplay/cast/discovery/SsdpSearch.kt` | `TARGET_MEDIA_RENDERER` |
 | The phone relays the audio, so the speaker gets no credential | `core/cast/src/main/kotlin/io/github/helios57/muplay/cast/proxy/MediaProxyServer.kt` | `class MediaProxyServer` |
 | The picker is reachable — from the music player | `app/src/main/kotlin/io/github/helios57/muplay/ui/MuPlayApp.kt` | `CastPickerSheet` |
+| ...and from the book player, which says that a speaker plays at normal speed | `feature/book/src/main/kotlin/io/github/helios57/muplay/book/BookPlayerScreen.kt` | `playingOnLabel(castDeviceName)` |
 | Requests really reach Lidarr and Bindery — albums to one, audiobooks to the other | `integrations/requests/src/main/kotlin/io/github/helios57/muplay/integrations/requests/RequestsRepository.kt` | `BinderyMediaType.AUDIOBOOK` |
 | Setting an integration up is reachable with none configured | `feature/requests/src/main/kotlin/io/github/helios57/muplay/requests/IntegrationsSection.kt` | `settings:integrations` |
+| Songs played often are kept on the phone by themselves | `core/database/src/main/kotlin/io/github/helios57/muplay/database/OftenPlayedSettings.kt` | `class OftenPlayedSettings` |
 | A playlist can be kept on the phone and played with no connection | `core/media/src/main/kotlin/io/github/helios57/muplay/media/OfflineDownloads.kt` | `class OfflineDownloads` |
 | ...and signing out removes the kept copies | `core/database/src/main/kotlin/io/github/helios57/muplay/database/di/DataModule.kt` | `repository.clear()` |
 | Binaural beats are generated on the phone, one tone per ear | `core/binaural/src/main/kotlin/io/github/helios57/muplay/binaural/BinauralSynth.kt` | `phaseRight` |
@@ -310,7 +313,6 @@ audit that produced this list.
 | Capability | Status in this build |
 |---|---|
 | Casting to Chromecast | `core/cast` speaks SSDP and UPnP `AVTransport`, and only those. There is no Google Cast dependency in `gradle/libs.versions.toml` and no `CastContext` anywhere in the tree. Sonos is reached *as* a DLNA renderer, not through SMAPI. |
-| Casting an audiobook | The cast button is in `PlayerScreen`'s slot and `:app` routes a book to `BookPlayerScreen`, which has no cast anything. So the capability exists and a book cannot reach it. |
 | Scrobbling / play counts sent back to the server | Never, and structurally: `SubsonicApi` declares eight read endpoints and no write one, and `core/network`'s own `LocalOnlyProgressTest` fails the build if one is added. |
 | Wear OS app | There is no watch module at all: `:wear` and `:core:watchlink` were deleted, nothing declares `wearApp(...)`, and `release.yml` assembles and signs `:app` and only `:app`. A watch controls playback by rendering the phone's `MediaSession`, which ships no APK. |
 | Material You / dynamic colour | Light and dark only, from a fixed palette that follows the system setting. |

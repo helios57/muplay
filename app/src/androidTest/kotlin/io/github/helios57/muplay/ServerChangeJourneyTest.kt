@@ -2,6 +2,8 @@ package io.github.helios57.muplay
 
 import android.Manifest
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -10,9 +12,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -71,6 +75,38 @@ class ServerChangeJourneyTest {
     composeRule.onNodeWithText(SERVER_URL).assertIsDisplayed()
     composeRule.onNodeWithText("Signed in as $USERNAME").assertIsDisplayed()
   }
+
+  /** Setup asks what each library is for once, and a wrong tap there used to be for good. */
+  @Test
+  fun aLibraryTaggedWronglyInSetupIsCorrectedInSettings() {
+    composeRule.reachLibraryScreen()
+    openLibrariesInSettings()
+    chip(TAG_AS_AUDIOBOOKS).assertIsSelected()
+    try {
+      chip(TAG_AS_MUSIC).performClick()
+      composeRule.waitUntil(TIMEOUT_MILLIS) { runCatching { chip(TAG_AS_MUSIC).assertIsSelected() }.isSuccess }
+
+      // Stored, and not only drawn.
+      composeRule.pressBackToLibraryScreen()
+      openLibrariesInSettings()
+      chip(TAG_AS_MUSIC).assertIsSelected()
+      chip(TAG_AS_AUDIOBOOKS).assertIsNotSelected()
+    } finally {
+      // Every other journey needs its audiobooks.
+      chip(TAG_AS_AUDIOBOOKS).performClick()
+      composeRule.waitUntil(TIMEOUT_MILLIS) { runCatching { chip(TAG_AS_AUDIOBOOKS).assertIsSelected() }.isSuccess }
+    }
+  }
+
+  private fun openLibrariesInSettings() {
+    composeRule.onNodeWithContentDescription(SETTINGS_LABEL).performClick()
+    composeRule.waitUntil(TIMEOUT_MILLIS) {
+      composeRule.onAllNodesWithText(TAG_AS_AUDIOBOOKS).fetchSemanticsNodes().size == LIBRARY_COUNT
+    }
+  }
+
+  private fun chip(label: String) =
+    composeRule.onAllNodesWithText(label)[AUDIOBOOKS_LIBRARY].performScrollTo()
 
   /**
    * A mis-tap must not destroy a credential. This is the only control in the app that asks twice,
@@ -205,6 +241,32 @@ class ServerChangeJourneyTest {
     assertThat(composeRule.activityRule.scenario.state).isEqualTo(Lifecycle.State.DESTROYED)
   }
 
+  /**
+   * The other half of a sign-out: signing in again **without leaving the app**.
+   *
+   * The library's view model lives as long as the activity does, so the one that comes back is the
+   * one that read the library before the sign-out took it away. Nothing opens it a second time, so
+   * it has to notice the new sign-in by itself; if it does not, the library stays empty until the
+   * app is restarted. [reachLibraryScreen] waits for a finished sync and for the seeded album.
+   */
+  @Test
+  fun signingInAgainAfterASignOutBringsTheLibraryBack() {
+    composeRule.reachLibraryScreen()
+    composeRule.onNodeWithContentDescription(SETTINGS_LABEL).performClick()
+    composeRule.waitUntil(TIMEOUT_MILLIS) {
+      composeRule.onAllNodesWithText(SIGN_OUT_LABEL).fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithText(SIGN_OUT_LABEL).performClick()
+    composeRule.onNode(hasText(SIGN_OUT_LABEL) and hasAnyAncestor(isDialog())).performClick()
+    composeRule.waitUntil(TIMEOUT_MILLIS) {
+      composeRule.onAllNodesWithText(SERVER_URL_LABEL).fetchSemanticsNodes().isNotEmpty()
+    }
+    // The premise: signed out, there is nothing left to show and nothing that says it is current.
+    assertThat(runBlocking { journeyWatermarkDao().read() }).isNull()
+
+    composeRule.reachLibraryScreen()
+  }
+
   private companion object {
     /**
      * This journey's own copies, per `JourneyNavigation.kt`'s rule: a string this test makes a
@@ -226,6 +288,13 @@ class ServerChangeJourneyTest {
     const val CANCEL_LABEL = "Cancel"
     const val SERVER_URL_LABEL = "Server URL"
     const val PASSWORD_LABEL = "Password"
+
+    const val TAG_AS_MUSIC = "Tag as Music"
+    const val TAG_AS_AUDIOBOOKS = "Tag as Audiobooks"
+
+    /** The container's two libraries, in the server's id order: music, then audiobooks. */
+    const val LIBRARY_COUNT = 2
+    const val AUDIOBOOKS_LIBRARY = 1
 
     const val TIMEOUT_MILLIS = 20_000L
 

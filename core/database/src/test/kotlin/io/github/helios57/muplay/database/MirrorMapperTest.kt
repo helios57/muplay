@@ -56,6 +56,31 @@ class MirrorMapperTest {
     assertThat(entity.durationSeconds).isEqualTo(15)
   }
 
+  /** Its own name first: that is the field a search ranks by. See `SearchText.of`. */
+  @Test
+  fun `a row is found by its own name before its artist's`() {
+    val song = Song(
+      id = "s1",
+      libraryId = 1,
+      albumId = "a1",
+      artistId = "artist-1",
+      title = "Jóga",
+      albumName = "Homogenic",
+      artistName = "Björk",
+      trackNumber = 2,
+      discNumber = 1,
+      durationSeconds = 305,
+      suffix = "mp3",
+      coverArtId = null,
+    )
+
+    assertThat(MirrorMapper.songEntity(song).searchText).isEqualTo(" joga\n bjork\n homogenic\n")
+    assertThat(MirrorMapper.albumEntity(album("a1", "Homogenic", artistName = "Björk")).searchText)
+      .isEqualTo(" homogenic\n bjork\n")
+    assertThat(MirrorMapper.artistEntities(listOf(album("a1", "Homogenic", artistName = "Björk"))).single().searchText)
+      .isEqualTo(" bjork\n")
+  }
+
   @Test
   fun `a song round-trips through its entity unchanged`() {
     val song = Song(
@@ -354,44 +379,5 @@ class MirrorMapperTest {
     assertThat(artist.name).isEqualTo("Second Test Artist")
     assertThat(artist.coverArtId).isEqualTo("cover-second-artist")
     assertThat(artist.albumCount).isEqualTo(42)
-  }
-
-  // N-9: the LIKE-pattern construction BrowseRepository.search used to build inline (trim, the
-  // blank short-circuit, and %/_ escaping) moved here so it is JVM-testable rather than needing
-  // an emulator and a decoy row to prove what it does. Every case below asserts the exact pattern
-  // string, which is strictly stronger than the instrumented decoy-row tests it replaces: no
-  // fixture pair can be accidentally non-discriminating when the assertion is the literal output.
-
-  @Test
-  fun `searchPattern wraps a plain query in wildcards`() {
-    assertThat(MirrorMapper.searchPattern("beatles")).isEqualTo("%beatles%")
-  }
-
-  @Test
-  fun `searchPattern trims surrounding whitespace before building the pattern`() {
-    // N-7: dropping this trim was undetectable everywhere else in the repo -- the only
-    // whitespace fixture in BrowseRepositoryTest was all-whitespace, whose pattern matches
-    // nothing either way. A trailing space is what a soft keyboard inserts after autocomplete.
-    assertThat(MirrorMapper.searchPattern("  beatles  ")).isEqualTo("%beatles%")
-  }
-
-  @Test
-  fun `searchPattern is null for a blank query`() {
-    assertThat(MirrorMapper.searchPattern("")).isNull()
-    assertThat(MirrorMapper.searchPattern("   ")).isNull()
-  }
-
-  @Test
-  fun `searchPattern escapes the caller's own percent and underscore`() {
-    assertThat(MirrorMapper.searchPattern("50%")).isEqualTo("%50\\%%")
-    assertThat(MirrorMapper.searchPattern("a_b")).isEqualTo("%a\\_b%")
-  }
-
-  @Test
-  fun `searchPattern escapes a literal backslash before escaping percent or underscore`() {
-    // Ordering matters: escaping "%" or "_" first would double-escape the backslash it just
-    // inserted. A query containing a literal backslash is the case that catches the two
-    // `.replace(...)` calls running in the wrong order.
-    assertThat(MirrorMapper.searchPattern("a\\b")).isEqualTo("%a\\\\b%")
   }
 }

@@ -12,6 +12,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -22,6 +23,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.entry
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -321,16 +323,57 @@ class RequestsViewModelTest {
     vm.request(candidate)
     advanceUntilIdle()
 
-    assertThat((vm.uiState.value as RequestsUiState.Ready).error)
-      .isEqualTo("Add the author manually first.")
+    val refused = vm.uiState.value as RequestsUiState.Ready
+    assertThat(refused.refusals).containsExactly(entry("BINDERY:ol-1", "Add the author manually first."))
+    assertThat(refused.asking).isEmpty()
+
+    // Coming back to the screen asks for the statuses again, and that is no answer to this.
+    vm.refresh()
+    advanceUntilIdle()
+    assertThat((vm.uiState.value as RequestsUiState.Ready).refusals).hasSize(1)
+  }
+
+  @Test
+  fun `a second tap while the first is still being asked asks nothing more`() = runTest(dispatcher) {
+    services.save(lidarrCredentials())
+    val answer = CompletableDeferred<Unit>()
+    var asked = 0
+    val slow = object : io.github.helios57.muplay.integrations.lidarr.LidarrSource by lidarr {
+      override suspend fun rootFolders() = run {
+        asked++
+        answer.await()
+        lidarr.rootFolders()
+      }
+    }
+    val vm = RequestsViewModel(
+      RequestsRepository(
+        requests = requests,
+        services = services,
+        lidarrFactory = FakeLidarrSourceFactory(slow),
+        binderyFactory = binderyFactory,
+        arrival = RequestArrivalDetector(quietMirror(), quietSearch(), quietRoles()),
+      ),
+    )
+    val album = album("mbid-1", "Kind of Blue")
+
+    vm.request(album)
+    advanceUntilIdle()
+    assertThat((vm.uiState.value as RequestsUiState.Ready).asking).containsExactly("LIDARR:mbid-1")
+    vm.request(album)
+    advanceUntilIdle()
+    assertThat(asked).isEqualTo(1)
+
+    answer.complete(Unit)
+    advanceUntilIdle()
+    val done = vm.uiState.value as RequestsUiState.Ready
+    assertThat(done.asking).isEmpty()
+    assertThat(done.requests.map { it.externalId }).containsExactly("mbid-1")
   }
 
   // ---- refresh and forget ----------------------------------------------------------------------
 
   @Test
-  fun `the screen polls once when it opens, and a service that failed is named`() = runTest(dispatcher) {
-    // One poll, not a loop: every status this asks about is a proxied call to a service the user is
-    // looking at, and nothing here is worth waking a device for.
+  fun `a refresh asks the services, and one that failed is named`() = runTest(dispatcher) {
     services.save(lidarrCredentials())
     requests.record(IntegrationService.LIDARR, "mbid-1", "A", "x", remoteId = "not-a-number")
     // A row with an unparseable remote id is still pollable, so the queue call really is made.
@@ -347,9 +390,48 @@ class RequestsViewModelTest {
       ),
     )
 
+    // The view model outlives the screen, so being constructed is not being looked at.
+    advanceUntilIdle()
+    assertThat((vm.uiState.value as RequestsUiState.Ready).error).isNull()
+
+    vm.refresh()
     advanceUntilIdle()
 
     assertThat((vm.uiState.value as RequestsUiState.Ready).error).isNotNull().asString().contains("Lidarr")
+  }
+
+  @Test
+  fun `coming back to the screen does not take a search's error away`() = runTest(dispatcher) {
+    services.save(lidarrCredentials())
+    lidarr.lookupFailWith = LidarrHttpException(status = 502)
+    val viewModel = viewModel()
+    viewModel.search("blue")
+    advanceUntilIdle()
+    val failed = (viewModel.uiState.value as RequestsUiState.Ready).error
+
+    viewModel.refresh()
+    advanceUntilIdle()
+
+    assertThat(failed).isNotNull()
+    assertThat((viewModel.uiState.value as RequestsUiState.Ready).error).isEqualTo(failed)
+  }
+
+  @Test
+  fun `the results of a service that was forgotten are not offered any more`() = runTest(dispatcher) {
+    services.save(lidarrCredentials())
+    services.save(binderyCredentials())
+    lidarr.lookupResults = listOf(lidarrCandidate("mbid-1", "Dune", "Toto"))
+    bindery.searchResults = listOf(binderyCandidate("ol-1", "Dune", "Herbert"))
+    val viewModel = viewModel()
+    viewModel.search("dune")
+    advanceUntilIdle()
+    assertThat((viewModel.uiState.value as RequestsUiState.Ready).results).hasSize(2)
+
+    services.clear(IntegrationService.LIDARR)
+    advanceUntilIdle()
+
+    assertThat((viewModel.uiState.value as RequestsUiState.Ready).results.map { it.externalId })
+      .containsExactly("ol-1")
   }
 
   @Test

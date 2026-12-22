@@ -36,7 +36,7 @@ sealed interface LibraryEmptyReason {
 
 /** What the browse screen says when [this] is why its list is empty. */
 internal fun LibraryEmptyReason.toMessage(): String = when (this) {
-  is LibraryEmptyReason.SearchNoMatch -> "No albums match “$query”."
+  is LibraryEmptyReason.SearchNoMatch -> "Nothing matches “$query”."
   // Never "Nothing here yet": the library is not known to be empty, only unfetched.
   is LibraryEmptyReason.Syncing -> LIBRARY_LOADING_LABEL + progress.countSuffix()
   is LibraryEmptyReason.SyncFailed -> failure.describe()

@@ -4,15 +4,19 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import io.github.helios57.muplay.database.dao.AudiobookDao
 import io.github.helios57.muplay.database.dao.BookSettingsDao
+import io.github.helios57.muplay.database.dao.BookmarkDao
 import io.github.helios57.muplay.database.dao.BrowseDao
 import io.github.helios57.muplay.database.dao.ChapterDao
 import io.github.helios57.muplay.database.dao.LibraryDao
 import io.github.helios57.muplay.database.dao.MediaProgressDao
 import io.github.helios57.muplay.database.dao.OfflineDao
+import io.github.helios57.muplay.database.dao.PlaylistDao
+import io.github.helios57.muplay.database.dao.SongPlayDao
 import io.github.helios57.muplay.database.dao.SyncWatermarkDao
 import io.github.helios57.muplay.database.entity.AlbumEntity
 import io.github.helios57.muplay.database.entity.ArtistEntity
 import io.github.helios57.muplay.database.entity.BookSettingsEntity
+import io.github.helios57.muplay.database.entity.BookmarkEntity
 import io.github.helios57.muplay.database.entity.ChapterEntity
 import io.github.helios57.muplay.database.entity.ChapterScanEntity
 import io.github.helios57.muplay.database.entity.LibraryEntity
@@ -20,7 +24,10 @@ import io.github.helios57.muplay.database.entity.MediaProgressEntity
 import io.github.helios57.muplay.database.entity.OfflinePlaylistEntity
 import io.github.helios57.muplay.database.entity.OfflinePlaylistSongEntity
 import io.github.helios57.muplay.database.entity.OfflineSongEntity
+import io.github.helios57.muplay.database.entity.PlaylistEntity
+import io.github.helios57.muplay.database.entity.PlaylistSongEntity
 import io.github.helios57.muplay.database.entity.SongEntity
+import io.github.helios57.muplay.database.entity.SongPlayEntity
 import io.github.helios57.muplay.database.entity.SyncWatermarkEntity
 
 /**
@@ -56,6 +63,12 @@ import io.github.helios57.muplay.database.entity.SyncWatermarkEntity
  * and why removing it is not this task's to do; see `DESTRUCTIVE_MIGRATION_EXEMPTION.md` for the
  * list of what is still owed. From here on, a task that adds or reshapes a table writes a
  * `Migration` and commits the schema JSON alongside it -- there is now one to copy.
+ *
+ * Version 11 adds the folded `searchText` columns search compares against, filled by
+ * [MIGRATION_10_11] itself, and `playlists` with `playlist_songs`, the stored copy of the server's
+ * playlists.
+ *
+ * Version 12 adds `song_plays`; see [MIGRATION_11_12]. Version 13 adds `bookmarks`.
  */
 @Database(
   entities = [
@@ -71,8 +84,12 @@ import io.github.helios57.muplay.database.entity.SyncWatermarkEntity
     OfflinePlaylistEntity::class,
     OfflinePlaylistSongEntity::class,
     OfflineSongEntity::class,
+    PlaylistEntity::class,
+    PlaylistSongEntity::class,
+    SongPlayEntity::class,
+    BookmarkEntity::class,
   ],
-  version = 10,
+  version = 13,
   exportSchema = true,
 )
 abstract class MuPlayDatabase : RoomDatabase() {
@@ -98,6 +115,12 @@ abstract class MuPlayDatabase : RoomDatabase() {
   abstract fun audiobookDao(): AudiobookDao
 
   abstract fun offlineDao(): OfflineDao
+
+  abstract fun playlistDao(): PlaylistDao
+
+  abstract fun songPlayDao(): SongPlayDao
+
+  abstract fun bookmarkDao(): BookmarkDao
 
   companion object {
     const val DATABASE_NAME = "muplay.db"

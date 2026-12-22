@@ -4,6 +4,9 @@ import java.net.URI
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatExceptionOfType
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 
 /**
  * The UPnP device description parser.
@@ -443,10 +446,10 @@ class DeviceDescriptionTest {
   fun `a cast device is built from the sonos root and knows it is a sonos`() {
     val device = CastDevice.from(DeviceDescription.parse(sonos, sonosUrl), sonosUrl)!!
 
-    // The *root's* identity and name, not the embedded renderer's: the user recognises
-    // "Sonos One", and the root UDN is what SSDP's USN deduplicates on.
+    // The *root's* identity, which SSDP's USN deduplicates on, and the name its owner gave it --
+    // not `friendlyName`, which on a Sonos is an IP address and the model.
     assertThat(device.udn).isEqualTo("uuid:RINCON_5CAAFD0A1F4A01400")
-    assertThat(device.friendlyName).isEqualTo("192.168.1.50 - Sonos One")
+    assertThat(device.friendlyName).isEqualTo("Küche")
     assertThat(device.manufacturer).isEqualTo("Sonos, Inc.")
     assertThat(device.modelName).isEqualTo("Sonos One")
     assertThat(device.descriptionUrl).isEqualTo(sonosUrl)
@@ -530,21 +533,93 @@ class DeviceDescriptionTest {
   }
 
   /**
-   * Beyond the plan: the `friendlyName.ifEmpty { … }` fallback. A root device that names itself
-   * nothing at all is not hypothetical -- Sonos's own `MediaServer` sub-device is named and its
-   * root is, but several generic renderers ship a root with an empty `friendlyName` and put the
-   * name on the embedded renderer. Without the fallback the picker shows a blank row.
+   * **"Only the IP is shown."** Each row is a shape a device's names come in, and what the picker says.
+   *
+   * The address stays only in the last two, where the device said nothing else at all.
    */
+  @ParameterizedTest
+  @CsvSource(
+    delimiter = '|',
+    value = [
+      // friendlyName              | roomName | modelName | shown
+      "192.168.1.50 - Sonos One    | Küche    | Sonos One | Küche",
+      "192.168.1.50 - Sonos One    |          | S18       | Sonos One",
+      "Living Room (192.168.1.7)   |          | WXA-50    | Living Room",
+      "Living Room [10.0.0.7:8080] |          | WXA-50    | Living Room",
+      "192.168.1.7: Living Room    |          | WXA-50    | Living Room",
+      "DiskStation 7.2.1           |          | DS920+    | DiskStation 7.2.1",
+      "Study-Amp                   |          | WXA-50    | Study-Amp",
+      "192.168.1.7                 |          | WXA-50    | WXA-50",
+      "192.168.1.7                 |          |           | Example Audio",
+    ],
+  )
+  fun `a speaker is shown by its name and not by its address`(
+    friendlyName: String,
+    roomName: String?,
+    modelName: String?,
+    shown: String,
+  ) {
+    val xml = named(friendlyName, roomName, modelName, manufacturer = "Example Audio")
+
+    assertThat(CastDevice.from(DeviceDescription.parse(xml, genericUrl), genericUrl)!!.friendlyName)
+      .isEqualTo(shown)
+  }
+
+  @Test
+  fun `a speaker that says nothing but its address is shown by that`() {
+    val xml = named("192.168.1.7", roomName = null, modelName = null, manufacturer = null)
+
+    assertThat(CastDevice.from(DeviceDescription.parse(xml, genericUrl), genericUrl)!!.friendlyName)
+      .isEqualTo("192.168.1.7")
+  }
+
+  @Test
+  fun `a speaker that says nothing at all is still a row somebody can read`() {
+    val xml = named("", roomName = null, modelName = null, manufacturer = null)
+
+    assertThat(CastDevice.from(DeviceDescription.parse(xml, genericUrl), genericUrl)!!.friendlyName)
+      .isEqualTo("Speaker")
+  }
+
+  /** Several generic renderers ship a nameless root and put the name on the renderer inside it. */
   @Test
   fun `a root with no name of its own takes the renderer's name`() {
-    val nameless = sonos.replace(
-      "<friendlyName>192.168.1.50 - Sonos One</friendlyName>",
-      "<friendlyName></friendlyName>",
-    )
+    val nameless = sonos
+      .replace("<friendlyName>192.168.1.50 - Sonos One</friendlyName>", "<friendlyName></friendlyName>")
+      .replace("<roomName>K&#252;che</roomName>", "")
 
     assertThat(CastDevice.from(DeviceDescription.parse(nameless, sonosUrl), sonosUrl)!!.friendlyName)
-      .isEqualTo("192.168.1.50 - Sonos One Media Renderer")
+      .isEqualTo("Sonos One Media Renderer")
   }
+
+  @ParameterizedTest
+  @ValueSource(ints = [1, 2, 3])
+  fun `a renderer offering a later version of the services is castable too`(version: Int) {
+    val later = generic
+      .replace("service:AVTransport:1", "service:AVTransport:$version")
+      .replace("service:RenderingControl:1", "service:RenderingControl:$version")
+
+    val device = CastDevice.from(DeviceDescription.parse(later, genericUrl), genericUrl)!!
+
+    assertThat(device.avTransportControlUrl.toString()).isEqualTo("http://192.168.1.77:2869/AVTransport/ctrl")
+    assertThat(device.renderingControlUrl).isNotNull
+  }
+
+  private fun named(friendlyName: String, roomName: String?, modelName: String?, manufacturer: String?) = """
+    <root xmlns="urn:schemas-upnp-org:device-1-0"><device>
+      <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+      <friendlyName>$friendlyName</friendlyName>
+      ${roomName?.let { "<roomName>$it</roomName>" }.orEmpty()}
+      ${modelName?.let { "<modelName>$it</modelName>" }.orEmpty()}
+      ${manufacturer?.let { "<manufacturer>$it</manufacturer>" }.orEmpty()}
+      <UDN>uuid:named</UDN>
+      <serviceList><service>
+        <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+        <serviceId>urn:upnp-org:serviceId:AVTransport</serviceId>
+        <controlURL>/AVTransport/ctrl</controlURL>
+      </service></serviceList>
+    </device></root>
+  """.trimIndent()
 
   /**
    * Beyond the plan: the mapping to the record that is persisted. Three fields, each asserted --
@@ -556,7 +631,7 @@ class DeviceDescriptionTest {
     val remembered = CastDevice.from(DeviceDescription.parse(sonos, sonosUrl), sonosUrl)!!.remembered()
 
     assertThat(remembered.udn).isEqualTo("uuid:RINCON_5CAAFD0A1F4A01400")
-    assertThat(remembered.friendlyName).isEqualTo("192.168.1.50 - Sonos One")
+    assertThat(remembered.friendlyName).isEqualTo("Küche")
     assertThat(remembered.descriptionUrl).isEqualTo("http://192.168.1.50:1400/xml/device_description.xml")
   }
 

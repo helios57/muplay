@@ -98,6 +98,11 @@ internal object BookSummaries {
     val offsetMs = ordered.take(currentIndex.coerceAtLeast(0))
       .sumOf { it.durationSeconds * 1_000L }
 
+    // Reaching the end of the last file is what finishes a book -- "every file finished" would
+    // leave a book unfinished forever because the listener skipped a five-second interlude --
+    // and hearing any file after that un-finishes it. See [BookFinish].
+    val isFinished = BookFinish.isFinished(ordered.map { it.id }, progress)
+
     return BookSummary(
       bookId = album.id,
       libraryId = album.libraryId,
@@ -108,11 +113,10 @@ internal object BookSummaries {
       coverArtId = album.coverArtId,
       fileCount = ordered.size,
       durationMs = durationMs,
-      positionMs = offsetMs + (currentProgress?.positionMs ?: 0L),
-      // Reaching the end of the last file is what finishes a book -- "every file finished" would
-      // leave a book unfinished forever because the listener skipped a five-second interlude --
-      // and hearing any file after that un-finishes it. See [BookFinish].
-      isFinished = BookFinish.isFinished(ordered.map { it.id }, progress),
+      // A finished book is heard to its end, whatever its rows say: marking one finished by hand
+      // keeps the listener's place underneath, so that taking the mark back finds it again.
+      positionMs = if (isFinished) durationMs else offsetMs + (currentProgress?.positionMs ?: 0L),
+      isFinished = isFinished,
       // `0` is `BookSummary`'s own "never opened"; see its declaration.
       lastPlayedAtEpochMs = currentProgress?.lastPlayedAtEpochMs ?: 0L,
     )
@@ -129,6 +133,9 @@ internal object BookSummaries {
     progress: Map<String, MediaProgressEntity>,
   ): ResumePoint? {
     val ordered = playOrder(files)
+    // A finished book starts again from its first file. Without this a car, which has no "Listen
+    // again" button, started one at the top of its *last* file.
+    if (BookFinish.isFinished(ordered.map { it.id }, progress)) return null
     val file = ordered.getOrNull(currentFileIndex(ordered, progress)) ?: return null
     // `getValue`, not `progress[file.id] ?: return null`. [currentFileIndex] only ever names a file
     // that has a row, so that second null arm is unreachable -- measured at 39/40 BRANCH with the

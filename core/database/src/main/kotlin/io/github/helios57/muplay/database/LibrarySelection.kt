@@ -5,6 +5,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Which library the user is browsing, shared by every browse screen.
@@ -33,7 +34,8 @@ class LibrarySelection @Inject constructor(libraryRepository: LibraryRepository)
   val selected: Flow<Int?> =
     combine(libraryRepository.libraries, explicit) { libraries, chosen ->
       libraries.firstOrNull { it.id == chosen }?.id ?: libraries.firstOrNull()?.id
-    }
+      // Each sync writes the libraries, and every list on the screen starts again on a new answer.
+    }.distinctUntilChanged()
 
   fun select(id: Int) {
     explicit.value = id

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.printToString
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -89,6 +90,25 @@ class CastPickerSheetTest {
     composeRule.onNodeWithText(CAST_REFRESH_LABEL).performClick()
 
     assertThat(actions).containsExactly("refresh")
+  }
+
+  @Test
+  fun aSearchStillRunningBehindAListSaysSoAndDoesNotCallItEmpty() {
+    show(devices(connectedUdn = null).copy(isSearching = true))
+
+    composeRule.onNodeWithText(CAST_SEARCHING_LABEL).assertIsDisplayed()
+    composeRule.onNodeWithText(CAST_NO_DEVICES_LABEL).assertDoesNotExist()
+    composeRule.onNodeWithText(CAST_REFRESH_LABEL).assertDoesNotExist()
+  }
+
+  @Test
+  fun aHouseFullOfSpeakersCanBeScrolledToTheLastOne() {
+    val rows = (1..30).map { row("uuid:$it", "Speaker $it", "Model") }
+    show(devices(*rows.toTypedArray()))
+
+    composeRule.onNodeWithText("Speaker 30").performScrollTo().assertIsDisplayed().performClick()
+
+    assertThat(selected).containsExactly("uuid:30")
   }
 
   // ---- the list --------------------------------------------------------------------------------

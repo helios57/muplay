@@ -1,6 +1,6 @@
 # MuPlay — Privacy Policy
 
-**Last updated: 9 September 2026**
+**Last updated: 22 December 2026**
 
 MuPlay is a free, open-source music and audiobook player for Android. It plays from a
 [Navidrome](https://www.navidrome.org/) or Subsonic-compatible server **that you run and that you
@@ -19,13 +19,23 @@ MuPlay talks to are ones whose addresses you typed in yourself.
 |---|---|---|
 | Your server address and password | Encrypted with a key held in the Android Keystore | Only as authentication to *your* server |
 | A mirror of your library's metadata (album, artist and track names) | App-private database | No |
+| A copy of your playlists (their names and which tracks are in them) | App-private database; removed when you sign out | No |
 | **Audiobook positions, per book** | App-private database | **No — never, by design** |
-| Playback settings (speed, silence skipping, volume levelling) | App-private database | No |
+| **Your audiobook bookmarks and the notes you type on them** | App-private database | **No — never, by design** |
+| Playback settings (speed, silence skipping, volume levelling, skip button lengths, bookshelf order) | App-private storage | No |
 | Cached audio | App-private cache | No |
+| Your play queue and the place in it, so that it is there after a restart | App-private storage; removed when you sign out | No |
+| Covers shown on the lock screen, in the notification and in the car | App-private cache; removed when you sign out | No |
 | Playlists you chose to keep on the phone (their audio) | App-private storage; removed when you remove the playlist or sign out | No |
+| How often you played each song, and when last | App-private database; removed when you clear your often played songs in the settings or sign out | No |
+| Songs you play often (their audio, up to 1 GB) | App-private storage; removed the same way, or when other songs take their place | No |
 | Waves profiles, your edits to them and the tone volume | App-private file `binaural-profiles.json` | No |
 | Credentials for optional integrations (Lidarr, Bindery) | Encrypted, one Keystore key per service | Only as authentication to *your* service |
 | Your thumbs up and down | **On your server**, as its own star rating | **Yes — to your server, on purpose** |
+
+Signing out keeps your audiobook positions, your bookmarks with their notes and your playback settings
+on the phone, so that they are still there when you sign in again. You can delete a bookmark at any
+time.
 
 All of it is removed when you uninstall the app. `android:allowBackup` is `false`, so none of it is
 copied into a cloud backup.
@@ -38,8 +48,8 @@ server requires them.
 
 **MuPlay never reports what you played and never uploads a playback position.** The Subsonic
 `scrobble`, `nowPlaying`, `savePlayQueue` and `createBookmark` endpoints exist for exactly that, and
-MuPlay does not call any of them. Where you are in each book is written to your phone and nowhere
-else.
+MuPlay does not call any of them. Where you are in each book, and every bookmark you set in one, is
+written to your phone and nowhere else.
 
 **Three things do go to your server, and only because you asked for them by tapping.** When you
 thumb a track up or down, MuPlay saves that as a star rating on your server (`setRating`), and adds
@@ -70,7 +80,8 @@ ask for something.
 
 ## Permissions
 
-- **Internet** and **network state** — to reach the server you named.
+- **Internet** and **network state** — to reach the server you named, and to tell Wi-Fi from mobile
+  data before downloading a song you play often.
 - **Foreground service (media playback)** — to keep playing when the screen is off. Android
   requires it to be declared.
 - **Notifications** — to show the playback controls you already expect on the lock screen.

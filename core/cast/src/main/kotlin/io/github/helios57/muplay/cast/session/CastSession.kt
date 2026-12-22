@@ -1,5 +1,6 @@
 package io.github.helios57.muplay.cast.session
 
+import io.github.helios57.muplay.cast.control.PositionInfo
 import io.github.helios57.muplay.cast.control.RendererFollowsAnotherException
 import io.github.helios57.muplay.cast.control.TransportState
 import io.github.helios57.muplay.cast.control.UpnpRenderer
@@ -8,6 +9,7 @@ import io.github.helios57.muplay.cast.discovery.CastDevice
 import io.github.helios57.muplay.cast.route.CastRoute
 import io.github.helios57.muplay.cast.route.CastRouter
 import io.github.helios57.muplay.cast.soap.SoapTransportException
+import io.github.helios57.muplay.cast.soap.UpnpError
 import io.github.helios57.muplay.cast.soap.UpnpErrorException
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -125,10 +127,17 @@ class CastSession(
   private var durationMs = 0L
   private var volumePercent = DEFAULT_VOLUME_PERCENT
   private var canSeek = false
+  private var repeat = CastRepeat.OFF
   private var failure: CastFailure? = null
   private var transportFailures = 0
   private var pollJob: Job? = null
   private var released = false
+
+  /** Set by [leave], from any thread, while a command may still be running. */
+  @Volatile private var leaving = false
+
+  /** The route whose proof is being waited for, so that [leave] can end the wait. */
+  @Volatile private var proving: CastRoute? = null
 
   /**
    * An item the renderer has been given but has not yet been asked to play.
@@ -141,6 +150,49 @@ class CastSession(
    * to the first `Play` instead, which is the first moment the answer exists.
    */
   private var unprovedRoute: LoadedItem? = null
+
+  /**
+   * Whether the renderer has the current item. `false` once it stopped by itself: what a renderer
+   * keeps after that differs per model, so the next [play] hands the item over again.
+   */
+  private var loaded = false
+
+  /** A [load] that a lost packet cut short. The poll finishes it. See [reportFailure]. */
+  private var loadOwed = false
+
+  /**
+   * The renderer has been heard `PLAYING` the current item.
+   *
+   * What makes a `STOPPED` mean something: between `SetAVTransportURI` and the first sound every
+   * renderer says `STOPPED` too, and that one is neither an end nor somebody's hand.
+   */
+  private var heard = false
+
+  /** Every route this session published and has not revoked. The last one is the item loaded now. */
+  private val published = mutableListOf<CastRoute>()
+
+  /** A seek the renderer has yet to be seen to have honoured. See [settleSeek]. */
+  private var owedSeek: OwedSeek? = null
+
+  /** The last `RelTime` heard for the current item. See [take]. */
+  private var lastSaidMs: Long? = null
+
+  /** What [prepareNext] has already asked for. */
+  private var prepared: CastSource? = null
+
+  /** The current item was reached by the one before it ending, not by somebody choosing it. */
+  private var reachedByAdvancing = false
+
+  /** Refused items since one last played to its end. Bounds [advance]. */
+  private var skippedInARow = 0
+
+  /** Polls in a row in which the renderer did the opposite of [playWhenReady]. See [follow]. */
+  private var disagreements = 0
+
+  /** Polls in a row in which a `Play` it accepted had not started anything. See [nudge]. */
+  private var silentPolls = 0
+
+  private class OwedSeek(val targetMs: Long, val refused: Boolean)
 
   /**
    * What [proveRoute] needs to re-issue an item on the renderer-direct fallback.
@@ -179,7 +231,7 @@ class CastSession(
    * It is also what a Media3 `Player` does: after a `playerError` the player is in `STATE_IDLE` and
    * `prepare()` is the only way out. [setQueue] is this session's `prepare()`.
    */
-  private fun refusing(): Boolean = released || failure != null
+  private fun refusing(): Boolean = leaving || failure != null
 
 
   /**
@@ -193,20 +245,77 @@ class CastSession(
    */
   suspend fun setQueue(sources: List<CastSource>, startIndex: Int = 0, startPositionMs: Long = 0L) {
     mutex.withLock {
-      if (released) return
+      if (leaving) return
       queue = sources.toList()
       index = startIndex.coerceIn(0, maxOf(0, queue.size - 1))
       failure = null
       ended = false
       transportFailures = 0
+      reachedByAdvancing = false
+      skippedInARow = 0
       durationMs = 0L
       positionMs = startPositionMs.coerceAtLeast(0L)
       positionMeasuredAtMs = nowMs()
       transport = TransportState.TRANSITIONING
       publish()
-      setSessionState(CastSessionState.Connecting(deviceName))
+      setSessionState(CastSessionState.Connecting(deviceName, device.udn))
       guard { load(seekToMs = positionMs) }
     }
+  }
+
+  /**
+   * Changes what is queued around the item that is playing, without interrupting it.
+   *
+   * @param cameFrom for each of [sources], the index it had before the edit, or a negative number
+   *   for a new one. Indices and not media ids, because one track can be queued twice.
+   *
+   * When the current item is among the removed ones, playback goes on with the first survivor that
+   * was behind it -- which is what the phone's own player does.
+   */
+  suspend fun editQueue(sources: List<CastSource>, cameFrom: List<Int>) {
+    mutex.withLock {
+      if (leaving) return
+      val wasEmpty = queue.isEmpty()
+      val current = cameFrom.indexOf(index)
+      val next = cameFrom.indexOfFirst { it > index }
+      queue = sources.toList()
+      when {
+        queue.isEmpty() -> endQueue(at = 0, ended = false)
+        wasEmpty -> moveTo(0)
+        current >= 0 -> {
+          index = current
+          publish()
+        }
+        next >= 0 -> moveTo(next)
+        repeat == CastRepeat.ALL -> moveTo(0)
+        else -> endQueue(at = queue.size - 1, ended = true)
+      }
+    }
+  }
+
+  private suspend fun moveTo(destination: Int) {
+    index = destination
+    ended = false
+    reachedByAdvancing = false
+    durationMs = 0L
+    positionMs = 0L
+    publish()
+    if (failure == null) guard { load(seekToMs = 0L) }
+  }
+
+  /** What was playing is no longer queued and nothing follows it. */
+  private suspend fun endQueue(at: Int, ended: Boolean) {
+    stopPolling()
+    val hadItem = loaded
+    index = at
+    this.ended = ended
+    playWhenReady = false
+    loaded = false
+    durationMs = 0L
+    positionMs = 0L
+    transport = TransportState.STOPPED
+    publish()
+    if (hadItem && failure == null) guard { stopQuietly() }
   }
 
   suspend fun play() = setPlayWhenReady(true)
@@ -226,15 +335,29 @@ class CastSession(
     mutex.withLock {
       if (refusing()) return
       playWhenReady = value
-      if (!value) transport = TransportState.PAUSED
+      disagreements = 0
+      if (!value) {
+        freezeClock()
+        transport = TransportState.PAUSED
+      }
+      val replay = value && ended
+      if (replay) {
+        ended = false
+        positionMs = 0L
+      }
       publish()
       guard {
-        if (value) {
-          renderer.play()
-          // The first Play is the first moment a route can be proved. See [unprovedRoute].
-          unprovedRoute?.let { proveRoute(it) }
-        } else {
-          renderer.pause()
+        when {
+          // Nothing to play or to pause yet. [setQueue] and [editQueue] play it when there is.
+          queue.isEmpty() -> Unit
+          // Nothing there to pause: it stopped by itself, or never got the item.
+          !value -> if (loaded) pauseRenderer()
+          !loaded -> load(seekToMs = positionMs)
+          else -> {
+            playPatiently()
+            // The first Play is the first moment a route can be proved. See [unprovedRoute].
+            unprovedRoute?.let { proveRoute(it) }
+          }
         }
       }
     }
@@ -257,16 +380,18 @@ class CastSession(
       this.positionMs = target
       positionMeasuredAtMs = nowMs()
       ended = false
+      reachedByAdvancing = false
+      skippedInARow = 0
       publish()
       guard {
-        if (movedTrack) {
-          durationMs = 0L
+        if (movedTrack || !loaded) {
+          if (movedTrack) durationMs = 0L
           load(seekToMs = target)
         } else {
-          // The `false` return -- no time seek mode, or a target the device calls illegal -- needs
-          // no handling here: the next poll reports where the renderer really is and the optimistic
-          // position above is corrected. Throwing would take a session down over a dragged bar.
-          renderer.seek(target)
+          // A refusal -- no time seek mode, a target the device calls illegal, or a renderer that
+          // is between two states -- never ends the session: the next poll reports where the
+          // renderer really is and the optimistic position above is corrected.
+          owedSeek = if (trySeek(target)) null else OwedSeek(target, refused = true)
         }
       }
     }
@@ -276,9 +401,18 @@ class CastSession(
     mutex.withLock {
       if (refusing()) return
       playWhenReady = false
+      freezeClock()
       transport = TransportState.STOPPED
+      loaded = false
       publish()
       guard { renderer.stop() }
+    }
+  }
+
+  suspend fun setRepeat(value: CastRepeat) {
+    mutex.withLock {
+      repeat = value
+      publish()
     }
   }
 
@@ -287,19 +421,41 @@ class CastSession(
       if (refusing()) return
       volumePercent = percent.coerceIn(UpnpRenderer.MIN_VOLUME, UpnpRenderer.MAX_VOLUME)
       publish()
-      guard { renderer.setVolume(volumePercent) }
+      guard {
+        try {
+          renderer.setVolume(volumePercent)
+        } catch (refused: UpnpErrorException) {
+          // A speaker with a fixed volume, or one whose amplifier owns it. The slider goes back to
+          // what the speaker says; the music goes on.
+          volumeOrNull()?.let { volumePercent = it }
+          publish()
+        }
+      }
     }
+  }
+
+  /**
+   * Says that [release] is about to follow. Does not suspend, and may be called from any thread.
+   *
+   * [release] waits for the command that is running, and that one may be waiting for a renderer to
+   * fetch, or be asking it to play for the fourth time. Nobody wants the answer any more, and a
+   * `Stop` that comes seconds late stops whatever that renderer was given in the meantime.
+   */
+  fun leave() {
+    leaving = true
+    proving?.let(router::revoke)
   }
 
   /**
    * Ends the session: stop polling, stop the speaker, revoke every published token.
    *
-   * The renderer is stopped on a best-effort basis and its failure is **not** allowed to skip
-   * [CastRouter.revokeAll]. The commonest reason a session is released is that the speaker has gone
+   * The renderer is stopped on a best-effort basis and its failure is **not** allowed to skip the
+   * revoking. The commonest reason a session is released is that the speaker has gone
    * away, and a proxy still serving after the session that published it has ended is a capability
    * lying on the LAN with nobody watching it.
    */
   suspend fun release() {
+    leave()
     mutex.withLock {
       if (released) return
       released = true
@@ -315,7 +471,7 @@ class CastSession(
       } catch (unreachable: IOException) {
         // Deliberately swallowed, and only here. There is nothing left to report it to.
       }
-      router.revokeAll()
+      revokeAllBut(null)
       setSessionState(CastSessionState.Idle)
     }
   }
@@ -324,19 +480,30 @@ class CastSession(
 
   private suspend fun load(seekToMs: Long) {
     val source = queue.getOrNull(index) ?: return
+    loaded = false
+    loadOwed = true
+    heard = false
+    lastSaidMs = null
+    owedSeek = null
+    disagreements = 0
+    silentPolls = 0
+    positionMs = seekToMs
+    positionMeasuredAtMs = nowMs()
+    transport = TransportState.TRANSITIONING
 
     // Read once per renderer (UpnpRenderer caches the SCPD), and read rather than guessed: a device
     // that cannot seek by time must show no seek bar at all, instead of one that answers 710 to
     // every drag.
     canSeek = renderer.capabilities().preferredSeekMode != null
     // `null` when the device has no RenderingControl service. The slider is then absent, not inert.
-    renderer.volume()?.let { volumePercent = it }
+    volumeOrNull()?.let { volumePercent = it }
 
     // The artwork URL goes to the **router**, not to the item: what the renderer is told to fetch
     // for a cover is a capability token on this phone, exactly as the track is. Handing
     // `source.artworkUri` to `CastItems.of` is the credential leak this argument closes -- see
     // `CastRoute.Proxied.artwork`.
     val candidate = router.candidate(device, source.upstreamUrl, source.served, source.artworkUri)
+    published += candidate
     val url = when (candidate) {
       is CastRoute.Proxied -> candidate.url
       is CastRoute.RendererDirect -> candidate.url
@@ -351,16 +518,19 @@ class CastSession(
       artworkUrl = (candidate as? CastRoute.Proxied)?.artwork?.url,
     )
     send(item)
+    revokeAllBut(candidate)
 
-    val loaded = LoadedItem(candidate, item, source.upstreamUrl)
+    val sent = LoadedItem(candidate, item, source.upstreamUrl)
     if (playWhenReady) {
-      if (!proveRoute(loaded)) return
+      if (!proveRoute(sent)) return
     } else {
-      unprovedRoute = loaded
+      unprovedRoute = sent
     }
 
-    if (seekToMs > 0L) renderer.seek(seekToMs)
-    positionMs = seekToMs
+    if (seekToMs > 0L && canSeek) owedSeek = OwedSeek(seekToMs, refused = !trySeek(seekToMs))
+    loaded = true
+    loadOwed = false
+    transportFailures = 0
     positionMeasuredAtMs = nowMs()
     // From the item rather than from the device: `GetPositionInfo` reports `TrackDuration` only
     // once the renderer has read the container, and a seek bar with no length until then is a
@@ -416,8 +586,72 @@ class CastSession(
    * becomes fireable at that boundary and should go in *there*.
    */
   private suspend fun send(item: CastItem) {
-    renderer.setUri(item)
-    if (playWhenReady) renderer.play()
+    try {
+      renderer.setUri(item)
+    } catch (refused: UpnpErrorException) {
+      // Some renderers take a new item only from `STOPPED`, and say so with one of these two.
+      if (refused.fault.errorCode !in BUSY) throw refused
+      stopQuietly()
+      renderer.setUri(item)
+    }
+    if (playWhenReady) playPatiently()
+  }
+
+  /**
+   * `Play`, asked again while the renderer is still opening what it was given.
+   *
+   * `701 Transition not available` straight after `SetAVTransportURI` means "not yet" far more often
+   * than "no". The last attempt's refusal is the one that is reported.
+   */
+  private suspend fun playPatiently() {
+    repeat(PLAY_ATTEMPTS - 1) {
+      if (leaving) return
+      try {
+        renderer.play()
+        return
+      } catch (refused: UpnpErrorException) {
+        if (refused.fault.errorCode != UpnpError.TRANSITION_NOT_AVAILABLE) throw refused
+      }
+      delay(PLAY_RETRY_MS)
+    }
+    renderer.play()
+  }
+
+  /** One item at a time is fetchable. Not before the renderer took the new one: see [send]. */
+  private fun revokeAllBut(route: CastRoute?) {
+    published.filter { it != route }.forEach(router::revoke)
+    published.retainAll { it == route }
+  }
+
+  /** A renderer that will not pause is stopped instead; [play] then loads it where it was. */
+  private suspend fun pauseRenderer() {
+    try {
+      renderer.pause()
+    } catch (refused: UpnpErrorException) {
+      stopQuietly()
+      loaded = false
+    }
+  }
+
+  private suspend fun stopQuietly() {
+    try {
+      renderer.stop()
+    } catch (refused: UpnpErrorException) {
+      // Already stopped, which is all that was wanted.
+    }
+  }
+
+  /** @return whether the renderer accepted it. A transport failure still propagates. */
+  private suspend fun trySeek(targetMs: Long): Boolean = try {
+    renderer.seek(targetMs)
+  } catch (refused: UpnpErrorException) {
+    false
+  }
+
+  private suspend fun volumeOrNull(): Int? = try {
+    renderer.volume()
+  } catch (refused: UpnpErrorException) {
+    null
   }
 
   /**
@@ -428,11 +662,18 @@ class CastSession(
    * the only reliable one. `CastRouter.confirm` blocks on a latch for up to its proof timeout, hence
    * the IO dispatcher.
    *
-   * @return `false` when the session was failed and the caller must stop.
+   * @return `false` when the session was failed or left, and the caller must stop.
    */
   private suspend fun proveRoute(loaded: LoadedItem): Boolean {
     unprovedRoute = null
-    when (val confirmed = withContext(Dispatchers.IO) { router.confirm(loaded.route, loaded.upstreamUrl) }) {
+    // In this order: [leave] sets the flag first and then looks for a route to give up.
+    proving = loaded.route
+    if (leaving) return false
+    val confirmed = withContext(Dispatchers.IO) { router.confirm(loaded.route, loaded.upstreamUrl) }
+    proving = null
+    // Not a failure, and no reason to send the track again another way: the listener has gone.
+    if (leaving) return false
+    when (confirmed) {
       is CastRoute.Unroutable -> {
         fail(CastFailureKind.UNROUTABLE, confirmed.detail)
         return false
@@ -458,53 +699,56 @@ class CastSession(
     pollJob = scope.launch {
       while (isActive) {
         delay(pollIntervalMs)
-        mutex.withLock { if (!released) poll() }
+        mutex.withLock { if (!leaving) poll() }
       }
     }
   }
 
   private suspend fun poll() {
+    if (loadOwed) {
+      guard { load(seekToMs = positionMs) }
+      return
+    }
     try {
       val info = renderer.transportInfo()
-      val position = renderer.positionInfo()
+      val reported = reportedPosition()
       transportFailures = 0
+
+      if (hasFinished(info.state, reported)) {
+        skippedInARow = 0
+        guard { advance() }
+        return
+      }
 
       if (info.hasError) {
         // `CurrentTransportStatus = ERROR_OCCURRED` is how a renderer says it could not play what
         // it was given -- wrong format, or a URL that 404'd -- and it arrives alongside an
         // ordinary `STOPPED`. Reading only the state produces a track that never starts and never
         // fails, with nothing reported anywhere.
-        fail(CastFailureKind.RENDERER_REFUSED, "$deviceName could not play this track")
+        if (maySkip()) {
+          skippedInARow += 1
+          guard { advance() }
+        } else {
+          fail(CastFailureKind.RENDERER_REFUSED, "$deviceName could not play this track")
+        }
         return
       }
 
-      // `null` means the device answered NOT_IMPLEMENTED, which is not the same as zero. Leaving
-      // the last known value -- and, crucially, the instant it was measured -- is what stops a
-      // renderer with no `RelTime` from resetting the seek bar to the start once a second.
-      position.positionMs?.let {
-        positionMs = it
-        positionMeasuredAtMs = nowMs()
+      take(info.state, reported)
+      settleSeek(reported)
+      follow()
+      nudge()
+      if (failure != null) return
+
+      if (transport == TransportState.PLAYING) {
+        setSessionState(CastSessionState.Playing(deviceName, device.udn))
+        prepareNext()
       }
-      position.durationMs?.let { durationMs = it }
-
-      val previous = transport
-      transport = info.state
-
-      // "The track finished" and "somebody pressed stop on the speaker" are both STOPPED. Reading
-      // them the same way skips a track every time a listener touches the hardware, so the end of a
-      // track is STOPPED *and* a position that reached the duration.
-      val reachedTheEnd = durationMs > 0L && positionMs >= durationMs - END_OF_TRACK_TOLERANCE_MS
-      if (previous == TransportState.PLAYING && transport == TransportState.STOPPED && reachedTheEnd) {
-        guard { advance() }
-        return
-      }
-
-      if (transport == TransportState.PLAYING) setSessionState(CastSessionState.Playing(deviceName))
       publish()
     } catch (refused: UpnpErrorException) {
       // The speaker answered and said no. It is *there*. Resetting the counter is the whole point:
-      // a renderer that answers 501 to `GetPositionInfo` on some firmware would otherwise be
-      // declared dead three seconds into every session.
+      // a renderer that answers 501 to a poll on some firmware would otherwise be declared dead
+      // three seconds into every session.
       transportFailures = 0
     } catch (unreachable: SoapTransportException) {
       transportFailures += 1
@@ -512,20 +756,189 @@ class CastSession(
     }
   }
 
-  private suspend fun advance() {
-    if (index + 1 >= queue.size) {
-      ended = true
-      playWhenReady = false
-      transport = TransportState.STOPPED
-      publish()
+  /** Some renderers refuse `GetPositionInfo` while stopped. That must not cost the state as well. */
+  private suspend fun reportedPosition(): PositionInfo = try {
+    renderer.positionInfo()
+  } catch (refused: UpnpErrorException) {
+    PositionInfo(positionMs = null, durationMs = null, trackUri = null)
+  }
+
+  /**
+   * "The track finished" and "somebody pressed stop on the speaker" are both `STOPPED`, and what
+   * tells them apart is how far the listener had got.
+   *
+   * **By this phone's clock, not by the renderer's answer.** A renderer that has stopped usually
+   * reports `RelTime 0:00:00`, some report no media at all, and some refuse the question -- so a
+   * test on the position read *after* the stop is false at the end of every track, and the queue
+   * ends after one song. [clockMs] is what had been heard before it stopped.
+   *
+   * With no known duration there is nothing to compare against, and the answer is always "no".
+   */
+  private fun hasFinished(state: TransportState, reported: PositionInfo): Boolean {
+    if (state != TransportState.STOPPED && state != TransportState.NO_MEDIA) return false
+    if (!heard || !playWhenReady || durationMs <= 0L) return false
+    val reached = maxOf(clockMs(), reported.positionMs ?: 0L)
+    return reached >= durationMs - endToleranceMs(durationMs)
+  }
+
+  /** Takes in what the renderer reported about an item that has **not** finished. */
+  private fun take(state: TransportState, reported: PositionInfo) {
+    when (state) {
+      // Whatever it says about the position now is about nothing. The listener's place stays.
+      TransportState.STOPPED, TransportState.NO_MEDIA -> freezeClock()
+      // Between two states a renderer reports the old position, the new one or zero.
+      TransportState.TRANSITIONING -> Unit
+      else -> {
+        // `null` means the device answered NOT_IMPLEMENTED, which is not the same as zero. Leaving
+        // the last known value -- and, crucially, the instant it was measured -- is what stops a
+        // renderer with no `RelTime` from resetting the seek bar to the start once a second.
+        //
+        // Zero twice in a row means the same: some renderers say it for the whole of a track. A
+        // clock set back to zero by every poll never reaches the end of one, and the queue stops.
+        val said = reported.positionMs
+        val position = if (said == 0L && lastSaidMs == 0L) null else said
+        lastSaidMs = said
+        if (position != null) {
+          positionMs = position
+          positionMeasuredAtMs = nowMs()
+        } else if (state != TransportState.PLAYING || transport != TransportState.PLAYING) {
+          freezeClock()
+        }
+        // The library's length wins when there is one: a renderer estimates it for a VBR file and
+        // reports zero for a transcode, and the end of the track is measured against this.
+        if (durationMs == 0L) durationMs = reported.durationMs ?: 0L
+      }
+    }
+    // Media3 stops the foreground service of an idle player. A renderer with nothing in it, in a
+    // session with a queue, is a stopped one.
+    transport = if (state == TransportState.NO_MEDIA) TransportState.STOPPED else state
+    if (state == TransportState.PLAYING) heard = true
+  }
+
+  /**
+   * Checks that a start position arrived, and asks once more if it did not.
+   *
+   * A renderer that is still opening the stream refuses `Seek`, and some accept it and then start at
+   * zero. For a book that is the difference between chapter nine and the title page.
+   */
+  private suspend fun settleSeek(reported: PositionInfo) {
+    val owed = owedSeek ?: return
+    if (transport != TransportState.PLAYING) return
+    owedSeek = null
+    val at = reported.positionMs
+    val missed = if (at == null) owed.refused else at < owed.targetMs - SEEK_TOLERANCE_MS
+    if (missed && trySeek(owed.targetMs)) {
+      positionMs = owed.targetMs
+      positionMeasuredAtMs = nowMs()
+    }
+  }
+
+  /**
+   * Follows a listener who used the speaker's own buttons, or its own app.
+   *
+   * Twice in a row, because one poll can catch a renderer that has not acted on this phone's own
+   * command yet.
+   */
+  private fun follow() {
+    val disagrees = when (transport) {
+      TransportState.PLAYING -> !playWhenReady
+      TransportState.PAUSED, TransportState.STOPPED -> playWhenReady && heard
+      else -> false
+    }
+    disagreements = if (disagrees) disagreements + 1 else 0
+    if (disagreements < FOLLOW_AFTER_POLLS) return
+    disagreements = 0
+    playWhenReady = transport == TransportState.PLAYING
+    if (transport == TransportState.STOPPED) loaded = false
+    if (playWhenReady) ended = false
+  }
+
+  /** `Play` again for a renderer that accepted it while still loading and then forgot it. */
+  private suspend fun nudge() {
+    val silent = playWhenReady && !heard && transport == TransportState.STOPPED
+    silentPolls = if (silent) silentPolls + 1 else 0
+    if (silentPolls >= GIVE_UP_AFTER_POLLS) {
+      fail(CastFailureKind.RENDERER_REFUSED, "$deviceName took this track and did not start it")
       return
     }
-    index += 1
-    positionMs = 0L
-    positionMeasuredAtMs = nowMs()
-    durationMs = 0L
+    if (silentPolls !in NUDGE_AT_POLLS) return
+    try {
+      renderer.play()
+    } catch (refused: UpnpErrorException) {
+      // It is still not ready. The next one in [NUDGE_AT_POLLS] asks again.
+    }
+  }
+
+  /**
+   * The next item, passing over ones the renderer refuses.
+   *
+   * One file a speaker cannot decode must not end an evening's queue -- but a queue it can decode
+   * nothing of must not be raced through either, so [MAX_SKIPPED_IN_A_ROW] refusals are reported.
+   */
+  private suspend fun advance() {
+    while (true) {
+      index = nextIndex() ?: break
+      reachedByAdvancing = true
+      positionMs = 0L
+      positionMeasuredAtMs = nowMs()
+      durationMs = 0L
+      // Not left at STOPPED or NO_MEDIA for the length of a load: see [take].
+      transport = TransportState.TRANSITIONING
+      publish()
+      try {
+        load(seekToMs = 0L)
+        return
+      } catch (refused: UpnpErrorException) {
+        if (!maySkip()) throw refused
+        skippedInARow += 1
+      }
+    }
+    if (durationMs > 0L) positionMs = durationMs
+    ended = true
+    playWhenReady = false
+    loaded = false
+    transport = TransportState.STOPPED
     publish()
-    load(seekToMs = 0L)
+  }
+
+  /** A repeated track has nothing to skip to. */
+  private fun maySkip(): Boolean =
+    reachedByAdvancing && repeat != CastRepeat.ONE && nextIndex() != null &&
+      skippedInARow < MAX_SKIPPED_IN_A_ROW
+
+  /** What plays when the current item ends, or `null` when that is the end of the queue. */
+  private fun nextIndex(): Int? = when {
+    repeat == CastRepeat.ONE -> index
+    index + 1 < queue.size -> index + 1
+    repeat == CastRepeat.ALL -> 0
+    else -> null
+  }
+
+  /**
+   * Has the next track made ready while this one plays.
+   *
+   * A track the renderer cannot decode as it is has to be transcoded whole before it has a length,
+   * and a renderer asking for it at the end of this one would wait through all of that in silence.
+   */
+  private fun prepareNext() {
+    val next = nextIndex()?.let(queue::getOrNull)
+    if (next == null || next === prepared) return
+    prepared = next
+    scope.launch(Dispatchers.IO) { router.prepare(next.upstreamUrl) }
+  }
+
+  // ---- the clock -----------------------------------------------------------------------------
+
+  /** How far into the item the listener is: the last position heard, and the time since. */
+  private fun clockMs(): Long {
+    val running = heard &&
+      (transport == TransportState.PLAYING || transport == TransportState.TRANSITIONING)
+    return if (running) positionMs + (nowMs() - positionMeasuredAtMs) else positionMs
+  }
+
+  private fun freezeClock() {
+    positionMs = clockMs().let { if (durationMs > 0L) it.coerceAtMost(durationMs) else it }
+    positionMeasuredAtMs = nowMs()
   }
 
   // ---- ending --------------------------------------------------------------------------------
@@ -549,7 +962,14 @@ class CastSession(
       // agree about when a speaker has gone.
       is SoapTransportException -> {
         transportFailures += 1
-        if (transportFailures >= LOST_AFTER_FAILURES) lose() else publish()
+        if (transportFailures >= LOST_AFTER_FAILURES) {
+          lose()
+        } else {
+          publish()
+          // One lost packet in the middle of handing an item over used to be the end of the music:
+          // the renderer had half of it and nothing asked again. The poll does.
+          if (loadOwed && pollJob == null) startPolling()
+        }
       }
       // Sonos quirk 4: this speaker is grouped and is following another. `SetAVTransportURI` on it
       // is *accepted* and plays nothing, so the message is worth more than the error code.
@@ -598,6 +1018,7 @@ class CastSession(
   }
 
   private fun stopPolling() {
+    loadOwed = false
     pollJob?.cancel()
     pollJob = null
   }
@@ -618,6 +1039,7 @@ class CastSession(
       durationMs = durationMs,
       volumePercent = volumePercent,
       canSeek = canSeek,
+      repeat = repeat,
       failure = failure,
     )
     onPlaybackChanged()
@@ -627,6 +1049,8 @@ class CastSession(
     failure != null -> CastPlaybackState.IDLE
     queue.isEmpty() -> CastPlaybackState.IDLE
     ended -> CastPlaybackState.ENDED
+    // Asked to play and not heard yet: the renderer is opening it, whatever it calls that.
+    playWhenReady && !heard && transport == TransportState.STOPPED -> CastPlaybackState.BUFFERING
     else -> when (transport) {
       // STOPPED with a queue is "loaded, not playing", which is what a renderer reports between
       // `SetAVTransportURI` and `Play`. It is READY, not IDLE: the item is there and playable.
@@ -655,11 +1079,34 @@ class CastSession(
     /**
      * How close to the declared duration counts as "the track finished".
      *
-     * A renderer stops when the decoder runs out, which is up to a frame or two short of the
-     * declared length, and `RelTime` is reported to the second. 1.5 s covers both without being
-     * long enough for a deliberate stop near the end of a track to read as one.
+     * The clock is up to a poll old when the renderer stops, `RelTime` is reported to the second,
+     * and a library's length for a VBR file is an estimate -- so this is seconds, not a frame. A
+     * tenth of the track at most, so that a stop by hand in a short one is not read as its end.
      */
-    const val END_OF_TRACK_TOLERANCE_MS: Long = 1_500L
+    internal fun endToleranceMs(durationMs: Long): Long =
+      (durationMs / 10).coerceIn(MIN_END_TOLERANCE_MS, MAX_END_TOLERANCE_MS)
+
+    private const val MIN_END_TOLERANCE_MS = 1_500L
+    private const val MAX_END_TOLERANCE_MS = 5_000L
+
+    private const val PLAY_ATTEMPTS = 4
+    private const val PLAY_RETRY_MS = 300L
+
+    /** `701` and `705`: "not from the state I am in". */
+    private val BUSY = setOf(UpnpError.TRANSITION_NOT_AVAILABLE, UpnpError.TRANSPORT_IS_LOCKED)
+
+    /** How far short of a start position still counts as having honoured it. */
+    private const val SEEK_TOLERANCE_MS = 2_000L
+
+    private const val FOLLOW_AFTER_POLLS = 2
+
+    /** Three times, a few polls apart, and then no more. */
+    private val NUDGE_AT_POLLS = setOf(3, 6, 9)
+
+    /** Twenty silent seconds. A renderer that is still loading says `TRANSITIONING`, not `STOPPED`. */
+    private const val GIVE_UP_AFTER_POLLS = 20
+
+    private const val MAX_SKIPPED_IN_A_ROW = 3
 
     /** What is reported before a device with `RenderingControl` has been asked. */
     const val DEFAULT_VOLUME_PERCENT: Int = 30

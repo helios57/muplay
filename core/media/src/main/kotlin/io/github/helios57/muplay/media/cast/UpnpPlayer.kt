@@ -11,15 +11,24 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import io.github.helios57.muplay.cast.session.CastFailure
 import io.github.helios57.muplay.cast.session.CastFailureKind
 import io.github.helios57.muplay.cast.session.CastPlayback
 import io.github.helios57.muplay.cast.session.CastPlaybackState
+import io.github.helios57.muplay.cast.session.CastRepeat
 import io.github.helios57.muplay.cast.session.CastSession
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+/** An item that was not in the queue before an edit. See `CastSession.editQueue`. */
+private const val ADDED = -1
+
+/** One press of a volume key, of 100: the 25 steps a phone's own music stream has. */
+private const val VOLUME_KEY_STEP = 4
 
 /**
  * **A UPnP renderer, seen by Media3 as an ordinary `Player`.**
@@ -105,8 +114,11 @@ class UpnpPlayer(
    */
   private var items: List<MediaItem> = emptyList()
 
-  /** The speaker's name, for the picker and for anything that reports where audio is going. */
-  val deviceName: String get() = session.deviceName
+  /** The newest command, which the next one waits for. Looper-confined, like [items]. */
+  private var lastCommand: Job? = null
+
+  /** What un-muting goes back to. UPnP's own `SetMute` is optional; a volume of zero is not. */
+  private var volumeBeforeMute: Int? = null
 
   /** The session's own view, for a caller that needs the failure or the last known position. */
   val playback: CastPlayback get() = session.playback
@@ -154,6 +166,8 @@ class UpnpPlayer(
       .setPlaybackParameters(PlaybackParameters.DEFAULT)
       .setDeviceInfo(remoteDevice)
       .setDeviceVolume(snapshot.volumePercent)
+      .setIsDeviceMuted(snapshot.volumePercent == 0)
+      .setRepeatMode(repeatMode(snapshot.repeat))
     if (playlist.isNotEmpty()) {
       builder.setCurrentMediaItemIndex(snapshot.currentIndex.coerceIn(0, playlist.size - 1))
       // `PositionSupplier`, not a fixed number, and it reads the session **again** on every call:
@@ -192,11 +206,11 @@ class UpnpPlayer(
   ): ListenableFuture<*> {
     // Set on the looper, before anything is launched: `getState()` can run at any time from here on
     // and a playlist that lagged the session's queue would report the wrong current item.
-    items = mediaItems.toList()
+    items = castable(mediaItems)
     // `C.INDEX_UNSET` / `C.TIME_UNSET` are what Media3 passes for "the default position", which is
     // the start. `MuPlayer` always names both, so these arms are for the overloads that do not --
     // `setMediaItems(items, resetPosition)` and everything a `MediaController` can send.
-    val index = if (startIndex == C.INDEX_UNSET) 0 else startIndex
+    val index = if (startIndex == C.INDEX_UNSET) 0 else castable(mediaItems.take(startIndex)).size
     val position = if (startPositionMs == C.TIME_UNSET) 0L else startPositionMs
     // The extraction moved **inside** the command, because resolving each item's cover URL reads
     // the credential store and this method runs on the player's application thread. `items` is
@@ -214,6 +228,58 @@ class UpnpPlayer(
   }
 
   /**
+   * Add to queue, play next, remove, reorder, and the clearing a sign-out does.
+   *
+   * Every one of these has to be here: `COMMAND_CHANGE_MEDIA_ITEMS` is advertised, and what
+   * `SimpleBasePlayer` does with an advertised command nobody handles is throw on the looper, which
+   * is the app closing.
+   */
+  override fun handleAddMediaItems(
+    index: Int,
+    mediaItems: MutableList<MediaItem>,
+  ): ListenableFuture<*> = editQueue { addAll(index, castable(mediaItems).map(::Queued)) }
+
+  override fun handleMoveMediaItems(
+    fromIndex: Int,
+    toIndex: Int,
+    newIndex: Int,
+  ): ListenableFuture<*> = editQueue { Util.moveItems(this, fromIndex, toIndex, newIndex) }
+
+  override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> =
+    editQueue { subList(fromIndex, toIndex).clear() }
+
+  /**
+   * One edit rather than the inherited add-then-remove, which would skip to the next track and back
+   * when the item replaced is the one playing. The same track with new details stays put.
+   */
+  override fun handleReplaceMediaItems(
+    fromIndex: Int,
+    toIndex: Int,
+    mediaItems: MutableList<MediaItem>,
+  ): ListenableFuture<*> = editQueue {
+    val replaced = subList(fromIndex, toIndex)
+    val replacements = castable(mediaItems).mapIndexed { offset, item ->
+      val before = replaced.getOrNull(offset)
+      Queued(item, if (before?.item?.mediaId == item.mediaId) before.cameFrom else ADDED)
+    }
+    replaced.clear()
+    addAll(fromIndex, replacements)
+  }
+
+  private class Queued(val item: MediaItem, val cameFrom: Int = ADDED)
+
+  private fun editQueue(change: MutableList<Queued>.() -> Unit): ListenableFuture<*> {
+    val edited = items.mapIndexed { index, item -> Queued(item, index) }.toMutableList().apply(change)
+    items = edited.map { it.item }
+    val queue = items
+    return command { session.editQueue(CastSources.of(queue, artworkUrl), edited.map { it.cameFrom }) }
+  }
+
+  /** What [CastSources] can read. The two lists must agree, or every index after a gap is wrong. */
+  private fun castable(mediaItems: List<MediaItem>): List<MediaItem> =
+    mediaItems.filter { it.localConfiguration != null }
+
+  /**
    * Nothing to do: `setQueue` is this session's `prepare()`.
    *
    * It already issued `SetAVTransportURI` and, if the queue was set while playing, `Play`. A second
@@ -224,9 +290,23 @@ class UpnpPlayer(
   override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> =
     command { session.setPlayWhenReady(playWhenReady) }
 
+  override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> = command {
+    session.setRepeat(
+      when (repeatMode) {
+        REPEAT_MODE_ALL -> CastRepeat.ALL
+        REPEAT_MODE_ONE -> CastRepeat.ONE
+        else -> CastRepeat.OFF
+      },
+    )
+  }
+
   override fun handleStop(): ListenableFuture<*> = command { session.stop() }
 
-  override fun handleRelease(): ListenableFuture<*> = command { session.release() }
+  // `leave` at once and not in the queue: it is what makes the command in front of this one give up.
+  override fun handleRelease(): ListenableFuture<*> {
+    session.leave()
+    return command { session.release() }
+  }
 
   override fun handleSeek(
     mediaItemIndex: Int,
@@ -240,6 +320,28 @@ class UpnpPlayer(
   override fun handleSetDeviceVolume(deviceVolume: Int, flags: Int): ListenableFuture<*> =
     command { session.setVolumePercent(deviceVolume) }
 
+  // The phone's volume keys arrive as these two and not as a number.
+  override fun handleIncreaseDeviceVolume(flags: Int): ListenableFuture<*> =
+    command { session.setVolumePercent(session.playback.volumePercent + VOLUME_KEY_STEP) }
+
+  override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> =
+    command { session.setVolumePercent(session.playback.volumePercent - VOLUME_KEY_STEP) }
+
+  override fun handleSetDeviceMuted(muted: Boolean, flags: Int): ListenableFuture<*> = command {
+    val now = session.playback.volumePercent
+    if (muted && now > 0) {
+      volumeBeforeMute = now
+      session.setVolumePercent(0)
+    } else if (!muted && now == 0) {
+      session.setVolumePercent(volumeBeforeMute ?: VOLUME_KEY_STEP)
+    }
+  }
+
+  /** Suspends until every command given so far, a [release] included, has reached the speaker. */
+  suspend fun awaitCommands() {
+    lastCommand?.join()
+  }
+
   /**
    * Runs one session command off the looper and reports when it is done.
    *
@@ -252,11 +354,16 @@ class UpnpPlayer(
    * operation can fail into a reported [CastFailure], which reaches Media3 as a `playerError`
    * through [getState]; failing the future as well would raise the same event twice, once as a
    * state and once as an exception with no context.
+   *
+   * **In the order they were given.** [scope] is a thread pool: two launches race, and an edit names
+   * positions in the queue the command before it left.
    */
   private fun command(block: suspend () -> Unit): ListenableFuture<*> {
     val future = SettableFuture.create<Unit>()
-    scope.launch {
+    val previous = lastCommand
+    lastCommand = scope.launch {
       try {
+        previous?.join()
         block()
       } finally {
         future.set(Unit)
@@ -279,11 +386,17 @@ class UpnpPlayer(
     CastPlaybackState.ENDED -> STATE_ENDED
   }
 
+  private fun repeatMode(repeat: CastRepeat): Int = when (repeat) {
+    CastRepeat.OFF -> REPEAT_MODE_OFF
+    CastRepeat.ALL -> REPEAT_MODE_ALL
+    CastRepeat.ONE -> REPEAT_MODE_ONE
+  }
+
   /**
    * What this player can be asked to do.
    *
-   * Two of these are decisions rather than a list. `COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM` is present
-   * only when the device's own SCPD declares a time seek mode, so a renderer that cannot seek shows
+   * Two of these are decisions rather than a list. `COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM`, and with it
+   * the notification's rewind and fast-forward, is present only when the device's own SCPD declares a time seek mode, so a renderer that cannot seek shows
    * no seek bar rather than one that answers 710. `COMMAND_SET_SPEED_AND_PITCH` is absent always --
    * see this class's own note.
    */
@@ -294,6 +407,7 @@ class UpnpPlayer(
         COMMAND_PREPARE,
         COMMAND_STOP,
         COMMAND_SET_MEDIA_ITEM,
+        COMMAND_SET_REPEAT_MODE,
         COMMAND_CHANGE_MEDIA_ITEMS,
         COMMAND_GET_TIMELINE,
         COMMAND_GET_CURRENT_MEDIA_ITEM,
@@ -309,6 +423,8 @@ class UpnpPlayer(
         COMMAND_RELEASE,
       )
       .addIf(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, snapshot.canSeek)
+      .addIf(COMMAND_SEEK_BACK, snapshot.canSeek)
+      .addIf(COMMAND_SEEK_FORWARD, snapshot.canSeek)
       .build()
 
   private fun durationUs(item: MediaItem): Long {

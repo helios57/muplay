@@ -7,6 +7,7 @@ import io.github.helios57.muplay.database.BrowseRepository
 import io.github.helios57.muplay.database.BrowseTreeRepository
 import io.github.helios57.muplay.database.LibraryRepository
 import io.github.helios57.muplay.database.MuPlayDatabase
+import io.github.helios57.muplay.database.PlaylistRepository
 import io.github.helios57.muplay.database.ShuffleRepository
 import io.github.helios57.muplay.database.entity.AlbumEntity
 import io.github.helios57.muplay.database.entity.ArtistEntity
@@ -16,6 +17,7 @@ import io.github.helios57.muplay.database.entity.SongEntity
 import io.github.helios57.muplay.media.AudiobookSnapshot
 import io.github.helios57.muplay.media.QueueRepository
 import io.github.helios57.muplay.media.QueueStore
+import io.github.helios57.muplay.media.TranscodeSeekSupport
 import io.github.helios57.muplay.media.ResumptionQueue
 import io.github.helios57.muplay.media.fixedSubsonicSourceProvider
 import io.github.helios57.muplay.model.Album
@@ -63,6 +65,7 @@ class BrowseGraph private constructor(
   val browseRepository: BrowseRepository,
   val treeRepository: BrowseTreeRepository,
   val queueRepository: QueueRepository,
+  val playlistRepository: PlaylistRepository,
   /**
    * The **one** `AudiobookRepository` in this graph, shared by the browse tree and by the
    * resumption path, exactly as Hilt shares the `@Singleton`.
@@ -74,21 +77,41 @@ class BrowseGraph private constructor(
   val audiobookRepository: AudiobookRepository,
   /** Records every cover-art resolution the tree asked for -- see `artworkIsResolvedPerPage`. */
   val artSource: RecordingArtSource,
-) {
-
   /**
    * The snapshot the resume policy reads, over **this** graph's database.
    *
    * Not started: `AudiobookSnapshotTest`'s coldest case is a snapshot nobody started, and a graph
-   * that started one for every caller would make that case unreachable. Call `start` or `refresh`.
+   * that started one for every caller would make that case unreachable. Call `start` or `refresh`,
+   * or build a queue with a book in it, which refreshes it as the app does.
    */
-  val audiobookSnapshot: AudiobookSnapshot =
-    AudiobookSnapshot(audiobookRepository, database.mediaProgressDao(), database.bookSettingsDao())
+  val audiobookSnapshot: AudiobookSnapshot,
+) {
 
   val resumptionQueue: ResumptionQueue = ResumptionQueue(audiobookRepository)
 
   /** Next to the credentials file, and deleted with it: no saved queue unless a test writes one. */
   val queueStore: QueueStore = QueueStore(File(storeFile.parentFile, "${storeFile.name}.queue.json"))
+
+  /** Puts playlists of [mediaIds] on the server, in that order, and reads them onto the phone. */
+  fun havePlaylists(vararg lists: Pair<String, List<String>>) = runBlocking {
+    artSource.playlists.clear()
+    lists.mapTo(artSource.playlists) { (name, mediaIds) ->
+      val songs = mediaIds.map { checkNotNull(browseRepository.song(it)) { "no song $it" } }
+      PlaylistWithSongs(
+        Playlist(
+          id = "pl-${name.lowercase().substringBefore(' ')}",
+          name = name,
+          songCount = songs.size,
+          durationSeconds = songs.sumOf { it.durationSeconds },
+          owner = null,
+          coverArtId = "cov-$name",
+          changed = "1",
+        ),
+        songs,
+      )
+    }
+    playlistRepository.refresh()
+  }
 
   /** Closes the database and deletes the credential store's backing file. */
   fun close() {
@@ -177,8 +200,15 @@ class BrowseGraph private constructor(
         database.bookSettingsDao(),
         Clock.systemUTC(),
       )
+      val playlistRepository = PlaylistRepository(database.playlistDao(), provider)
+      val audiobookSnapshot = AudiobookSnapshot(
+        audiobookRepository,
+        database.mediaProgressDao(),
+        database.bookSettingsDao(),
+      )
       return BrowseGraph(
         database = database,
+        playlistRepository = playlistRepository,
         storeFile = storeFile,
         libraryRepository = libraryRepository,
         browseRepository = BrowseRepository(database.browseDao(), provider),
@@ -187,13 +217,20 @@ class BrowseGraph private constructor(
           BrowseRepository(database.browseDao(), provider),
           audiobookRepository,
           ShuffleRepository(database.browseDao(), provider),
+          playlistRepository,
         ),
         // The **real** `QueueRepository`, over the same fake source: Plan 5 Task 5 makes the
         // browse callback build playable items, and a hand-written stand-in here would prove the
         // callback calls something rather than that a tapped row becomes the queue the app plays.
-        queueRepository = QueueRepository(provider, libraryRepository),
+        queueRepository = QueueRepository(
+          provider,
+          libraryRepository,
+          audiobookSnapshot,
+          TranscodeSeekSupport.None,
+        ),
         audiobookRepository = audiobookRepository,
         artSource = artSource,
+        audiobookSnapshot = audiobookSnapshot,
       )
     }
 
@@ -473,9 +510,12 @@ class RecordingArtSource : SubsonicSource {
   ) = error("updatePlaylist is not used by the browse suite")
 
   override suspend fun capabilities(): ServerCapabilities = error("not used by the browse suite")
-  override suspend fun getPlaylists(): List<Playlist> = error("not used by the browse suite")
+  /** What the server has, for [BrowseGraph.playlistRepository]'s `refresh`. */
+  val playlists: MutableList<PlaylistWithSongs> = mutableListOf()
+
+  override suspend fun getPlaylists(): List<Playlist> = playlists.map { it.playlist }
   override suspend fun getPlaylist(playlistId: String, musicFolderId: Int): PlaylistWithSongs =
-    error("not used by the browse suite")
+    playlists.first { it.playlist.id == playlistId }
 
   override suspend fun ping(): ServerInfo = error("not used by the browse suite")
   override suspend fun getMusicFolders(): List<MusicLibrary> = error("not used by the browse suite")

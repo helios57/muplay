@@ -158,11 +158,17 @@ AUTH = "core/network/src/main/kotlin/io/github/helios57/muplay/network/SubsonicA
 TYPE = "core/model/src/main/kotlin/io/github/helios57/muplay/model/AlbumListType.kt"
 MODEL = "core/network/src/main/kotlin/io/github/helios57/muplay/network/model/SubsonicResponse.kt"
 MIRROR = "core/database/src/main/kotlin/io/github/helios57/muplay/database/MirrorMapper.kt"
+SEARCH_TEXT = "core/database/src/main/kotlin/io/github/helios57/muplay/database/SearchText.kt"
+SONG_ENTITY = "core/database/src/main/kotlin/io/github/helios57/muplay/database/entity/SongEntity.kt"
+PLAYLIST_MAPPER = "core/database/src/main/kotlin/io/github/helios57/muplay/database/PlaylistMapper.kt"
 SETUP_VM = "feature/setup/src/main/kotlin/io/github/helios57/muplay/setup/SetupViewModel.kt"
 SYNC_DECISION = "core/database/src/main/kotlin/io/github/helios57/muplay/database/SyncDecision.kt"
 LIBRARY_VM = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/LibraryViewModel.kt"
 ALBUM_VM = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/AlbumViewModel.kt"
 LIBRARY_STATE = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/LibraryUiState.kt"
+LIBRARY_NOTICE = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/LibraryNotice.kt"
+PLAYLISTS_CONTENT = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/PlaylistsContent.kt"
+PLAYLIST_VMS = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/PlaylistViewModels.kt"
 STREAM_FORMAT = "core/model/src/main/kotlin/io/github/helios57/muplay/model/StreamFormat.kt"
 RETRY_POLICY = "core/media/src/main/kotlin/io/github/helios57/muplay/media/StreamRetryPolicy.kt"
 MEDIA_MODULE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/di/MediaModule.kt"
@@ -283,6 +289,10 @@ ROUTE_ROUTER = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/route/C
 SESSION_SESSION = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/session/CastSession.kt"
 SESSION_PLAYBACK = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/session/CastPlayback.kt"
 SESSION_SOURCE = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/session/CastSource.kt"
+QUEUE_STORE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/QueueStore.kt"
+SAVED_QUEUE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/SavedQueue.kt"
+COVER_FILES = "core/media/src/main/kotlin/io/github/helios57/muplay/media/CoverFiles.kt"
+MINI_PLAYER = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/MiniPlayer.kt"
 HANDOVER_POLICY = "core/media/src/main/kotlin/io/github/helios57/muplay/media/cast/OneShotResumePolicy.kt"
 SERVED_MEDIA = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/didl/ServedMedia.kt"
 # The one probe below that mutates TEST source, named here rather than quietly reached through
@@ -342,8 +352,8 @@ PROBES = [
      'mapOf("id" to albumId)', 'mapOf("id" to "abc123")',
      "getAlbum sends whichever album id it is given and must not send a scope", 1),
     ("wire/search3-musicFolderId", CLIENT,
-     '"musicFolderId" to musicFolderId.toString(),\n          "artistCount"',
-     '"musicFolderId" to "1",\n          "artistCount"',
+     '"musicFolderId" to musicFolderId.toString(),\n          "artistCount" to artistCount',
+     '"musicFolderId" to "1",\n          "artistCount" to artistCount',
      "search3 maps artists, albums and songs and stamps all three", 1),
     ("wire/search3-query", CLIENT,
      '"query" to query,', '"query" to "tra ck",',
@@ -472,21 +482,20 @@ PROBES = [
      "absent optional fields default rather than degrading a null into an empty string", 1),
 
     # ---- N-2/N-6/N-9, fix round 1: MirrorMapper -- every forward/reverse field observed at
-    # exactly one fixture, and searchPattern's own trim/escape logic. All twelve field mutations
-    # here are the review's own C/D/E/I/J/K/L/M (forward) and REV-1/2/3/4 (reverse); the two
-    # searchPattern mutations are N-7 (trim) and the %/_ escape chain N-9 moved onto the JVM tier.
+    # exactly one fixture. All twelve field mutations here are the review's own C/D/E/I/J/K/L/M
+    # (forward) and REV-1/2/3/4 (reverse).
     ("mapper/song-discNumber-fwd", MIRROR,
      "    discNumber = song.discNumber,", "    discNumber = null,",
      "a second song, every field disjoint from the first, still round-trips", 1),
     ("mapper/song-discNumber-rev", MIRROR,
      "    discNumber = entity.discNumber,", "    discNumber = null,",
-     "a second song, every field disjoint from the first, still round-trips", 1),
+     "a second song, every field disjoint from the first, still round-trips", 2),
     ("mapper/song-trackNumber-fwd", MIRROR,
      "    trackNumber = song.trackNumber,", "    trackNumber = 1,",
      "a second song, every field disjoint from the first, still round-trips", 1),
     ("mapper/album-name-fwd", MIRROR,
      "    name = album.name,", '    name = "Test Album",',
-     "a second album, every field disjoint from the first, still round-trips", 1),
+     "a second album, every field disjoint from the first, still round-trips", 2),
     ("mapper/song-suffix-fwd", MIRROR,
      "    suffix = song.suffix,", '    suffix = "mp3",',
      "a second song, every field disjoint from the first, still round-trips", 1),
@@ -513,17 +522,44 @@ PROBES = [
      "    songCount = entity.songCount,\n    durationSeconds = entity.durationSeconds,\n  )",
      "    songCount = entity.songCount,\n    durationSeconds = 15,\n  )",
      "a second album, every field disjoint from the first, still round-trips", 1),
-    ("mapper/searchPattern-trim", MIRROR,
-     "    val trimmed = query.trim()", "    val trimmed = query",
-     # 2, not 1: an all-whitespace query is no longer trimmed to empty, so the blank-query test
-     # ("   " -> null) fails alongside the dedicated trim test -- measured, not assumed.
-     "searchPattern trims surrounding whitespace before building the pattern", 2),
-    ("mapper/searchPattern-escape", MIRROR,
-     r'    return "%" + trimmed.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"',
-     r'    return "%" + trimmed + "%"',
-     # 2, not 1: removing the whole escape chain also breaks the backslash-ordering test (a
-     # literal backslash no longer gets doubled first) -- measured, not assumed.
-     "searchPattern escapes the caller's own percent and underscore", 2),
+
+    # ---- Searching titles: how text is made comparable, on its way in and on its way out ---------
+    # `SearchText` took over from `MirrorMapper.searchPattern`, whose two probes stood here. SQLite
+    # folds ASCII and nothing else, so everything a listener notices is decided in this one file.
+    # Counts measured one mutation at a time on 2026-12-22.
+    ("search/accents-kept", SEARCH_TEXT,
+     "if (Character.getType(char) != Character.NON_SPACING_MARK.toInt()) append(",
+     "append(",
+     "accents are dropped, whether they arrive as one character or two", 6),
+    ("search/case-folding-off", SEARCH_TEXT,
+     "    val lower = text.lowercase()\n", "    val lower = text\n",
+     "case is folded outside ASCII too", 10),
+    ("search/separator-is-a-word", SEARCH_TEXT,
+     "words.filter { word -> word.any(Char::isLetterOrDigit) }.ifEmpty { words }.take(MAX_TERMS)",
+     "words.take(MAX_TERMS)",
+     "a dash between artist and title is not a word the row has to contain", 1),
+    ("search/title-not-first", SONG_ENTITY,
+     "SearchText.of(title, artistName, albumName)", "SearchText.of(artistName, title, albumName)",
+     "a row is found by its own name before its artist's", 1),
+
+    # ---- The stored playlists: which of them a refresh has to read again --------------------------
+    # Every one of these is invisible on a device with one playlist and a fast server: reading too
+    # much is only slow again, and reading too little shows last week's playlist for good.
+    ("playlists/unstamped-is-unchanged", PLAYLIST_MAPPER,
+     "listed.filter { it.changed == null || stampOf[it.id] != it.changed }",
+     "listed.filter { stampOf[it.id] != it.changed }",
+     "a server that stamps nothing has every playlist read every time", 1),
+    ("playlists/everything-outdated", PLAYLIST_MAPPER,
+     "listed.filter { it.changed == null || stampOf[it.id] != it.changed }",
+     "listed",
+     "a playlist that was never read is read, and one with the same stamp is not", 1),
+    ("playlists/listed-counts-as-read", PLAYLIST_MAPPER,
+     "stored.filter { it.songsRead }.associate", "stored.associate",
+     "a playlist that is only listed so far still has to be read", 1),
+    ("playlists/songs-in-row-order", PLAYLIST_MAPPER,
+     "row.songs.sortedBy { it.entry.position }.map", "row.songs.map",
+     "songs come back in the playlist's order however the rows arrive, twice when they are in it "
+     "twice", 1),
 
     # ---- N2-3, re-review round 1: the three write-only sort keys -- no round trip can reach
     # them (the reverse mappers never read them back), so each needed its own second, disjoint
@@ -549,12 +585,12 @@ PROBES = [
     # task-8-report.md instead, the same way this header already documents for every other
     # instrumented-tier defect this project has found.
     ("setup/cancellation-rethrow", SETUP_VM,
-     "      } catch (e: CancellationException) {\n        throw e\n      } catch (e: Exception) {",
-     "      } catch (e: Exception) {",
+     "      } catch (e: CancellationException) {\n        throw e\n      } catch (e: java.net",
+     "      } catch (e: java.net",
      "a cancelled connection is never reported as a failure", 1),
     ("setup/setRole-nullguard", SETUP_VM,
-     "      serverInfo?.let { _uiState.value = tagging(it) }",
-     "      _uiState.value = tagging(serverInfo!!)",
+     "      if (_uiState.value is SetupUiState.Tagging) _uiState.value = tagging(serverInfo)",
+     "      _uiState.value = tagging(serverInfo)",
      "setting a role before any connection has succeeded stores it but touches no screen state", 1),
     ("setup/tagging-emptylist", SETUP_VM,
      "      canContinue = current.isNotEmpty() && current.none { it.role == LibraryRole.UNASSIGNED },",
@@ -565,12 +601,12 @@ PROBES = [
      "      if (current.none { it.role == LibraryRole.UNASSIGNED }) {\n        _uiState.value = SetupUiState.Ready",
      "continuing with no libraries at all does nothing", 1),
     ("setup/setRole-id-passthrough", SETUP_VM,
-     "      libraries.setRole(musicFolderId, role)\n      serverInfo?.let",
-     "      libraries.setRole(1, role)\n      serverInfo?.let",
-     "tagging every library is what unlocks continuing", 1),
+     "      libraries.setRole(musicFolderId, role)\n      if (",
+     "      libraries.setRole(1, role)\n      if (",
+     "tagging every library is what unlocks continuing", 2),
     ("setup/setRole-role-passthrough", SETUP_VM,
-     "      libraries.setRole(musicFolderId, role)\n      serverInfo?.let",
-     "      libraries.setRole(musicFolderId, LibraryRole.MUSIC)\n      serverInfo?.let",
+     "      libraries.setRole(musicFolderId, role)\n      if (",
+     "      libraries.setRole(musicFolderId, LibraryRole.MUSIC)\n      if (",
      "tagging every library is what unlocks continuing", 1),
     ("setup/connect-order", SETUP_VM,
      "        credentials.save(entered)\n        libraries.refreshFromServer()",
@@ -581,7 +617,7 @@ PROBES = [
      "the server url is trimmed before it is stored", 1),
     ("setup/tagging-serverinfo-field", SETUP_VM,
      "      serverInfo = info,\n      libraries = current,",
-     '      serverInfo = info.copy(serverVersion = "9.9.9"),\n      libraries = current,',
+     '      serverInfo = info?.copy(serverVersion = "9.9.9"),\n      libraries = current,',
      "a successful connect saves the credentials and lists the libraries for tagging", 1),
 
     # ---- Task 6: SyncDecision -- the pure watermark ruling SyncEngine.syncIfStale is built on --
@@ -616,10 +652,10 @@ PROBES = [
     ("library/albums-ignores-selection", LIBRARY_VM,
      "      libraries.firstOrNull { it.id == selected }?.id ?: libraries.firstOrNull()?.id",
      "      libraries.firstOrNull()?.id",
-     "selecting a library shows that library's own albums, not the previous selection's", 2),
+     "selecting a library shows that library's own albums, not the previous selection's", 4),
     ("library/search-libraryId-hardcoded", LIBRARY_VM,
-     "else source.search(id, newQuery, SEARCH_LIMIT).albums",
-     "else source.search(1, newQuery, SEARCH_LIMIT).albums",
+     "SearchAnswer(newQuery, source.search(id, newQuery, SEARCH_LIMIT), artist = null)",
+     "SearchAnswer(newQuery, source.search(1, newQuery, SEARCH_LIMIT), artist = null)",
      # 1 -> 2 in review round 1: `a library switch drops the previous library's search results...`
      # asserts the second search's own (libraryId, query, limit) triple too.
      "searching forwards the exact query and the currently selected library, not a stale or "
@@ -632,12 +668,13 @@ PROBES = [
      "(uiState.value as? LibraryUiState.Content)?.selectedLibraryId\n      ?: source.allIds().firstOrNull()",
      "(uiState.value as? LibraryUiState.Content)?.selectedLibraryId",
      "actions fall back to the mirror's own known library ids when no library is selected yet", 1),
-    ("library/scan-message-reverts-to-unkept-promise", LIBRARY_VM,
+    # 1 -> 2 when the sentence moved to `LibraryNotice.kt` and `LibraryNoticeTest` with it.
+    ("library/scan-message-reverts-to-unkept-promise", LIBRARY_NOTICE,
      '"The server is still scanning, so some albums may be missing. Tap $REFRESH_LABEL when it '
      'has finished."',
      '"Your library will update shortly."',
      "a scan in progress names the Refresh control by the screen's own label, not a promise "
-     "nothing keeps", 1),
+     "nothing keeps", 2),
     # AlbumViewModel was rewritten mid-task (see task-9-report.md): a real-device run found
     # savedStateHandle["albumId"] null under Navigation 3, so `load(albumId)` replaced the
     # SavedStateHandle/checkNotNull design these two probes originally targeted. Re-measured
@@ -671,22 +708,81 @@ PROBES = [
     # instead -- the same way task-8-report.md carries SetupViewModel's two device-only mutants.
     ("library/libraries-not-forwarded", LIBRARY_STATE,
      "    libraries = libraries,", "    libraries = emptyList(),",
-     "the library selector carries every library, exactly, in the order the mirror gave them", 2),
+     "the library selector carries every library, exactly, in the order the mirror gave them", 5),
     ("library/libraries-reordered", LIBRARY_STATE,
      "    libraries = libraries,", "    libraries = libraries.reversed(),",
      "the library selector carries every library, exactly, in the order the mirror gave them", 2),
     ("library/shuffled-order-reversed", LIBRARY_STATE,
      "    shuffled = shuffle?.songs.orEmpty(),", "    shuffled = shuffle?.songs.orEmpty().reversed(),",
-     "shuffle order is the order the shuffle produced, not resorted", 4),
+     "shuffle order is the order the shuffle produced, not resorted", 5),
     ("library/search-results-resorted", LIBRARY_STATE,
-     "    albums = if (searching) searchAlbums else albums,",
-     "    albums = if (searching) searchAlbums.sortedBy { it.name } else albums,",
+     "    opened == null -> answer.results.albums\n",
+     "    opened == null -> answer.results.albums.sortedBy { it.name }\n",
      "search result order is preserved, not resorted", 2),
     ("library/selectLibrary-keeps-stale-search", LIBRARY_VM,
-     '    query.value = ""\n    searchAlbums.value = emptyList()\n  }',
-     '    query.value = ""\n  }',
+     "    if (newQuery.isBlank()) {\n      answer.value = null\n      return",
+     "    if (newQuery.isBlank()) {\n      return",
      "a library switch drops the previous library's search results before the new search "
-     "returns", 1),
+     "returns", 2),
+    # "We can't search titles": the songs were found and thrown away. And each key press started a
+    # search of its own, so the slow answer to an old query could replace the one to the new.
+    ("library/found-songs-dropped", LIBRARY_STATE,
+     "if (artist == null) FoundRows(results.songs, results.artists, null)",
+     "if (artist == null) FoundRows(emptyList(), results.artists, null)",
+     "a title that was found is on the screen and plays from the row that was tapped", 6),
+    ("library/older-search-not-cancelled", LIBRARY_VM,
+     "    query.value = newQuery\n    searching?.cancel()\n",
+     "    query.value = newQuery\n",
+     "a slow answer to an older query cannot replace the answer to a newer one", 3),
+    ("library/search-not-debounced", LIBRARY_VM,
+     "      delay(SEARCH_DEBOUNCE_MILLIS)\n", "",
+     "typing a word searches once, for the word", 2),
+    ("library/late-artist-over-a-newer-search", LIBRARY_VM,
+     "      answer.compareAndSet(from, from.copy(artist = ArtistAlbums(artist, albums)))",
+     "      answer.value = from.copy(artist = ArtistAlbums(artist, albums))",
+     "an artist whose albums arrive after a newer search does not replace its results", 1),
+    ("library/selection-changed-elsewhere-ignored", LIBRARY_VM,
+     "        else -> show(id)\n", "        else -> Unit\n",
+     "a library chosen on another tab clears what was found in the one before", 1),
+    ("library/search-before-the-library-forgotten", LIBRARY_VM,
+     "          shownLibrary = id\n          search(query.value)\n",
+     "          shownLibrary = id\n",
+     "what was typed before there was a library is searched for in the first one", 1),
+    ("library/search-not-repeated-after-a-sync", LIBRARY_VM,
+     "      if (state is SyncState.Synced && answer.value?.artist == null) search(query.value)\n", "",
+     "a search made while the library was still coming in is answered again once it is in", 1),
+    ("library/sync-closes-the-open-artist", LIBRARY_VM,
+     "if (state is SyncState.Synced && answer.value?.artist == null) search",
+     "if (state is SyncState.Synced) search",
+     "a sync that ends does not close the artist that was opened from the results", 1),
+    ("library/refresh-forgets-the-playlists", LIBRARY_VM,
+     "      if (state !is SyncState.Failed) runCatching { source.refreshPlaylists() }\n", "",
+     "the playlists are brought up to date after a sync, whether or not it found anything", 1),
+
+    # ---- "The playlists always take very long to load": the stored copy is what is shown --------
+    ("playlists/refreshing-hides-the-stored-list", PLAYLISTS_CONTENT,
+     "if (stored.playlists.isEmpty() && refresh != PlaylistsRefresh.Done(listed = 0)) {",
+     "if (refresh == PlaylistsRefresh.Running || stored.playlists.isEmpty() && "
+     "refresh != PlaylistsRefresh.Done(listed = 0)) {",
+     "the stored playlists are on the screen while the server has not answered", 2),
+    ("playlists/out-of-date-not-said", PLAYLISTS_CONTENT,
+     "    outOfDate = failed?.failure,\n", "    outOfDate = null,\n",
+     "the stored playlists stay when the server goes away, with the reason beside them", 3),
+    ("playlists/nothing-kept-yet-is-an-empty-playlist", PLAYLISTS_CONTENT,
+     "failed?.kept != null && failed.kept.songs.isNotEmpty() ->", "failed?.kept != null ->",
+     "a kept playlist nothing of which has arrived is not shown as an empty one", 1),
+    ("playlists/refresh-blinks", PLAYLIST_VMS,
+     "    refreshed.update { if (it is PlaylistsRefresh.Failed) it.copy(retrying = true) else it }\n",
+     "    refreshed.value = PlaylistsRefresh.Running\n",
+     "a refresh that fails again leaves the list and its notice as they are", 1),
+    ("playlists/retry-says-nothing", PLAYLIST_VMS,
+     "    refreshed.update { if (it is PlaylistsRefresh.Failed) it.copy(retrying = true) else it }\n",
+     "",
+     "trying again with nothing to show says that it is trying", 1),
+    ("playlists/cancelled-refresh-is-a-failure", PLAYLIST_VMS,
+     "} catch (e: CancellationException) {\n  throw e\n} catch (e: Exception) {",
+     "} catch (e: Exception) {",
+     "asking again drops the request before it, which does not then count as failed", 1),
     ("album/double-load-guard-deleted", ALBUM_VM,
      "    if (this.albumId.value == albumId) return\n", "",
      "loading the same album twice never fetches it a second time, and keeps what is on "
@@ -735,7 +831,7 @@ PROBES = [
      '    }\n    authParams().forEach { (name, value) -> builder.addQueryParameter(name, value) }\n'
      '    return builder.build().toString()\n  }\n',
      '    }\n    return builder.build().toString()\n  }\n',
-     "the token on this url is a real md5 of the password and the salt beside it", 4),
+     "the token on this url is a real md5 of the password and the salt beside it", 5),
 
     # ---- Plan 3 Task 1: "never Opus" is a decision, not an omission ---------------------------
     # `format=raw` means the bytes on the wire are whatever the file is, so the rule cannot be
@@ -1159,7 +1255,7 @@ PROBES = [
      # first`, `a book's completion is one of three distinct values` and `continue is capped by the
      # surface's own limit` -- every one of them a test that names a book by its encoded id, which
      # is the right way for a browse test to name one.
-     "every id encodes to its exact documented string", 11),
+     "every id encodes to its exact documented string", 12),
     ("browse/library-id-non-canonical", BROWSE_ID,
      "        KIND_LIBRARY -> canonicalInt(payload)?.let(::Library)\n        KIND_SHUFFLE -> canonicalInt(payload)?.let(::Shuffle)",
      "        KIND_LIBRARY -> payload.toIntOrNull()?.let(::Library)\n        KIND_SHUFFLE -> payload.toIntOrNull()?.let(::Shuffle)",
@@ -1259,7 +1355,7 @@ PROBES = [
     ("baseurl/service-order", INTEGRATION_SERVICE,
      '  LIDARR("Lidarr"),\n  BINDERY("Bindery"),',
      '  BINDERY("Bindery"),\n  LIDARR("Lidarr"),',
-     "the service display names are the ones a user reads", 2),
+     "the service display names are the ones a user reads", 6),
 
     # ---- Plan 3 Task 4, review round 1: what the queue's order and field assertions could not see
     # Appended here rather than folded into the Task 4 block above, so the block stays the record of
@@ -1297,27 +1393,37 @@ PROBES = [
     # The picker's whole job is to make three silent failures legible and to show a list nobody
     # can tell is wrong by looking at it. Every probe below is a value one constant would satisfy.
     ("castui/empty-network-is-searching", CAST_UI_STATE,
-     "    discovery == null -> CastUiState.Searching",
-     "    discovery?.devices.isNullOrEmpty() == true -> CastUiState.Searching",
-     "an empty network is Devices with an empty list, not Searching", 1),
+     "    discovery == null && connected == null -> CastUiState.Searching",
+     "    discovery?.devices.isNullOrEmpty() && connected == null -> CastUiState.Searching",
+     "an empty network is Devices with an empty list, not Searching", 2),
     ("castui/connected-hardcoded", CAST_UI_STATE,
-     "          isConnected = device.udn == connectedUdn,",
-     "          isConnected = false,",
-     "the connected device is marked, and only that one", 1),
+     "      isConnected = device.udn == connected?.udn,",
+     "      isConnected = false,",
+     "the connected device is marked, and only that one", 2),
+    # By name, which is all the state used to carry: a room with two speakers in it has two of them.
+    ("castui/connected-by-name", CAST_UI_STATE,
+     "      isConnected = device.udn == connected?.udn,",
+     "      isConnected = device.friendlyName == connected?.deviceName,",
+     "two speakers with one name are told apart, and only the one playing is connected", 1),
+    # The first failed cast was the last one: the failure outranks the list and nothing withdrew it.
+    ("castui/failure-never-leaves", CAST_VIEW_MODEL,
+     "    viewModelScope.launch { control.stopCasting() }\n  }\n\n  private companion",
+     "  }\n\n  private companion",
+     "trying again after a failure gets back to the list of speakers", 4),
     # The plan's own listing used an alphabetical fixture (`Aardvark, Mongoose, Zebra`), on which
     # this mutation is the identity and the test stayed green. Measured, then the fixture was
     # changed to `Zebra, Aardvark, Mongoose` before this probe was recorded -- which is the shape
     # the plan's Step 6 predicted and asked for.
     ("castui/rows-sorted-by-name", CAST_UI_STATE,
-     "      devices = discovery.devices.map { device ->",
-     "      devices = discovery.devices.sortedBy { it.friendlyName }.map { device ->",
+     "  val rows = devices.map { device ->",
+     "  val rows = devices.sortedBy { it.friendlyName }.map { device ->",
      "the order of the rows is the order discovery produced", 1),
     # "Something went wrong" for all four. The single most tempting simplification in the file,
     # and the one that reduces this whole module to a spinner with a sad face.
     ("castui/one-failure-sentence", CAST_UI_STATE,
      "      session.reason.contains(FailurePhrases.GROUPED) ->",
      "      true ->",
-     "each of the four failures gets its own sentence, and they are different sentences", 1),
+     "each of the four failures gets its own sentence, and they are different sentences", 2),
     # The security half: a classified arm that also forwards the protocol string it classified on
     # puts another module's text back on a label. `CastFailure` guarantees that text is URL-free
     # today; this probe is what notices when the picker stops depending on that guarantee holding.
@@ -1331,7 +1437,7 @@ PROBES = [
     ("castui/search-in-init", CAST_VIEW_MODEL,
      "  /** The sheet opened. Start looking. */\n  fun open() {",
      "  init { search() }\n\n  /** The sheet opened. Start looking. */\n  fun open() {",
-     "a closed picker issues no search", 1),
+     "a closed picker issues no search", 2),
     ("castui/select-casts-to-the-first-device", CAST_VIEW_MODEL,
      "    val device = found.value?.devices.orEmpty().firstOrNull { it.udn == udn } ?: return",
      "    val device = found.value?.devices.orEmpty().firstOrNull() ?: return",
@@ -1392,7 +1498,7 @@ PROBES = [
      # HIGH 2, second half. A chunked response read flat comes back with its chunk sizes inside
      # the body, which Task 3 reports as an XML parse failure -- at the wrong layer, blaming the
      # renderer for MuPlay's bug.
-     "a chunked response is decoded, not returned with its chunk sizes inside the body", 5),
+     "a chunked response is decoded, not returned with its chunk sizes inside the body", 6),
     ("cast/content-length-overflow", CAST_WIRE,
      "    if (contentLength > maxBytes) {\n"
      "      throw MalformedHttpException(\n"
@@ -1400,12 +1506,16 @@ PROBES = [
      "          \"one body\",\n"
      "      )\n"
      "    }\n"
-     "    return input.readNBytes(contentLength.toInt())",
-     "    return input.readNBytes(contentLength.toInt())",
-     # M4. Without the cap check in front of it, `2147483648` reaches readNBytes as a negative Int
-     # (IllegalArgumentException, NOT an IOException, so a caller guarding a socket misses it) and
+     "    return readUpTo(input, contentLength.toInt())",
+     "    return readUpTo(input, contentLength.toInt())",
+     # M4. Without the cap check in front of it, `2147483648` becomes a negative array size
+     # (NegativeArraySizeException, NOT an IOException, so a caller guarding a socket misses it) and
      # `4294967296` narrows to exactly 0 and returns a silently empty body.
      "a content length that does not fit an Int is refused, not narrowed into a wrong body", 2),
+    ("cast/embedded-renderer-not-recognised", DISCOVERY_DIR,
+     "udns: Set<String>) {\n    fun isAnyOf(announced: List<String>): Boolean = announced.any { it in udns }",
+     "udns: Set<String>) {\n    fun isAnyOf(announced: List<String>): Boolean = announced.any { it == device.udn }",
+     "a renderer announced under its own udn inside another device is found", 1),
     ("cast/no-inbound-guard", CAST_NET,
      "    val socket = server.accept()\n"
      "    if (isLocalPeer(socket)) return socket\n"
@@ -1538,7 +1648,7 @@ PROBES = [
      'val udn: String get() = usn.substringBefore("::")', 'val udn: String get() = usn',
      # A device answers once per matching search target, so one Sonos answers twice with two USNs
      # and one LOCATION. Without the split it is two picker entries called "Kuche".
-     "the udn is the uuid half of the usn, which is what deduplicates a device", 5),
+     "the udn is the uuid half of the usn, which is what deduplicates a device", 20),
     ("discovery/announcement-not-address-checked", DISCOVERY_SSDP,
      "    if (!LocalNetworkOnly.isLocal(address)) return null\n", "",
      # SSDP has no authentication of any kind: anything that can send a UDP datagram chooses what
@@ -1562,7 +1672,7 @@ PROBES = [
      # is nested inside its deviceList beside a MediaServer. A parser that reads
      # root/device/serviceList and stops decides a Sonos is not a renderer, and the headline user
      # requirement is silently absent.
-     "a cast device is built from the sonos root and knows it is a sonos", 10),
+     "a cast device is built from the sonos root and knows it is a sonos", 158),
     ("discovery/anything-is-castable", DISCOVERY_DEVICE,
      "        }\n        ?: return null\n",
      '        }\n        ?: (root to UpnpService("", "", descriptionUrl, null))\n',
@@ -1570,15 +1680,31 @@ PROBES = [
      # and none of them can be cast to. Letting one through fails at SetAVTransportURI with UPnP
      # error 401, long after the user chose it.
      "a device with no AVTransport anywhere is not a cast device", 12),
+    # The speakers in the house are nearly always speakers this app has met, and they answer a direct
+    # fetch at once. Waiting for the listen window hides them for three seconds, every time.
+    ("discovery/known-speakers-wait-for-the-window", DISCOVERY_DIR,
+     "if (it.isNotEmpty()) send(", "if (it.isEmpty()) send(",
+     "a speaker met before is listed at once, and not when the listen window closes", 2),
     ("discovery/unsorted-picker", DISCOVERY_DIR,
-     "val devices = (found + recovered).sortedWith(BY_NAME_THEN_UDN)",
-     "val devices = (found + recovered)",
-     # Arrival order is a property of the network, not of the app. A picker whose entries move
-     # between openings is one nobody can build a habit with -- and the four-device test passes by
-     # luck whenever the fake answers in name order, which is why the rename test exists.
+     "devices.values.sortedWith(BY_NAME_THEN_UDN)",
+     "devices.values.sortedBy { it.udn }",
+     # An order no reader can see a reason for. It was `toList()`, the order of arrival: a picker
+     # whose entries move between openings is one nobody can build a habit with. Since a speaker is
+     # listed the moment it answers, arrival is a race, and how many of the other tests lose it is
+     # not a number. The rename test decides who arrives first and is red against that one always.
      "the order is by name and not by arrival, proved by renaming one device", 2),
-    ("discovery/no-dedup", DISCOVERY_DIR, "      .distinctBy { it.udn }\n", "",
-     "four devices on the network become two picker entries, in name order", 1),
+    ("discovery/one-address-per-speaker", DISCOVERY_DIR,
+     "      .groupBy({ it.location }, { it.udn })\n",
+     "      .distinctBy { it.udn }\n      .groupBy({ it.location }, { it.udn })\n",
+     # A NAS announces an address per network it is in. Asking only the first loses the speaker
+     # whenever that one is not the phone's network.
+     "a speaker announced at two addresses is found at the one that answers", 1),
+    ("discovery/last-address-wins", DISCOVERY_DIR,
+     "themselves.asReversed().associate {", "themselves.associate {",
+     "a speaker that answers at both of its addresses is listed once, at the first", 1),
+    ("discovery/a-dead-address-holds-up-the-list", DISCOVERY_DIR,
+     "          if (itself) answering.update {", "          if (itself && met != null) answering.update {",
+     "a new speaker is listed while another's address is still being tried", 1),
     ("discovery/forget-the-missing", DISCOVERY_DIR,
      "remembered.remember(devices.map { it.remembered() } + stillMissing)",
      "remembered.remember(devices.map { it.remembered() })",
@@ -1684,9 +1810,15 @@ PROBES = [
     # fixtures so supplied order, name order and id order are three different orders. The probe
     # exists because the defect is invisible to coverage -- both sorts are one fully-covered line.
     ("browse/shuffle-sorted-by-name", BROWSE_TREE,
-     "    musicLibraries.sortedBy(MusicLibrary::id).map(::shuffleNode) + albums.map(::albumNode)",
-     "    musicLibraries.sortedBy(MusicLibrary::name).map(::shuffleNode) + albums.map(::albumNode)",
+     "    musicLibraries.sortedBy(MusicLibrary::id).map(::shuffleNode) +",
+     "    musicLibraries.sortedBy(MusicLibrary::name).map(::shuffleNode) +",
      "the albums node puts one shuffle per music library first, in library id order", 1),
+
+    # A folder that opens onto nothing, on every install without a playlist.
+    ("browse/playlists-folder-when-there-are-none", BROWSE_TREE,
+     "      listOfNotNull(playlistsFolder().takeIf { hasPlaylists }) +",
+     "      listOf(playlistsFolder()) +",
+     "the albums node puts one shuffle per music library first, in library id order", 3),
 
     # ALSO FOUND BY THE SWEEP. `remainingLabel` opened with `max(0L, remainingMs)`, and deleting
     # that clamp changed no output for any input at all, `Long.MIN_VALUE` included -- the first
@@ -1706,19 +1838,24 @@ PROBES = [
     # exact defect this repository has shipped before. These two probes are the two ways the order
     # gets broken: the groups reordered, and one group hoisted to the front.
     ("browse/search-books-not-first", BROWSE_TREE,
-     "    bookNodes(books) + artistChildren(albums) + artistNodes(artists) + songNodes(songs)",
-     "    artistChildren(albums) + bookNodes(books) + artistNodes(artists) + songNodes(songs)",
-     "search results are books, then albums, then artists, then tracks", 3),
+     """    bookNodes(books) + artistChildren(albums) + artistNodes(artists) + playlistNodes(playlists) +
+      songNodes(songs)""",
+     """    artistChildren(albums) + bookNodes(books) + artistNodes(artists) + playlistNodes(playlists) +
+      songNodes(songs)""",
+     "search results are books, then albums, then artists, then tracks", 4),
     ("browse/search-tracks-first", BROWSE_TREE,
-     "    bookNodes(books) + artistChildren(albums) + artistNodes(artists) + songNodes(songs)",
-     "    songNodes(songs) + bookNodes(books) + artistChildren(albums) + artistNodes(artists)",
-     "search results are books, then albums, then artists, then tracks", 2),
+     """    bookNodes(books) + artistChildren(albums) + artistNodes(artists) + playlistNodes(playlists) +
+      songNodes(songs)""",
+     """    songNodes(songs) + bookNodes(books) + artistChildren(albums) + artistNodes(artists) +
+      playlistNodes(playlists)""",
+     "search results are books, then albums, then artists, then tracks", 3),
     # A group silently dropped. `allMatch`/`contains` over the remaining rows is satisfied by this;
     # only an exact ordered list is not.
     ("browse/search-drops-the-artists", BROWSE_TREE,
-     "    bookNodes(books) + artistChildren(albums) + artistNodes(artists) + songNodes(songs)",
-     "    bookNodes(books) + artistChildren(albums) + songNodes(songs)",
-     "search results are books, then albums, then artists, then tracks", 1),
+     """    bookNodes(books) + artistChildren(albums) + artistNodes(artists) + playlistNodes(playlists) +
+      songNodes(songs)""",
+     "    bookNodes(books) + artistChildren(albums) + playlistNodes(playlists) + songNodes(songs)",
+     "search results are books, then albums, then artists, then tracks", 3),
     # NOT PROBED, and worth saying rather than leaving as a gap: "the search slot calls the albums
     # *tab* builder" cannot be probed here. `albumsNodes(emptyList(), albums)` is `artistChildren`
     # exactly -- the shuffle rows come from the libraries argument, and an empty one emits none --
@@ -1813,9 +1950,9 @@ PROBES = [
      "an unknown duration formats as a placeholder rather than a negative time", 1),
     # The play/pause button doing the opposite of what it says.
     ("player/playpause-inverted", PLAYER_VM,
-     "if (controls.isPlaying()) controls.pause() else controls.play()",
-     "if (controls.isPlaying()) controls.play() else controls.pause()",
-     "play pause pauses a playing player", 3),
+     "controls.isPlaying() -> controls.pause()\n        else -> controls.play()",
+     "controls.isPlaying() -> controls.play()\n        else -> controls.pause()",
+     "play pause pauses a playing player", 4),
     # A copy-paste swap between two one-line delegating methods: both run, both measure fully
     # covered, and the transport buttons walk the queue backwards. This project records
     # "argument passthrough on a delegating method" as its own defect class; this is its sibling.
@@ -1848,43 +1985,6 @@ PROBES = [
      "viewModelScope.launch { source.play(content.shuffled, startIndex) }",
      "viewModelScope.launch { source.play(content.shuffled, 0) }",
      "playing a shuffled row launches the shuffle result from that row", 1),
-    # `Service.onTaskRemoved` is invoked by the system and by nothing else, so the rule it applies
-    # was hoisted out of it. These two probes are why: both halves fail in opposite directions and
-    # a policy that lost either one is silently wrong on a device nobody is watching.
-    ("media/task-removal-stops-while-playing", TASK_REMOVAL,
-     "    playWhenReady != true || (mediaItemCount ?: 0) == 0",
-     "    true",
-     "music that is playing survives the user tidying their recents list", 1),
-    ("media/task-removal-keeps-an-empty-queue-alive", TASK_REMOVAL,
-     "    playWhenReady != true || (mediaItemCount ?: 0) == 0",
-     "    playWhenReady != true",
-     # 2, measured: the same mutation also reddens `no session at all is the clearest reason to
-     # stop`, because with `mediaItemCount = null` and `playWhenReady = true` the surviving half of
-     # the condition answers "keep running" for a service that has no player.
-     "an empty queue stops the service even when the player is ready to play", 2),
-    # A format the server transcodes on the fly has no `Content-Length`, so `player.duration` is
-    # `C.TIME_UNSET` for the whole track and the metadata is the only source that knows. Dropping
-    # the fallback shows every Opus track as unknown length on the lock screen, in Auto, in Wear
-    # and in the seek bar -- and moves no other assertion in this project.
-    ("media/duration-metadata-ignored", PLAYBACK_STATE,
-     "      (playerDurationMs ?: metadataDurationMs ?: 0L).coerceAtLeast(0L)",
-     "      (playerDurationMs ?: 0L).coerceAtLeast(0L)",
-     "the metadata's duration is used when the extractor had none", 1),
-    # The other direction: the metadata is what the *server* said about the file, the player is
-    # what the extractor measured of the bytes actually playing. Preferring the wrong one is a
-    # seek bar that disagrees with the audio.
-    ("media/duration-metadata-wins", PLAYBACK_STATE,
-     "      (playerDurationMs ?: metadataDurationMs ?: 0L).coerceAtLeast(0L)",
-     "      (metadataDurationMs ?: playerDurationMs ?: 0L).coerceAtLeast(0L)",
-     # 2, measured: it also reddens `an unknown duration is zero, never a negative sentinel`,
-     # whose `playerDurationMs = -1L` case exists precisely to pin which source is consulted first.
-     "the player's own duration wins, because it measured what is playing", 2),
-    # `NOTHING_PLAYING` is what four downstream tasks render before anything is loaded. A `true`
-    # here is an enabled "next" button with no queue behind it, and it moves no branch anywhere.
-    ("media/nothing-playing-has-next", PLAYBACK_STATE,
-     "      hasNext = false,\n      hasPrevious = false,",
-     "      hasNext = true,\n      hasPrevious = false,",
-     "nothing playing can step neither forward nor back", 1),
 
     # ---- Plan 6 Task 3: the SOAP layer ------------------------------------------------------
     # Counts here are LARGE for three of the seven, and that is the finding rather than noise: the
@@ -1893,7 +1993,8 @@ PROBES = [
     # and the fake's own refusal turning the request into a 401/402/714). A mutation to any of them
     # reddens all three. Measured per probe with `:core:cast:test` and listed test by test in
     # task-3-report.md; if one of these reports MISSED but its named test IS in the failing list,
-    # re-measure the count as the note on `expected failures` above describes.
+    # re-measure the count as the note on `expected failures` above describes. The cast session's
+    # tests talk to the same strict fake, so whatever it refuses reddens nearly all of them as well.
 
     # `.replace("<", "&lt;")` before `.replace("&", "&amp;")` rewrites the ampersand the first
     # replacement introduced and yields `&amp;lt;DIDL-Lite` -- and it is RIGHT for every input that
@@ -1909,20 +2010,18 @@ PROBES = [
      '    .replace("\\"", "&quot;")\n'
      '    .replace("\'", "&apos;")\n'
      '    .replace("&", "&amp;")',
-     # 22 as of Task 3's fix round, up from 5: `SoapEnvelope.render` escapes argument values now,
-     # so this ordering defect reaches every test that reads a rendered envelope or sends one to
-     # the fake -- which is the point of moving escaping to one layer, seen from the probe side.
-     "the ampersand is replaced first, so an existing entity is escaped once and not twice", 22),
+     # High since Task 3's fix round: `SoapEnvelope.render` escapes argument values now, so this
+     # ordering defect reaches every test that reads a rendered envelope or sends one to the fake --
+     # which is the point of moving escaping to one layer, seen from the probe side.
+     "the ampersand is replaced first, so an existing entity is escaped once and not twice", 129),
 
     # The quotes are part of the SOAPACTION header VALUE. Sent unquoted, some renderers accept it
     # and Sonos answers 401 -- the worst possible distribution, because it works on the developer's
-    # speaker. 25 reds: every `FakeRendererStrictnessTest` and `SoapClientTest` case that sends a
-    # well-formed request through `quoted()` now gets a 401 instead.
+    # speaker. Every test that sends a well-formed request, the session's included, gets a 401 instead.
     ("soap/soapaction-unquoted", SOAP_ENVELOPE,
      '    "\\"${SoapNames.requireServiceType(serviceType)}#${SoapNames.requireAction(action)}\\""',
      '    "${SoapNames.requireServiceType(serviceType)}#${SoapNames.requireAction(action)}"',
-     # 28, up from 25: Task 3's fix round added three tests that send a quoted SOAPACTION.
-     "the soapaction header value is quoted", 28),
+     "the soapaction header value is quoted", 140),
 
     # UPnP argument lists are ORDERED by the service description and implementations parse
     # positionally. Sorting them is the mutation because it is the plausible one: a `Map` a caller
@@ -1930,12 +2029,12 @@ PROBES = [
     ("soap/arguments-sorted", SOAP_ENVELOPE,
      "      arguments.forEach { (name, value) ->",
      "      arguments.sortedBy { it.name }.forEach { (name, value) ->",
-     # 18, up from 15, for the same reason.
-     "arguments appear in the order they were given, and reordering them changes the bytes", 18),
+     # High because the fake refuses such a request, so every session test goes red with it.
+     "arguments appear in the order they were given, and reordering them changes the bytes", 131),
 
     # A UPnP error is HTTP 500 WITH A BODY. Checking the status first turns "Sonos said 714, illegal
-    # MIME type" into "HTTP 500" and loses the only thing the caller can act on. Two reds, which is
-    # the precision this probe is for -- the ordering matters for faults and for nothing else.
+    # MIME type" into "HTTP 500" and loses the only thing the caller can act on. The reds are
+    # all about a refusal -- the ordering matters for faults and for nothing else.
     ("soap/fault-checked-after-status", SOAP_CLIENT,
      "    SoapEnvelope.parseFault(response.bodyText())?.let { throw UpnpErrorException(action, it) }\n"
      "\n"
@@ -1946,7 +2045,7 @@ PROBES = [
      "      throw SoapTransportException(action, response.code)\n"
      "    }\n"
      "    SoapEnvelope.parseFault(response.bodyText())?.let { throw UpnpErrorException(action, it) }",
-     "a refused action throws with the device's own error code", 2),
+     "a refused action throws with the device's own error code", 18),
 
     # THE SECURITY PROBE. `SOAPACTION` is built from the service type parsed out of the
     # device-description XML the renderer itself served -- attacker-controlled input, and a review
@@ -1977,8 +2076,8 @@ PROBES = [
     # Every cast test in Plan 6 is only as good as this renderer's willingness to say no. A fake
     # that accepts everything executes no rejection path, leaves the client's error handling
     # unexercised, and produces exactly the same green suite as a strict one right up until real
-    # hardware disagrees. With all seven knobs relaxed, 10 tests go red -- eight of them
-    # `FakeRendererStrictnessTest`'s own rejections and two of them `SoapClientTest`'s, which is
+    # hardware disagrees. With all the knobs relaxed, what goes red is
+    # `FakeRendererStrictnessTest`'s own rejections and some of `SoapClientTest`'s, which is
     # the proof the fake's strictness is load-bearing one layer up as well.
     ("soap/fake-accepts-everything", SOAP_FAKE,
      "  data class Strictness(\n"
@@ -2023,8 +2122,8 @@ PROBES = [
      "    val declaredSeekModes: List<String>? = null,\n"
      "    val rejectedMimeTypes: Set<String> = emptySet(),\n"
      "  )",
-     # 12, up from 10: an eighth knob (`requireWellFormedBody`) and the two tests that drive it.
-     "an unquoted soapaction is rejected with 401", 12),
+     # The eighth knob (`requireWellFormedBody`) brought two tests of its own.
+     "an unquoted soapaction is rejected with 401", 14),
 
     # ---- Plan 6 Task 3, fix round: the two HIGH findings of its security review --------------
     #
@@ -2037,9 +2136,9 @@ PROBES = [
     ("soap/argument-value-unescaped", SOAP_ENVELOPE,
      "        append(XmlText.escape(value))",
      "        append(value)",
-     # 17, MEASURED. High, and honestly so: unescaped values break every rendered envelope in the
+     # High, and honestly so: unescaped values break every rendered envelope in the
      # module at once, which is exactly the blast radius the finding described.
-     "a navidrome stream url reaches the device intact, ampersands and all", 17),
+     "a navidrome stream url reaches the device intact, ampersands and all", 125),
 
     # THE MIRROR IMAGE, re-pointed here from `didl/metadata-escaped-twice` when
     # `DidlLite.renderEscaped` was deleted. Escaping is framing and framing now happens in exactly
@@ -2049,8 +2148,8 @@ PROBES = [
     ("soap/argument-escaped-twice", SOAP_ENVELOPE,
      "        append(XmlText.escape(value))",
      "        append(XmlText.escape(XmlText.escape(value)))",
-     # 16, MEASURED, for the mirror-image reason.
-     "the metadata argument carries the document escaped exactly once", 16),
+     # As many as its mirror image above, and for the same reason: every request goes through here.
+     "the metadata argument carries the document escaped exactly once", 123),
 
     # THE SECOND HIGH FINDING, AND THE ONE THAT MADE THE FIRST INVISIBLE. `RecordedSoap.arguments`
     # parsed request bodies with `<(\w+)>(.*?)</\1>`, and a regex cannot tell well-formed XML from
@@ -2366,7 +2465,7 @@ PROBES = [
     ("didl/no-byte-range-promise", DIDL_SERVED,
      'val protocolInfo: String get() = "http-get:*:$mimeType:DLNA.ORG_OP=01;DLNA.ORG_FLAGS=$DLNA_FLAGS"',
      'val protocolInfo: String get() = "http-get:*:$mimeType:DLNA.ORG_OP=00;DLNA.ORG_FLAGS=$DLNA_FLAGS"',
-     "protocolInfo declares no dlna profile name, on purpose", 3),
+     "protocolInfo declares no dlna profile name, on purpose", 5),
 
     # A Navidrome stream URL carries `&` between query parameters, and ONE unescaped ampersand makes
     # the whole metadata document unparseable at the device. The count is 2 rather than 1 only
@@ -2389,11 +2488,11 @@ PROBES = [
     # disagreement only when all three legs differ -- i.e. it goes quiet on exactly the case the
     # whole check exists for, where TWO legs agree and the third silently differs. Every assertion
     # that compares `served.mimeType` with `served.protocolInfo` is already blind to that, because
-    # both come from one object; these four are not.
+    # both come from one object; the named test and its neighbours are not.
     ("didl/two-legs-agreeing-is-enough", DIDL_MIME,
      "    if (listOfNotNull(declaredMime, urlMime, servedMime).distinct().size > 1) {",
      "    if (listOfNotNull(declaredMime, urlMime, servedMime).distinct().size > 2) {",
-     "a protocolInfo that disagrees with the url extension is reported", 4),
+     "a protocolInfo that disagrees with the url extension is reported", 5),
 
     # `ServedMedia.of` guesses `audio/mpeg` for an unknown suffix because it MUST return something.
     # Asking what a *peer* will conclude from a URL is a different question, and guessing there is
@@ -2435,7 +2534,7 @@ PROBES = [
     ("proxy/no-content-range", PROXY_SERVER,
      '              contentRange = "$BYTES_UNIT ${range.firstByte}-${range.lastByte}/$totalLength",',
      "              contentRange = null,",
-     "a ranged HEAD reports the range's length without sending it", 2),
+     "a ranged HEAD reports the range's length without sending it", 3),
 
     # THE PROBE THIS TASK EXISTS FOR. The head is correct in every particular -- 206, the right
     # `Content-Range`, the right `Content-Length` -- and the bytes are the start of the file. Every
@@ -2458,16 +2557,16 @@ PROBES = [
     # sessions, guessable by anything that knows the library, and a revoked session's URL works
     # again the moment the same track is cast twice.
     ("proxy/token-is-the-url", PROXY_REGISTRY,
-     '    val token = ByteArray(TOKEN_BYTES).also(random::nextBytes)\n      .joinToString("") { "%02x".format(it) }',
-     "    val token = upstreamUrl.hashCode().toString(16)",
-     "two publications of the same url get different tokens", 6),
+     "    val token = mintToken()\n    return PublishedMedia(",
+     "    val token = upstreamUrl.hashCode().toString(16)\n    return PublishedMedia(",
+     "two publications of the same url get different tokens", 8),
 
     # Spec section 6: Sonos infers MIME from the URL, not from `Content-Type`. A path with no
     # extension is `714 Illegal MIME-type` on real hardware -- and a perfectly good 200 here.
     ("proxy/path-without-an-extension", PROXY_REGISTRY,
      "      path = PATH_PREFIX + served.fileName(token),",
      "      path = PATH_PREFIX + token,",
-     "a published path ends in the served extension, because sonos sniffs the url", 4),
+     "a published path ends in the served extension, because sonos sniffs the url", 88),
 
     # Spec section 4's 429. Ignoring `Retry-After` means backing off 0.5 s when the server asked for
     # 3 -- which is how a transcode limit turns into "random playback failure" rather than a wait.
@@ -2479,9 +2578,23 @@ PROBES = [
     # 503 says "try again" and 502 says "this is broken". A renderer that believes the second one
     # stops, and the user sees a track that will not play with no way to retry it.
     ("proxy/throttle-is-502", PROXY_SERVER,
-     '          503,\n          "Service Unavailable",',
-     '          502,\n          "Bad Gateway",',
+     'renderResponseHead(503, "Service Unavailable", throttledHeaders(throttled)))\n      return 503\n    } ?: run {\n      // A refusal',
+     'renderResponseHead(502, "Bad Gateway", throttledHeaders(throttled)))\n      return 502\n    } ?: run {\n      // A refusal',
      "a throttled upstream becomes 503 with a retry-after, not 502", 2),
+
+    # A speaker that never got a transcoded track: asked for its length once, a transcode that is
+    # still being made has none, and the proxy answered 502.
+    ("proxy/transcode-not-waited-for", PROXY_UPSTREAM,
+     "const val LENGTH_ATTEMPTS: Int = 60", "const val LENGTH_ATTEMPTS: Int = 1",
+     "a transcode that is still being made is waited for until it has a length", 2),
+    # A renderer reads a track at the speed it plays it. Counted at its last byte, the proof that it
+    # can reach this phone arrives after every timeout, and a working route is given up.
+    ("proxy/proof-at-the-last-byte", PROXY_SERVER,
+     "    if (media != null && head.method in BODY_METHODS) latchFor(media.token).countDown()\n"
+     "    val status = respond(head, media, output)\n",
+     "    val status = respond(head, media, output)\n"
+     "    if (media != null && head.method in BODY_METHODS) latchFor(media.token).countDown()\n",
+     "a renderer has proved it can reach this phone when it asks, not when it has the whole track", 1),
 
     # THE SECURITY PROBE, and the companion to `cast/no-inbound-guard` above. That one proves
     # `LocalNetworkOnly.acceptLocal` refuses a peer off the local network; this one proves the proxy
@@ -2520,7 +2633,7 @@ PROBES = [
     ("control/play-speed-not-one", CONTROL_RENDERER,
      'const val PLAY_SPEED: String = "1"',
      'const val PLAY_SPEED: String = "1.0"',
-     "play sends speed 1 and moves the device into PLAYING", 3),
+     "play sends speed 1 and moves the device into PLAYING", 80),
 
     # QUIRK 3, and the reason the SCPD is READ rather than tried. A `seek` that hardcodes REL_TIME
     # passes every seek assertion against a device that accepts it, and produces `710` on the first
@@ -2545,16 +2658,16 @@ PROBES = [
     ("control/seek-target-is-a-constant", CONTROL_RENDERER,
      '          SoapArgument("Target", UpnpTime.formatClock(positionMs)),',
      '          SoapArgument("Target", UpnpTime.formatClock(83_000L)),',
-     "a second seek lands somewhere else", 1),
+     "a second seek lands somewhere else", 3),
 
     # QUIRK 4, and the one that is a scope decision. A Sonos grouped in the Sonos app ACCEPTS
     # `SetAVTransportURI` and plays nothing, because it keeps following its coordinator. Without the
     # check the cast succeeds at every layer and the user hears silence with no explanation -- which
     # is why detecting it is in scope even though fixing it is not.
     ("control/no-rincon-check", CONTROL_RENDERER,
-     "    positionInfo().followedCoordinator?.let { throw RendererFollowsAnotherException(it) }",
-     "    positionInfo()",
-     "a sonos following another speaker is detected and named", 1),
+     "    following?.let { throw RendererFollowsAnotherException(it) }",
+     "",
+     "a sonos following another speaker is detected and named", 4),
 
     # `x-rincon:` is stated ONCE, in `PositionInfo`, and `UpnpRenderer` asks the property rather than
     # carrying a second copy of the prefix. Loosening the prefix to `x-` -- the plausible way to get
@@ -2580,7 +2693,7 @@ PROBES = [
     ("control/unknown-reads-as-stopped", CONTROL_STATE,
      "      else -> UNKNOWN",
      "      else -> STOPPED",
-     "an unrecognised or missing value is UNKNOWN and not STOPPED", 1),
+     "an unrecognised or missing value is UNKNOWN and not STOPPED", 2),
 
     # `CurrentTransportStatus` is a SECOND state variable, and a renderer that could not fetch or
     # decode what it was given answers `ERROR_OCCURRED` there while `CurrentTransportState` still
@@ -2589,7 +2702,7 @@ PROBES = [
     ("control/transport-error-ignored", CONTROL_STATE,
      "      hasError = STATUS_ERROR_OCCURRED.equals(status.orEmpty().trim(), ignoreCase = true),",
      "      hasError = false,",
-     "a device reporting ERROR_OCCURRED is distinguished from one that merely stopped", 2),
+     "a device reporting ERROR_OCCURRED is distinguished from one that merely stopped", 5),
 
     # The volume clamp. A slider's rounding must not become a `402`, and the fake answers exactly
     # that to anything outside 0..100 -- as real hardware does.
@@ -2613,7 +2726,7 @@ PROBES = [
     ("control/volume-reads-the-mute-argument", CONTROL_RENDERER,
      '    )["CurrentVolume"]?.toIntOrNull()',
      '    )["CurrentMute"]?.toIntOrNull()',
-     "volume is read and written, and the value that comes back is the one that went in", 2),
+     "volume is read and written, and the value that comes back is the one that went in", 4),
 
     # `SetNextAVTransportURI` is called only where the device DECLARED it. Calling it anyway returns
     # `401` and, on some firmware, clears the queue that is already playing -- in the middle of an
@@ -2664,14 +2777,14 @@ PROBES = [
     ("route/proof-always-succeeds", ROUTE_ROUTER,
      "    if (proxy.awaitRequest(route.media.token, proofTimeoutMs)) return route",
      "    if (proxy.awaitRequest(route.media.token, proofTimeoutMs) || true) return route",
-     "a renderer that cannot reach the phone is Unroutable when direct is not allowed", 6),
+     "a renderer that cannot reach the phone is Unroutable when direct is not allowed", 16),
 
     # The other direction, so the branch is a discrimination and not a constant: a `confirm` that
     # always says no fails every cast that would have worked.
     ("route/proof-always-fails", ROUTE_ROUTER,
      "    if (proxy.awaitRequest(route.media.token, proofTimeoutMs)) return route",
      "    if (proxy.awaitRequest(route.media.token, proofTimeoutMs) && false) return route",
-     "a renderer that fetches confirms the proxied route", 5),
+     "a renderer that fetches confirms the proxied route", 71),
 
     # The two fallbacks swapped. Each test still sees a route object of *some* kind, the enum is
     # still populated, and the user is told the opposite of what happened -- or, worse, handed
@@ -2683,7 +2796,7 @@ PROBES = [
     ("route/fallback-branches-swapped", ROUTE_ROUTER,
      "    return if (allowRendererDirect()) {",
      "    return if (!allowRendererDirect()) {",
-     "a renderer that cannot reach the phone is Unroutable when direct is not allowed", 5),
+     "a renderer that cannot reach the phone is Unroutable when direct is not allowed", 15),
 
     # The proof waits on THIS route's token. Keyed on a constant instead, a stale request from the
     # previous track confirms the current one -- which is the silent failure again, arriving one
@@ -2691,7 +2804,7 @@ PROBES = [
     ("route/proof-matches-any-token", PROXY_SERVER,
      "    fetchLatches.computeIfAbsent(token) { CountDownLatch(1) }",
      '    fetchLatches.computeIfAbsent("any") { CountDownLatch(1) }',
-     "the proof waits for this renderer's own token and not for any request at all", 2),
+     "the proof waits for this renderer's own token and not for any request at all", 3),
 
     # The partial byte. A /22 or a /26 is ordinary on a real network, and a byte-wise-only
     # comparison answers "same subnet" for addresses that are not -- which takes the fast path,
@@ -2761,7 +2874,7 @@ PROBES = [
      # answers from the fake, so at a threshold of 1 it withheld none, nothing failed, and the whole
      # suite stayed green against the mutation the test existed to catch. A test parameterised by
      # the constant under test moves with it and can never fail. It withholds a literal two now.
-     "two consecutive missed polls do not end the session, and a good poll resets the count", 1),
+     "two consecutive missed polls do not end the session, and a good poll resets the count", 2),
     ("session/refusal-counts-as-silence", SESSION_SESSION,
      "      transportFailures = 0\n    } catch (unreachable: SoapTransportException) {",
      "      transportFailures += 1\n      if (transportFailures >= LOST_AFTER_FAILURES) lose()\n"
@@ -2773,35 +2886,50 @@ PROBES = [
 
     # The end of a track, and the thing that only looks like it.
     ("session/stopped-always-advances", SESSION_SESSION,
-     "if (previous == TransportState.PLAYING && transport == TransportState.STOPPED && reachedTheEnd) {",
-     "if (previous == TransportState.PLAYING && transport == TransportState.STOPPED) {",
+     "    return reached >= durationMs - endToleranceMs(durationMs)",
+     "    return true",
      # A renderer reports STOPPED for "finished" and for "somebody pressed stop on the speaker".
-     # Read the same way, a track is skipped every time a listener touches the hardware. Two
-     # failures, because `a track whose length this app does not know never declares itself
-     # finished` is the same branch reached through a zero duration.
-     "a stop that is not the end of the track does not skip to the next one", 2),
+     # Read the same way, a track is skipped every time a listener touches the hardware. Three
+     # failures: two more tests stop the speaker by hand and look at what happens afterwards.
+     "a stop that is not the end of the track does not skip to the next one", 3),
+    # **"After one song it stops."** A renderer that has finished rewinds, so what it answers after the
+    # stop is zero, and a queue whose end is judged by that answer is one track long.
+    ("session/end-judged-by-the-renderers-answer", SESSION_SESSION,
+     "    val reached = maxOf(clockMs(), reported.positionMs ?: 0L)",
+     "    val reached = reported.positionMs ?: 0L",
+     # The test it is about, `the queue goes on after a track ends, whatever the renderer reports
+     # once it has`, is parameterised, and JUnit reports it as `[2] REWINDS`. So another is named.
+     "a track that ends a few seconds before its declared length still ends", 17),
+    # One datagram lost while the next track is handed over used to end the evening.
+    ("session/interrupted-load-forgotten", SESSION_SESSION,
+     "    if (loadOwed) {\n", "    if (loadOwed && queue.isEmpty()) {\n",
+     "a packet lost at the track change is tried again instead of ending the music", 1),
+    # Two sessions overlap whenever a listener changes speakers.
+    ("session/release-revokes-everything", SESSION_SESSION,
+     "      revokeAllBut(null)\n", "      router.revokeAll()\n",
+     "releasing one session leaves what another one is serving alone", 1),
     ("session/transport-error-swallowed", SESSION_SESSION,
      "      if (info.hasError) {", "      if (info.hasError && queue.isEmpty()) {",
      # `CurrentTransportStatus = ERROR_OCCURRED` arrives in a DIFFERENT out-argument from the state,
      # usually beside an ordinary STOPPED. Swallowed, it is a track that never starts and never
      # fails, with nothing reported anywhere.
-     "a renderer reporting ERROR_OCCURRED becomes a reported failure and not a silent stall", 1),
+     "a renderer reporting ERROR_OCCURRED becomes a reported failure and not a silent stall", 3),
 
     # Three defects this task found in itself, each fixed and each pinned here.
     ("session/route-proved-before-play", SESSION_SESSION,
-     "    if (playWhenReady) {\n      if (!proveRoute(loaded)) return\n    } else {\n"
-     "      unprovedRoute = loaded\n    }",
-     "    if (!proveRoute(loaded)) return",
+     "    if (playWhenReady) {\n      if (!proveRoute(sent)) return\n    } else {\n"
+     "      unprovedRoute = sent\n    }",
+     "    if (!proveRoute(sent)) return",
      # `CastRouter.confirm` proves a route by waiting for the renderer to FETCH, and a renderer
      # fetches after `Play`. `SimpleBasePlayer` sets the queue before it sets playWhenReady, so
      # proving at load time sits out the whole proof timeout and then calls a good speaker
-     # unroutable. The count is 25 and not 1 on purpose: nothing can play at all under this
+     # unroutable. The count is large on purpose: nothing can play at all under this
      # mutation, so the count here is a measurement of the blast radius rather than a discrimination
      # claim -- if it goes stale because `:core:cast` gained tests, re-measure it, do not delete it.
-     "a queue set while paused is not declared unroutable for never having been fetched", 25),
+     "a queue set while paused is not declared unroutable for never having been fetched", 72),
     ("session/failed-session-still-accepts-commands", SESSION_SESSION,
-     "private fun refusing(): Boolean = released || failure != null",
-     "private fun refusing(): Boolean = released",
+     "private fun refusing(): Boolean = leaving || failure != null",
+     "private fun refusing(): Boolean = leaving",
      # Measured while writing the grouped-Sonos test: `SetAVTransportURI` failed with "this speaker
      # is grouped with another and is following ...", the `play()` that followed failed with `701
      # Transition not available` because nothing had been loaded, and the second message REPLACED
@@ -2817,15 +2945,25 @@ PROBES = [
     ("session/release-skips-revoke-when-gone", SESSION_SESSION,
      "      } catch (unreachable: IOException) {", "      } catch (unreachable: NullPointerException) {",
      # The commonest reason a session is released is that the speaker went away, so a `Stop` that
-     # throws must not be allowed to skip `CastRouter.revokeAll` -- a proxy still serving after its
+     # throws must not be allowed to skip the revoking -- a proxy still serving after its
      # session has ended is a capability lying on the LAN with nobody watching it.
      "a session released after the renderer has gone still revokes its tokens", 1),
 
     # The seek bar between two polls, and the credential that must not be printed.
+    ("session/repeated-queue-ends", SESSION_SESSION,
+     "    repeat == CastRepeat.ALL -> 0\n", "",
+     "repeating the queue goes back to its first track after its last", 1),
+    ("session/repeated-track-moves-on", SESSION_SESSION,
+     "    repeat == CastRepeat.ONE -> index\n", "",
+     "repeating a track sends that track again", 2),
+    ("session/zero-is-always-a-position", SESSION_SESSION,
+     "        val position = if (said == 0L && lastSaidMs == 0L) null else said\n",
+     "        val position = said\n",
+     "the queue goes on after a track ends on a renderer that always says it is at zero", 1),
     ("session/no-extrapolation", SESSION_PLAYBACK,
      "positionMs + (nowMs - positionMeasuredAtMs).coerceAtLeast(0L)", "positionMs + 0L",
-     # Six failures: the position supplier is read by both the pure test and three session cases.
-     "the position extrapolates between polls", 6),
+     # Not one failure: the position supplier is read by the pure tests and by the session's too.
+     "the position extrapolates between polls", 7),
     ("session/seek-always-advertised", SESSION_SESSION,
      "canSeek = renderer.capabilities().preferredSeekMode != null", "canSeek = true",
      # A device whose SCPD offers no time seek mode must show NO seek bar, rather than one that
@@ -2968,7 +3106,7 @@ PROBES = [
     ("integrations/request-id-service", MEDIA_REQUEST,
      'fun idFor(service: IntegrationService, externalId: String): String = "${service.name}:$externalId"',
      'fun idFor(service: IntegrationService, externalId: String): String = "LIDARR:$externalId"',
-     "the request id is derived from the service and the external id", 1),
+     "the request id is derived from the service and the external id", 2),
 
     # 4. The `status_detail` column's value. A `storedDetail` that returned one constant leaves the
     #    status column right and the payload wrong, which renders as a download stuck at one
@@ -2977,7 +3115,7 @@ PROBES = [
     ("integrations/request-status-detail", REQUEST_STATUS,
      'is RequestStatus.Downloading -> percentComplete?.toString()',
      'is RequestStatus.Downloading -> "7"',
-     "the detail column carries the member's data and nothing else", 2),
+     "the detail column carries the member's data and nothing else", 6),
 
     # 5. The corrupt-row verdict. Reading an unrecognised stored status as `Requested` tells the
     #    user their request is still in progress forever and tells a bug report nothing at all;
@@ -3698,7 +3836,7 @@ PROBES = [
     ("gain/mirror-reverse-dropped", MIRROR,
      "    replayGain = entity.replayGain(),",
      "    replayGain = null,",
-     "a second song, every field disjoint from the first, still round-trips", 4),
+     "a second song, every field disjoint from the first, still round-trips", 5),
     # The reverse guard's shape: `track gain absent` instead of `both gains absent` drops every
     # album-tagged file on the way out of the mirror.
     ("gain/mirror-reverse-album-only-dropped", MIRROR,
@@ -3804,12 +3942,13 @@ PROBES = [
      # The fixture starts at 62_000 rather than 0 for exactly this reason: against chapter 0 of
      # any book these two programs are the same function.
      #
-     # 2, measured rather than assumed: `endMs` alone also reddens `a chapter whose atoms are out
-     # of order is zero long rather than negative` (9_000 instead of 0), because that test's own
-     # fixture has a non-zero `endMs` too. Submitted as 1 and reported MISSED on the first run --
+     # Measured rather than assumed: `endMs` alone also reddens the two tests of a chapter that ends
+     # before it starts, `a chapter whose atoms are out of order is zero long rather than negative`
+     # (9_000 instead of 0) among them, because their fixtures have a non-zero `endMs` too.
+     # Submitted as 1 and reported MISSED on the first run --
      # the named test failed exactly as intended, which is the stale-count case this table's
      # `expected failures` note describes, not a code regression.
-     "a chapter's duration is the gap between its two atoms", 2),
+     "a chapter's duration is the gap between its two atoms", 3),
     ("audiobook/speed-nan", BOOK_SETTINGS,
      "speed.isNaN() -> DEFAULT_SPEED", "speed.isNaN() -> speed",
      # `Float.NaN.coerceIn(0.5f, 3.0f)` is NaN, and `setPlaybackSpeed(NaN)` throws from a listener
@@ -3949,7 +4088,7 @@ PROBES = [
      # "the last file with a row" rather than "the most recently written row". A listener who
      # jumped back to chapter 1 gets dragged forward to wherever they had been furthest, which is
      # the defect you only notice by losing your place.
-     "an older row on a later file does not win", 2),
+     "an older row on a later file does not win", 3),
     ("shelf/current-file-tie-earlier", BOOK_SUMMARIES,
      "row.lastPlayedAtEpochMs >= incumbent.lastPlayedAtEpochMs",
      "row.lastPlayedAtEpochMs > incumbent.lastPlayedAtEpochMs",
@@ -3972,21 +4111,21 @@ PROBES = [
      # groups leaves their inputs -- all in one group already -- ordered the same way.
      "the shelf is continue-listening first, then unstarted alphabetically, then finished", 2),
     ("shelf/play-order-untagged-first", BOOK_SUMMARIES,
-     "      { it.trackNumber ?: Int.MAX_VALUE },",
-     "      { it.trackNumber ?: 0 },",
+     "      { track(it) ?: Int.MAX_VALUE },",
+     "      { track(it) ?: 0 },",
      # The book opens on its own afterword.
      "a file with no track number sorts after every numbered one, by title", 1),
     ("shelf/play-order-untagged-disc-zero", BOOK_SUMMARIES,
-     "      { it.discNumber ?: 1 },",
-     "      { it.discNumber ?: 0 },",
+     "      { disc(it) ?: 1 },",
+     "      { disc(it) ?: 0 },",
      # The other `?:` in the same comparator, and the opposite default for the opposite reason: a
      # single-disc rip leaves the column null on every file.
      "a file with no disc number plays with disc one, not before it", 1),
     ("shelf/finished-on-any-file", BOOK_SUMMARIES,
-     "      isFinished = ordered.isNotEmpty() && progress[ordered.last().id]?.isFinished == true,",
-     "      isFinished = ordered.any { progress[it.id]?.isFinished == true },",
+     "val isFinished = BookFinish.isFinished(ordered.map { it.id }, progress)",
+     "val isFinished = ordered.any { progress[it.id]?.isFinished == true }",
      # A book comes off the Continue shelf the first time a chapter runs out on its own.
-     "a book is finished when its last file is finished, and not before", 1),
+     "a book is finished when its last file is finished, and not before", 2),
     ("shelf/author-from-nowhere", BOOK_SUMMARIES,
      "      author = album.artistName.orEmpty(),",
      '      author = "",',
@@ -4007,7 +4146,7 @@ PROBES = [
      "    awayMs < Long.MAX_VALUE -> REWIND_MEDIUM_MS",
      # The whole table collapsed to one value. Named against the five-band assertion because that
      # is the one that cannot be satisfied by any constant at all.
-     "each band rewinds its own distinct amount", 9),
+     "each band rewinds its own distinct amount", 21),
     ("rewind/none-boundary-inclusive", SMART_REWIND,
      "    awayMs < AWAY_NONE_MS -> REWIND_NONE_MS",
      "    awayMs <= AWAY_NONE_MS -> REWIND_NONE_MS",
@@ -4019,7 +4158,7 @@ PROBES = [
     ("rewind/medium-boundary-inclusive", SMART_REWIND,
      "    awayMs < AWAY_MEDIUM_MS -> REWIND_MEDIUM_MS",
      "    awayMs <= AWAY_MEDIUM_MS -> REWIND_MEDIUM_MS",
-     "the one hour threshold moves the answer", 1),
+     "the one hour threshold moves the answer", 2),
     ("rewind/long-boundary-inclusive", SMART_REWIND,
      "    awayMs < AWAY_LONG_MS -> REWIND_LONG_MS",
      "    awayMs <= AWAY_LONG_MS -> REWIND_LONG_MS",
@@ -4032,21 +4171,21 @@ PROBES = [
      # into the previous chapter after a holiday. Note it answers 20_000 at exactly one day, so
      # `the one day threshold moves the answer` is green against it -- the bound is only visible
      # from far above the boundary.
-     "a month away rewinds the same as a day away and no more", 2),
+     "a month away rewinds the same as a day away and no more", 4),
     ("rewind/swap-long-and-max", SMART_REWIND,
      "  const val REWIND_LONG_MS = 10_000L\n  const val REWIND_MAX_MS = 20_000L",
      "  const val REWIND_LONG_MS = 20_000L\n  const val REWIND_MAX_MS = 10_000L",
      # Five DISTINCT values is what makes this catchable at all: with two bands sharing a number,
-     # a swap is invisible. `a month away ...` is NOT among the three, and that is the honest
+     # a swap is invisible. `a month away ...` is NOT among the reds, and that is the honest
      # correction to this task's plan, which expected it: that test names `REWIND_MAX_MS` rather
      # than `20_000L`, so it moves with the constant and stays green. It is only safe because the
      # literal is asserted two tests above it.
-     "the one day threshold moves the answer", 3),
+     "the one day threshold moves the answer", 6),
     ("rewind/resume-no-clamp", SMART_REWIND,
      "    return if (storedPositionMs <= rewind) 0L else storedPositionMs - rewind",
      "    return storedPositionMs - rewind",
      # A negative reaching `seekTo`. Two seconds into a chapter, gone for a week: -18_000.
-     "a rewind never goes past the start of the file", 3),
+     "a rewind never goes past the start of the file", 5),
     ("rewind/resume-clamp-after-subtracting", SMART_REWIND,
      "    return if (storedPositionMs <= rewind) 0L else storedPositionMs - rewind",
      "    return (storedPositionMs - rewind).coerceAtLeast(0L)",
@@ -4060,7 +4199,7 @@ PROBES = [
      "    val rewind = rewindMs(600_000L)",
      # `resumePositionMs` as a function of one argument. The clamp tests are all green against
      # this, because a clamped answer of 0 is 0 whatever the band said.
-     "the resume position is the stored position minus the band's rewind", 1),
+     "the resume position is the stored position minus the band's rewind", 13),
 
     # ---- Plan 3 Task 12: transcoded seek via `timeOffset` ---------------------------------------
     #
@@ -4147,7 +4286,7 @@ PROBES = [
     ("seek/offset-shares-the-track-cache-key", TRANSCODE_SEEK,
      '    if (timeOffsetSeconds <= 0) mediaId else "$mediaId$OFFSET_KEY_SEPARATOR$timeOffsetSeconds"',
      "    mediaId",
-     "an offset stream is cached under its own key, and the top of the track under the plain id", 1),
+     "an offset stream is cached under its own key, and the top of the track under the plain id", 2),
     # ---- Plan 4 Task 8: the sleep timer's arithmetic ----------------------------------------
     ("sleep/fade-zero-divisor", SLEEP_FADE,
      "    fadeMs <= 0L -> if (remainingMs <= 0L) 0f else 1f\n",
@@ -4219,7 +4358,7 @@ PROBES = [
      "      else -> BookPlaybackSettings(BookSettings.DEFAULT_SPEED, item.skipSilence)",
      # Every book plays at 1.0x. The speed control appears to work -- the write-back still stores
      # what was asked for -- and the audio never changes.
-     "an audiobook item plays at its book's speed", 3),
+     "an audiobook item plays at its book's speed", 4),
     ("speed/skip-silence-hardcoded-off", BOOK_SPEED,
      "      else -> BookPlaybackSettings(BookSettings.clampSpeed(item.speed), item.skipSilence)",
      "      else -> BookPlaybackSettings(BookSettings.clampSpeed(item.speed), false)",
@@ -4245,7 +4384,7 @@ PROBES = [
      "    get() = mediaType == MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER ||\n"
      "      mediaType == MediaMetadata.MEDIA_TYPE_AUDIO_BOOK",
      "    get() = true",
-     "music and the unknown type are not books", 2),
+     "music and the unknown type are not books", 5),
     ("state/isaudiobook-chapter-only", PLAYBACK_STATE,
      "    get() = mediaType == MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER ||\n"
      "      mediaType == MediaMetadata.MEDIA_TYPE_AUDIO_BOOK",
@@ -4340,14 +4479,14 @@ PROBES = [
     #    wrong the other half -- the single most damaging change that can be made to this module.
     ("integrations/requests-single-match", REQUESTS_ARRIVAL,
      "      .singleOrNull()", "      .firstOrNull()",
-     "two equally good matches is no answer, not the first one", 3),
+     "two equally good matches is no answer, not the first one", 4),
 
     # 3. The request's own title reaches the search. A search for a constant finds the right album
     #    for exactly one request.
     ("integrations/requests-title-passthrough", REQUESTS_ARRIVAL,
      "search.search(libraryId, request.title, SEARCH_LIMIT)",
      'search.search(libraryId, "Kind of Blue", SEARCH_LIMIT)',
-     "the search is issued with the request's own title, in the right libraries", 2),
+     "the search is issued with the request's own title, in the right libraries", 1),
 
     # 4 and 5. Mid-scan the mirror is not a fact yet, and a failed sync did not advance the
     #    watermark. Both arms are separately falsifiable, so both are separately probed.
@@ -4454,6 +4593,50 @@ PROBES = [
      "  sections.sortedWith(compareBy({ it.order }, { it::class.java.name }))",
      "  sections.toList()",
      "sections come out in ascending order, whatever order the set is in", 2),
+    # The queue's file and the small one with the place in it are written apart, so a place can
+    # outlive the queue it is in. Taken for the next queue's, that one starts at song nine of three.
+    ("queue-file/place-of-another-queue", SAVED_QUEUE,
+     '?.takeIf { it.string("queue") == root.string("id") } ?: root', "?: root",
+     "a place in another queue is not a place in this one", 2),
+    # After a sign-out the player still ticks for a moment. Its place must not come back as a file.
+    ("queue-file/place-after-sign-out", QUEUE_STORE,
+     "      written = null\n      placeFile.delete()", "      placeFile.delete()",
+     "nothing is written about a queue that was forgotten", 1),
+    # The keeper only writes places once it believes the songs are there.
+    ("queue-file/full-disk-reported-as-written", QUEUE_STORE,
+     "runCatching { temporary.writeText(text) }.isSuccess && temporary.renameTo(target)",
+     "runCatching { temporary.writeText(text) }.let { temporary.renameTo(target) || true }",
+     "a queue that cannot be written is said to be missing and leaves the one before", 1),
+    ("covers/kept-for-ever", COVER_FILES,
+     ".drop(KEPT)", ".drop(Int.MAX_VALUE)",
+     "the cover shown longest ago makes room for a new one", 1),
+    # The order of a directory listing, which is no order: the cover on the lock screen may go.
+    ("covers/shown-again-is-still-oldest", COVER_FILES,
+     "file.setLastModified(System.currentTimeMillis())", "file.lastModified()",
+     "the cover shown longest ago makes room for a new one", 1),
+    ("covers/id-as-a-file-name", COVER_FILES,
+     'return File(directory, digest.joinToString("") { "%02x".format(it) })',
+     "return File(directory, coverArtId.also { digest.size })",
+     "an id that looks like a path stays inside the directory", 1),
+    # The line is drawn in red, and a screen reader said nothing of it.
+    ("mini-player/failure-unspoken", MINI_PLAYER,
+     "listOfNotNull(lines.takeIf(String::isNotBlank), playback.failure?.message())",
+     "listOfNotNull(lines.takeIf(String::isNotBlank))",
+     "a failure is said as well as drawn", 1),
+    # "Dune by Part Two".
+    ("mini-player/book-by-its-part", MINI_PLAYER,
+     "if (playback.isAudiobook) BOOK_SEPARATOR else SONG_SEPARATOR", "SONG_SEPARATOR",
+     "a book is not by its part", 1),
+    # A thumbs down that landed although the playlist edit after it did not. Clearing the rating
+    # was the only tap left, so the song could not be got rid of.
+    ("player/demoted-song-stays-when-the-playlist-fails", PLAYER_VM,
+     "if (after == SongRating.Demoted && before != after) controls.drop(mediaId)",
+     "if (outcome.getOrNull() == SongRating.Demoted && before != after) controls.drop(mediaId)",
+     "a thumbs down that was saved takes the track out though the playlist failed", 1),
+    ("player/refused-undo-drops-the-song", PLAYER_VM,
+     "if (after == SongRating.Demoted && before != after) controls.drop(mediaId)",
+     "if (after == SongRating.Demoted) controls.drop(mediaId)",
+     "a thumbs down that could not be taken back leaves the queue alone", 1),
 ]
 
 
@@ -4512,6 +4695,13 @@ LATER_PROBE_FILES = [
     REQUESTS_ARRIVAL,
     REQUESTS_REPO,
     REQUESTS_TITLE,
+    # Searching titles and the stored playlists, added in the same edit as their probes.
+    SEARCH_TEXT,
+    SONG_ENTITY,
+    PLAYLIST_MAPPER,
+    LIBRARY_NOTICE,
+    PLAYLISTS_CONTENT,
+    PLAYLIST_VMS,
     # Plan 4 Task 2. Added AFTER the probes were, which is the wrong order and cost a real stray:
     # the first `audiobook/` probe mutated Chapter.kt, `revert()` named no file that matched, and
     # the second probe aborted the whole run with "PROBE TEXT NOT FOUND ... 0 matches" against a

@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -23,8 +25,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -92,6 +100,9 @@ private fun SetupScreen(
   var username by rememberSaveable { mutableStateOf("") }
   var password by remember { mutableStateOf("") }
   val isConnecting = uiState is SetupUiState.Connecting
+  // Signed in before, and only a new library's tag is missing: see `SetupUiState.Tagging`.
+  val onlyTags = uiState is SetupUiState.Tagging && uiState.serverInfo == null
+  val focus = LocalFocusManager.current
 
   Column(
     // **Scrollable, and it was not before.** Every other state fits, but `Tagging` grows by one
@@ -106,7 +117,7 @@ private fun SetupScreen(
     verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.lg),
   ) {
     Text(
-      text = "Connect to your server",
+      text = if (onlyTags) NEW_LIBRARY_TITLE else "Connect to your server",
       style = MaterialTheme.typography.headlineMedium,
       modifier = Modifier.semantics { heading() },
     )
@@ -124,48 +135,64 @@ private fun SetupScreen(
       )
     }
 
-    OutlinedTextField(
-      value = serverUrl,
-      onValueChange = { serverUrl = it },
-      label = { Text("Server URL") },
-      singleLine = true,
-      enabled = !isConnecting,
-      modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(
-      value = username,
-      onValueChange = { username = it },
-      label = { Text("Username") },
-      singleLine = true,
-      enabled = !isConnecting,
-      modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(
-      value = password,
-      onValueChange = { password = it },
-      label = { Text("Password") },
-      singleLine = true,
-      enabled = !isConnecting,
-      visualTransformation = PasswordVisualTransformation(),
-      modifier = Modifier.fillMaxWidth(),
-    )
+    if (!onlyTags) {
+      // **Each field says what it holds.** Without that a keyboard corrects the address, puts a
+      // capital on the name, and learns the password; and a password manager offers nothing.
+      OutlinedTextField(
+        value = serverUrl,
+        onValueChange = { serverUrl = it },
+        label = { Text("Server URL") },
+        singleLine = true,
+        enabled = !isConnecting,
+        keyboardOptions = verbatim(KeyboardType.Uri, ImeAction.Next),
+        modifier = Modifier.fillMaxWidth(),
+      )
+      OutlinedTextField(
+        value = username,
+        onValueChange = { username = it },
+        label = { Text("Username") },
+        singleLine = true,
+        enabled = !isConnecting,
+        keyboardOptions = verbatim(KeyboardType.Text, ImeAction.Next),
+        modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
+      )
+      OutlinedTextField(
+        value = password,
+        onValueChange = { password = it },
+        label = { Text("Password") },
+        singleLine = true,
+        enabled = !isConnecting,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = verbatim(KeyboardType.Password, ImeAction.Go),
+        keyboardActions = KeyboardActions(
+          onGo = {
+            // The keyboard goes with it, or it covers the answer.
+            focus.clearFocus()
+            onConnect(serverUrl, username, password)
+          },
+        ),
+        modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
+      )
 
-    Button(
-      onClick = { onConnect(serverUrl, username, password) },
-      enabled = !isConnecting,
-      modifier = Modifier.fillMaxWidth().heightIn(min = MuPlaySpacing.minTouchTarget),
-    ) {
-      Text(if (isConnecting) "Connecting…" else "Connect")
+      Button(
+        onClick = { onConnect(serverUrl, username, password) },
+        enabled = !isConnecting,
+        modifier = Modifier.fillMaxWidth().heightIn(min = MuPlaySpacing.minTouchTarget),
+      ) {
+        Text(if (isConnecting) "Connecting…" else "Connect")
+      }
     }
 
     when (uiState) {
       is SetupUiState.Idle, is SetupUiState.Connecting -> Unit
       is SetupUiState.Tagging -> {
-        Text(
-          text = "Connected to ${uiState.serverInfo.type} ${uiState.serverInfo.serverVersion}",
-          style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.primary,
-        )
+        uiState.serverInfo?.let { server ->
+          Text(
+            text = "Connected to ${server.type} ${server.serverVersion}",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
         // The server cannot tell us what a library holds -- Navidrome reports every file as
         // `type: "music"` -- so the user decides, once, here. No name is inspected: "Hörbücher"
         // is not "Audiobooks", and a wrong guess silently poisons shuffle scope.
@@ -210,6 +237,17 @@ private fun SetupScreen(
   }
 }
 
+/** The heading when the only open question is a library the server did not have before. */
+internal const val NEW_LIBRARY_TITLE = "Your server has a new library"
+
+/** Text that is used exactly as typed. */
+private fun verbatim(type: KeyboardType, action: ImeAction) = KeyboardOptions(
+  capitalization = KeyboardCapitalization.None,
+  autoCorrectEnabled = false,
+  keyboardType = type,
+  imeAction = action,
+)
+
 /**
  * One library, and the single most under-used moment in this app.
  *
@@ -230,7 +268,7 @@ private fun SetupScreen(
  * off the right edge. `SleepTimerRow` in `:feature:book` records the same fix for the same reason.
  */
 @Composable
-private fun LibraryTagCard(library: MusicLibrary, onRoleChosen: (Int, LibraryRole) -> Unit) {
+internal fun LibraryTagCard(library: MusicLibrary, onRoleChosen: (Int, LibraryRole) -> Unit) {
   Surface(
     shape = MaterialTheme.shapes.medium,
     color = MaterialTheme.colorScheme.surfaceContainerLow,

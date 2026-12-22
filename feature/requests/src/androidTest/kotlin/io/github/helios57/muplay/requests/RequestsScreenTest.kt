@@ -1,6 +1,8 @@
 package io.github.helios57.muplay.requests
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
@@ -231,6 +233,39 @@ class RequestsScreenTest {
       .assertExists()
   }
 
+  @Test
+  fun aCandidateBeingAskedForCannotBeAskedForAgainAndTheOtherCan() {
+    val album = albumCandidate()
+    val book = bookCandidate()
+    show(
+      ready(
+        services = IntegrationService.entries.toSet(),
+        results = listOf(album, book),
+        asking = setOf(album.requestId),
+      ),
+    )
+
+    composeRule.onNodeWithText(ASKING_LABEL).assertIsNotEnabled()
+    composeRule.onNodeWithText(REQUEST_LABEL).assertIsEnabled()
+  }
+
+  @Test
+  fun aRefusalIsInTheRowItIsAbout() {
+    val album = albumCandidate()
+    show(
+      ready(
+        services = IntegrationService.entries.toSet(),
+        results = listOf(album, bookCandidate()),
+        refusals = mapOf(album.requestId to "Add the author manually first."),
+      ),
+    )
+
+    composeRule
+      .onNode(hasTestTag(candidateTag(ALBUM_ID)) and hasAnyDescendant(hasText("Add the author manually first.")))
+      .assertExists()
+    assertThat(countOf("Add the author manually first.")).isEqualTo(1)
+  }
+
   /**
    * Which candidate a Request button asks for, with **two** rows on screen. A one-row version of
    * this passes just as happily when every button is wired to `results.first()`.
@@ -371,6 +406,7 @@ class RequestsScreenTest {
     const val SEARCH = "requests:search"
     const val ERROR = "requests:error"
     const val SEARCHING_LABEL = "Searching…"
+    const val ASKING_LABEL = "Asking…"
     const val REQUEST_LABEL = "Request"
     const val ASKED_ALREADY_LABEL = "Asked already"
     const val PLAY_LABEL = "Play"

@@ -12,6 +12,8 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -54,8 +56,14 @@ class WavesViewModel @Inject constructor(
   private val playback: BinauralPlayback,
 ) : ViewModel() {
 
-  val uiState: StateFlow<WavesUiState> = combine(library.document, playback.status) { doc, status ->
-    val playingId = (status as? BinauralStatus.Playing)?.profile?.id
+  /**
+   * Everything that changes only when the listener does something. Apart from the clock, which moves
+   * four times a second all night, so that a tick does not build every row and its text again.
+   */
+  private val lists = combine(
+    library.document,
+    playback.status.map { (it as? BinauralStatus.Playing)?.profile?.id }.distinctUntilChanged(),
+  ) { doc, playingId ->
     fun row(entry: io.github.helios57.muplay.binaural.ProfileEntry) = ProfileRow(
       id = entry.profile.id, name = entry.profile.name,
       summary = summaryOf(entry.profile), detail = detailOf(entry.profile),
@@ -67,12 +75,18 @@ class WavesViewModel @Inject constructor(
       programs = shipped.filterNot { it.profile.isStatic }.map(::row),
       tones = shipped.filter { it.profile.isStatic }.map(::row),
       yours = own.map(::row),
+      volume = doc.masterVolume,
+    )
+  }
+
+  /** Kept up to date while the screen is open. The tones play on without it. */
+  val uiState: StateFlow<WavesUiState> = combine(lists, playback.status) { lists, status ->
+    lists.copy(
       current = (status as? BinauralStatus.Playing)?.let {
         NowPlaying(it.profile.id, it.profile.name, it.profile, it.sample, it.positionSeconds, it.stopping)
       },
-      volume = doc.masterVolume,
     )
-  }.stateIn(viewModelScope, SharingStarted.Eagerly, WavesUiState())
+  }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), WavesUiState())
 
   init {
     viewModelScope.launch {
@@ -113,5 +127,9 @@ class WavesViewModel @Inject constructor(
       library.save(profile)
       onCreated(profile.id)
     }
+  }
+
+  private companion object {
+    const val STOP_TIMEOUT_MILLIS = 5_000L
   }
 }

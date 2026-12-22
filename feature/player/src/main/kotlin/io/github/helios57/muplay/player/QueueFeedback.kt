@@ -26,6 +26,8 @@ internal fun queueEditMessage(edit: QueueEdit): String = when (edit) {
 
   is QueueEdit.InsertedNext ->
     if (edit.trackCount == 1) QUEUE_NEXT_LABEL else "${edit.trackCount} tracks playing next"
+
+  QueueEdit.OnlyBooks -> QUEUE_NO_BOOKS_LABEL
 }
 
 /**
@@ -57,6 +59,9 @@ const val QUEUE_ADDED_LABEL: String = "Added to the queue"
 
 /** Shown after inserting one track directly after what is playing. */
 const val QUEUE_NEXT_LABEL: String = "Playing next"
+
+/** Shown instead of either when what was tapped belongs to a book. */
+const val QUEUE_NO_BOOKS_LABEL: String = "Audiobooks play on their own, not from the queue"
 
 /**
  * The snackbar's action: go and look at what you just changed.

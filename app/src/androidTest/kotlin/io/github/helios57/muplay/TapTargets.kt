@@ -221,6 +221,14 @@ private class Target(
  * expansion Compose applies to a small target is left exactly as it is, because that expansion is
  * the whole subject of this sweep and trimming it would make the check unable to fail.
  *
+ * A control that is whole and close to the edge of a scrolling list is the other half of it. Nothing
+ * of it is cut, and still the part Compose *adds* to a small control ends where the list does: a tap
+ * beyond that never gets to the list's children. Measured with a 40dp button 3dp above the bar:
+ *
+ * ```
+ * Clear often played songs [t=703.8 b=751.8] and Now playing [t=750.9 b=807.2]: 0.95dp ...
+ * ```
+ *
  * Note this is deliberately **not** applied to the size half above. A row half-scrolled past the
  * fold is still big enough to hit; the reader scrolls and hits it. The two halves ask different
  * questions -- "is this target big enough" and "can these two be confused" -- and clipping is only
@@ -258,12 +266,15 @@ private fun SemanticsNode.reachableTouchBounds(): Rect {
     right = positionInRoot.x + size.width,
     bottom = positionInRoot.y + size.height,
   )
-  return Rect(
+  val reachable = Rect(
     left = if (clipped.left > unclipped.left + slack) maxOf(touch.left, clipped.left) else touch.left,
     top = if (clipped.top > unclipped.top + slack) maxOf(touch.top, clipped.top) else touch.top,
     right = if (clipped.right < unclipped.right - slack) minOf(touch.right, clipped.right) else touch.right,
     bottom = if (clipped.bottom < unclipped.bottom - slack) minOf(touch.bottom, clipped.bottom) else touch.bottom,
   )
+  return generateSequence(parent) { it.parent }
+    .filter { it.config.contains(SemanticsProperties.VerticalScrollAxisRange) }
+    .fold(reachable) { left, list -> left.intersect(list.boundsInRoot) }
 }
 
 /**

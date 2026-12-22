@@ -305,38 +305,25 @@ class MuPlayLibraryCallback @Inject constructor(
     mediaSession: MediaSession,
     controller: MediaSession.ControllerInfo,
   ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-    val settable = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
-    scope.launch {
+    return queueOrRefusal(NOTHING_TO_RESUME) {
       // The queue the listener left first: that is what "carry on" means after the system took
       // the service away. The most recent unfinished book only when there is no saved queue.
       val saved = runCatching { queueStore.load() }.getOrNull()
-      if (saved != null) {
-        val items = runCatching {
-          queueRepository.mediaItems(PlaybackQueue.of(saved.songs, saved.currentIndex))
-        }.getOrNull()
-        if (items != null) {
+      val items = saved?.let { runCatching { queueRepository.mediaItems(it) }.getOrNull() }
+      if (saved != null && items != null) {
+        audiobookSnapshot.refresh()
+        MediaSession.MediaItemsWithStartPosition(items, saved.currentIndex, saved.positionMs)
+      } else {
+        resumptionQueue.mostRecent()?.let { queue ->
           audiobookSnapshot.refresh()
-          settable.set(
-            MediaSession.MediaItemsWithStartPosition(items, saved.currentIndex, saved.positionMs),
+          MediaSession.MediaItemsWithStartPosition(
+            queueRepository.mediaItems(queue),
+            queue.startIndex,
+            C.TIME_UNSET,
           )
-          return@launch
         }
       }
-      val queue = runCatching { resumptionQueue.mostRecent() }.getOrNull()
-      if (queue == null) {
-        settable.setException(UnsupportedOperationException(NOTHING_TO_RESUME))
-        return@launch
-      }
-      audiobookSnapshot.refresh()
-      settable.set(
-        MediaSession.MediaItemsWithStartPosition(
-          queueRepository.mediaItems(queue),
-          queue.startIndex,
-          C.TIME_UNSET,
-        ),
-      )
     }
-    return settable
   }
 
   /**
@@ -402,15 +389,12 @@ class MuPlayLibraryCallback @Inject constructor(
         MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, C.TIME_UNSET),
       )
     }
-    return future(MediaSession.MediaItemsWithStartPosition(emptyList(), 0, C.TIME_UNSET)) {
+    return queueOrRefusal(NOTHING_TO_PLAY) {
       // The Assistant, with this app already connected: Media3 turns a legacy `playFromSearch` into
       // `onSetMediaItems` carrying a query on the item's request metadata and no usable media id at
       // all. Checked *before* the browse-id expansion, because that id is a placeholder.
       val spoken = mediaItems.singleOrNull()?.requestMetadata?.searchQuery
-      if (spoken != null) {
-        return@future spokenQueue(spoken)
-          ?: MediaSession.MediaItemsWithStartPosition(emptyList(), 0, C.TIME_UNSET)
-      }
+      if (spoken != null) return@queueOrRefusal spokenQueue(spoken)
 
       val selection = mediaItems.singleOrNull()
         ?.takeIf { it.localConfiguration == null }
@@ -489,20 +473,38 @@ class MuPlayLibraryCallback @Inject constructor(
     SettableFuture.create<T>().apply { set(value) }
 
   /**
+   * Runs [block] off the session thread and answers Media3 with the queue it finds, or refuses the
+   * request with [refusal] when there is none: [block] gave null, an empty queue, or failed.
+   *
+   * **Never an empty queue.** Media3 gives the player whatever it is answered, and an empty answer
+   * takes away the queue that was playing. A shuffle asks the server, so one tapped in a car with
+   * no network stopped the music that was on the phone, and `QueueKeeper` then forgot the saved
+   * queue as well. A failed future is dropped by Media3 before it reaches the player: its 1.11.0
+   * `MediaSessionLegacyStub` ignores it, and a `MediaController` is told of the error.
+   */
+  private fun queueOrRefusal(
+    refusal: String,
+    block: suspend () -> MediaSession.MediaItemsWithStartPosition?,
+  ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+    val settable = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+    scope.launch {
+      val queue = runCatching { block() }.getOrNull()?.takeIf { it.mediaItems.isNotEmpty() }
+      if (queue == null) settable.setException(UnsupportedOperationException(refusal))
+      else settable.set(queue)
+    }
+    return settable
+  }
+
+  /**
    * Runs [block] off the session thread and answers Media3 with its result, or with [onFailure].
    *
-   * The playback twin of [future] below, and it needs its own because the two answer different
-   * shapes: a browse call has `LibraryResult.ofError` to say "that went wrong", and a playback call
-   * has no error channel at all -- `onAddMediaItems` returns a bare list. An exception on the
-   * future would reach Media3 as an `ExecutionException` it logs and swallows, so the failure
-   * arrives as *nothing played, no reason given* either way; answering with an empty queue at least
-   * leaves the session in a state a controller can retry from.
+   * A failure is an answer rather than an exception on the future, deliberately: Media3 logs an
+   * exception here, and it reaches a driver as an empty screen with no explanation.
    *
    * **The throwable is not logged, and that is this module's standing rule rather than an
-   * omission** -- `ConventionTest`'s *nothing in the media module logs*, which the plan's own
-   * sketch of this method would have broken. Every `MediaItem` in scope here is one `toString()`
-   * away from an authenticated Subsonic URL, and a queue that will not build is exactly the moment
-   * somebody reaches for a log line.
+   * omission.** `ConventionTest`'s *nothing in the media module logs* holds it: every `MediaItem`
+   * this class builds is one `toString()` away from an authenticated Subsonic URL, and a browse
+   * failure or a queue that will not build is the moment somebody reaches for a log line.
    */
   private fun <T : Any> future(onFailure: T, block: suspend () -> T): ListenableFuture<T> {
     val settable = SettableFuture.create<T>()
@@ -513,34 +515,14 @@ class MuPlayLibraryCallback @Inject constructor(
   }
 
   /**
-   * Runs [block] off the session thread and answers Media3 with its result.
-   *
-   * A failure becomes `ERROR_UNKNOWN` rather than an exception on the future, deliberately: an
-   * exception here is logged by Media3 and reaches a driver as an empty screen with no explanation,
-   * whereas an error result is rendered as an error. `BrowseId.Track`'s own
-   * `IllegalArgumentException` (Task 1) is the one this actually catches.
-   *
-   * **The throwable is not logged, and that is this module's standing rule rather than an
-   * omission.** `ConventionTest`'s *nothing in the media module logs* holds it: every `MediaItem`
-   * this class builds is one `toString()` away from an authenticated Subsonic URL, and a browse
-   * failure is the moment somebody reaches for a log line.
+   * [future] for a browse answer: a failure becomes `ERROR_UNKNOWN`, which a car draws as an error.
+   * `BrowseId.Track`'s own `IllegalArgumentException` (Task 1) is the one this actually catches.
    */
   // `T : Any`: Media3 declares `LibraryResult.ofError` as `<V> LibraryResult<V>` under
   // `@NonNull` defaults, so Kotlin reads `V` as non-nullable and a plain `<T>` here cannot
   // satisfy it. Both call sites pass a non-null payload type anyway.
-  private fun <T : Any> future(
-    block: suspend () -> LibraryResult<T>,
-  ): ListenableFuture<LibraryResult<T>> {
-    val future = SettableFuture.create<LibraryResult<T>>()
-    scope.launch {
-      // `<T>` spelled out: without it Kotlin infers `LibraryResult<T & Any>` from the platform
-      // signature and the two arms of `getOrElse` no longer agree.
-      val result: LibraryResult<T> = runCatching { block() }
-        .getOrElse { LibraryResult.ofError<T>(SessionError.ERROR_UNKNOWN) }
-      future.set(result)
-    }
-    return future
-  }
+  private fun <T : Any> future(block: suspend () -> LibraryResult<T>): ListenableFuture<LibraryResult<T>> =
+    future(LibraryResult.ofError<T>(SessionError.ERROR_UNKNOWN), block)
 
   companion object {
     /**
@@ -551,5 +533,8 @@ class MuPlayLibraryCallback @Inject constructor(
      * blew up" both arrive as a failed future, and only one of them is correct behaviour.
      */
     const val NOTHING_TO_RESUME = "no unfinished book to resume"
+
+    /** Why a request to play was refused: what it names is not here, or cannot be reached now. */
+    const val NOTHING_TO_PLAY = "nothing to play for this request"
   }
 }

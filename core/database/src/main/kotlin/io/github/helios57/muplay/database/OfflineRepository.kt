@@ -4,6 +4,7 @@ import io.github.helios57.muplay.database.dao.OfflineDao
 import io.github.helios57.muplay.database.entity.OfflinePlaylistEntity
 import io.github.helios57.muplay.database.entity.OfflinePlaylistRow
 import io.github.helios57.muplay.database.entity.OfflinePlaylistSongEntity
+import io.github.helios57.muplay.database.entity.PendingSongRow
 import io.github.helios57.muplay.model.Playlist
 import io.github.helios57.muplay.model.Song
 import java.time.Clock
@@ -54,10 +55,20 @@ class OfflineRepository @Inject constructor(
   /** Forgets [playlistId]. Returns the song ids whose audio can now be deleted. */
   suspend fun remove(playlistId: String): List<String> = dao.remove(playlistId)
 
-  /** Songs a saved playlist holds whose audio is not on the phone yet. */
-  suspend fun pending(): List<Song> = dao.pending().map(MirrorMapper::song)
+  /**
+   * Brings the saved playlists in line with what [PlaylistRepository] last read of them, and returns
+   * the song ids whose audio can now be deleted. One the server deleted stays: the listener asked
+   * for it, and only the listener lets go of it.
+   */
+  suspend fun followServer(): List<String> = dao.followServer()
+
+  /** Songs a saved playlist holds whose audio is not on the phone yet, always in the same order. */
+  suspend fun pending(): List<PendingSongRow> = dao.pending()
 
   suspend fun downloadedIds(): Set<String> = dao.downloadedIds().toSet()
+
+  /** Every song a saved playlist holds, whether or not its audio has arrived. */
+  suspend fun heldIds(): Set<String> = dao.heldIds().toSet()
 
   /**
    * Records [songId]'s audio as on the phone. False when no saved playlist holds it any more -- it

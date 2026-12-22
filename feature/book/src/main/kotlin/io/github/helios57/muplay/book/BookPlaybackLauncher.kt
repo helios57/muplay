@@ -2,7 +2,9 @@ package io.github.helios57.muplay.book
 
 import io.github.helios57.muplay.database.AudiobookRepository
 import io.github.helios57.muplay.media.AudiobookSnapshot
+import io.github.helios57.muplay.media.PlaybackConnection
 import io.github.helios57.muplay.media.PlaybackLauncher
+import io.github.helios57.muplay.media.ProgressGate
 import io.github.helios57.muplay.model.ResumePoint
 import io.github.helios57.muplay.model.Song
 import javax.inject.Inject
@@ -28,17 +30,26 @@ internal fun startIndexFor(files: List<Song>, mediaId: String): Int =
   files.indexOfFirst { it.id == mediaId }.coerceAtLeast(0)
 
 /**
- * The three things a listener can ask a book to do.
+ * Where [mediaId] is in the queue, or -1.
  *
- * Each one is a *start index* and nothing else. The position is not this class's to choose and
+ * The item being played first: one file can be in a queue twice, and the first of the two would
+ * send a seek inside this file to another place in the queue.
+ */
+internal fun queueIndexOf(queue: List<String>, currentIndex: Int, mediaId: String): Int =
+  if (queue.getOrNull(currentIndex) == mediaId) currentIndex else queue.indexOf(mediaId)
+
+/**
+ * What a listener can ask a book to do.
+ *
+ * Playing is a *start index* and nothing else. The position is not this class's to choose and
  * cannot be: `MuPlayer`'s seam discards the position argument of `setMediaItems` and asks
  * `ResumePolicy` instead. That is why "start from the beginning" below is expressed as **clearing
  * the progress** rather than as asking for zero — asking for zero would be answered with the
  * stored position, correctly.
  *
- * Every method refreshes [AudiobookSnapshot] **before** the queue is set. The policy reads memory,
- * by design (Plan 3 forbids a Room read on the player's application thread), and a stale snapshot
- * resumes at zero — silently, and only on the run where nothing warmed it.
+ * The policy reads memory, by design (Plan 3 forbids a Room read on the player's application
+ * thread), and `QueueRepository` refreshes that memory before any queue with a book in it is set,
+ * so nothing here has to.
  *
  * ### Why this delegates to [PlaybackLauncher] rather than driving a controller itself
  *
@@ -56,41 +67,95 @@ internal fun startIndexFor(files: List<Song>, mediaId: String): Int =
 class BookPlaybackLauncher @Inject constructor(
   private val audiobookRepository: AudiobookRepository,
   private val playbackLauncher: PlaybackLauncher,
+  private val playbackConnection: PlaybackConnection,
   private val audiobookSnapshot: AudiobookSnapshot,
+  private val progressGate: ProgressGate,
 ) {
 
   /** "Carry on" — the file the listener was last in. */
   suspend fun resume(bookId: String) {
     val files = audiobookRepository.files(bookId)
-    play(files, startIndexFor(files, audiobookRepository.resumePoint(bookId)))
+    playbackLauncher.play(files, startIndexFor(files, audiobookRepository.resumePoint(bookId)))
   }
 
   /** "Play *this* part" — the file the listener named, wherever the stored position is. */
   suspend fun playFile(bookId: String, mediaId: String) {
     val files = audiobookRepository.files(bookId)
-    play(files, startIndexFor(files, mediaId))
+    playbackLauncher.play(files, startIndexFor(files, mediaId))
   }
+
+  /**
+   * A point in a file of the book, found in the queue by the file.
+   *
+   * By its index in the book it was wrong whenever the queue was not exactly the book: with a track
+   * queued in front, "next chapter" landed one file early. A file that is not in the queue any more
+   * is played from there, as part of its book.
+   */
+  suspend fun seekTo(mediaId: String, positionMs: Long) {
+    if (seekInQueue(mediaId, positionMs)) return
+    val bookId = audiobookSnapshot.itemFor(mediaId)?.bookId ?: return
+    playFile(bookId, mediaId)
+    seekInQueue(mediaId, positionMs)
+  }
+
+  private suspend fun seekInQueue(mediaId: String, positionMs: Long): Boolean =
+    playbackConnection.onController { controller ->
+      val queue = List(controller.mediaItemCount) { controller.getMediaItemAt(it).mediaId }
+      val index = queueIndexOf(queue, controller.currentMediaItemIndex, mediaId)
+      if (index >= 0) controller.seekTo(index, positionMs)
+      index >= 0
+    }
 
   /**
    * "Start again."
    *
    * Expressed by **clearing the book's progress**, not by asking for position 0 — the seam would
-   * resolve the stored position straight back. Clearing first, then refreshing the snapshot, is
-   * what makes the policy answer zero. It is also the more honest state: there is no position,
-   * rather than a position that happens to be zero beside a `lastPlayedAt` claiming otherwise.
-   */
-  suspend fun restart(bookId: String) {
-    audiobookRepository.restart(bookId)
-    play(audiobookRepository.files(bookId), 0)
-  }
-
-  /**
+   * resolve the stored position straight back. Clearing first is what makes the policy answer zero.
+   * It is also the more honest state: there is no position, rather than a position that happens to
+   * be zero beside a `lastPlayedAt` claiming otherwise.
+   *
    * No empty-list guard: `PlaybackLauncher.launchQueue` already answers `null` for an empty queue
    * rather than throwing, and that is gated by `PlaybackLauncherTest`. A second guard here would
    * be an untested branch duplicating a tested one.
    */
-  private suspend fun play(files: List<Song>, startIndex: Int) {
+  suspend fun restart(bookId: String) {
+    decide(bookId) { audiobookRepository.restart(bookId) }
+    playbackLauncher.play(audiobookRepository.files(bookId), 0)
+  }
+
+  /** The player keeps its place, so that a tap on the wrong button costs nothing. */
+  suspend fun markFinished(bookId: String) {
+    decide(bookId) { audiobookRepository.markFinished(bookId) }
+  }
+
+  suspend fun markUnfinished(bookId: String) {
+    decide(bookId) { audiobookRepository.markUnfinished(bookId) }
+  }
+
+  /**
+   * "I have not started this book." [restart] without the playing: a loaded player is taken back to
+   * the beginning too, or the next press of play would carry on from the place just forgotten.
+   */
+  suspend fun markNotStarted(bookId: String) {
+    val loaded = decide(bookId) { audiobookRepository.restart(bookId) }
+    if (!loaded) return
+    audiobookRepository.files(bookId).firstOrNull()?.let { seekInQueue(it.id, 0L) }
+  }
+
+  /**
+   * Makes [change], and keeps the player from writing over it: see [ProgressGate].
+   *
+   * A book that is playing is paused first. "Finished" on a book that goes on talking is undone by
+   * its very next sentence, and that is what used to happen.
+   *
+   * @return whether the player has this book loaded.
+   */
+  private suspend fun decide(bookId: String, change: suspend () -> Unit): Boolean {
+    val files = audiobookRepository.fileIds(bookId)
+    val loaded = playbackConnection.state.value.mediaId in files
+    if (loaded) playbackConnection.onController { it.pause() }
+    progressGate.holding(files, change)
     audiobookSnapshot.refresh()
-    playbackLauncher.play(files, startIndex)
+    return loaded
   }
 }

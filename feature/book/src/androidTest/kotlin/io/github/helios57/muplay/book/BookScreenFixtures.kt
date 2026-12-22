@@ -3,6 +3,7 @@ package io.github.helios57.muplay.book
 import io.github.helios57.muplay.media.BookChapter
 import io.github.helios57.muplay.model.BookSettings
 import io.github.helios57.muplay.model.BookSummary
+import io.github.helios57.muplay.model.Bookmark
 
 /**
  * Shared fixtures for this module's three instrumented suites.
@@ -122,6 +123,14 @@ internal fun chapters(): List<BookChapter> = listOf(
     bookStartMs = FIRST_CHAPTER_MS + SECOND_CHAPTER_MS,
   ),
 )
+
+/** One in each of two chapters. Only the first has a note, so the second is named by its chapter. */
+internal fun bookmarks(): List<Bookmark> = listOf(
+  Bookmark(1, STARTED_BOOK_ID, "file-1", 30_000L, NOTED_BOOKMARK, createdAtEpochMs = 2L),
+  Bookmark(2, STARTED_BOOK_ID, "file-1", FIRST_CHAPTER_MS + 45_000L, "", createdAtEpochMs = 1L),
+)
+
+internal const val NOTED_BOOKMARK = "The letter"
 
 /** 1.5x, so `formatSpeed` renders a decimal that a default-locale bug would render as `1,5`. */
 internal fun bookSettings(speed: Float = 1.5f, skipSilence: Boolean = false): BookSettings =

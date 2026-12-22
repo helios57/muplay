@@ -5,7 +5,9 @@ import io.github.helios57.muplay.cast.discovery.DiscoveryResult
 import io.github.helios57.muplay.cast.session.CastSessionState
 import java.net.URI
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
 
 /**
  * Hand-written seams for the two instrumented suites, plus the device fixtures they render.
@@ -21,9 +23,9 @@ internal object CastPickerFakes {
 
   class FakeDiscovery(private val result: DiscoveryResult = EMPTY) : CastDiscovery {
     var searchCount = 0
-    override suspend fun discover(): DiscoveryResult {
+    override fun discover(): Flow<DiscoveryResult> = flow {
       searchCount += 1
-      return result
+      emit(result)
     }
   }
 
@@ -37,7 +39,7 @@ internal object CastPickerFakes {
 
     override suspend fun castTo(device: CastDevice) {
       castTargets += device
-      published.value = CastSessionState.Playing(device.friendlyName)
+      published.value = CastSessionState.Playing(device.friendlyName, device.udn)
     }
 
     override suspend fun stopCasting() {

@@ -41,14 +41,14 @@ class IntegrationsPresenceViewModelTest {
   }
 
   @Test
-  fun `it starts false before the store has answered, so the destination is absent rather than flickering`() =
+  fun `before the store has answered it says it does not know, rather than no`() =
     runTest(dispatcher) {
-      // Read **without** advancing: this is the value the first composition sees. Fail-closed is the
-      // right direction for a destination -- absent-then-present is a screen arriving,
-      // present-then-absent is a `NavDisplay` holding a key it has no entry for.
+      // Read **without** advancing: this is the value the first composition sees, and after the
+      // system killed the process that composition can already have the requests screen on its
+      // restored back stack. "No" would take away a screen the user was just looking at.
       services.save(lidarrCredentials())
 
-      assertThat(IntegrationsPresenceViewModel(services).anyConfigured.value).isFalse()
+      assertThat(IntegrationsPresenceViewModel(services).anyConfigured.value).isNull()
     }
 
   @Test

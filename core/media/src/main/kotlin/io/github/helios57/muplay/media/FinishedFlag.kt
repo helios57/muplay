@@ -1,5 +1,7 @@
 package io.github.helios57.muplay.media
 
+import kotlin.math.abs
+
 /**
  * Whether a `media_progress` row is finished after one more write -- [ProgressWriter]'s whole
  * decision about the flag, with no Android, no Room and no clock in it.
@@ -43,6 +45,8 @@ internal object FinishedFlag {
   ): Boolean {
     if (reachedTheEnd) return true
     if (!wasFinished) return false
-    return newPositionMs >= storedPositionMs - REWIND_TOLERANCE_MS
+    // Either way: a book marked finished by hand keeps its real place, so listening on from there
+    // moves *forwards* and is still listening. At a real ending there is no forwards.
+    return abs(newPositionMs - storedPositionMs) <= REWIND_TOLERANCE_MS
   }
 }

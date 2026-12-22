@@ -112,7 +112,7 @@ object HttpWire {
    * 2. Any other transfer-coding -- **rejected**. A wrong body is worse than a clean refusal.
    * 3. `Content-Length` -- exactly that many bytes, and only once the declared length has been
    *    checked against [maxBytes]. That check is what makes the narrowing to `Int` below safe: a
-   *    declared `2147483648` used to reach `readNBytes` as a negative `Int` and raise
+   *    declared `2147483648` used to be narrowed to a negative `Int` and raise
    *    `IllegalArgumentException` (not an `IOException`, so a caller guarding a network call
    *    missed it), and `4294967296` narrowed to exactly `0` and produced a **silently empty body**.
    * 4. Neither header -- everything until the peer closes, which is legal under `Connection: close`
@@ -156,7 +156,24 @@ object HttpWire {
           "one body",
       )
     }
-    return input.readNBytes(contentLength.toInt())
+    return readUpTo(input, contentLength.toInt())
+  }
+
+  /**
+   * The next [count] bytes, or fewer when the peer closes first.
+   *
+   * `InputStream.readNBytes` does this too, and Android has it only since version 13. This module
+   * is compiled against a JDK, so nothing but the phone says so.
+   */
+  private fun readUpTo(input: InputStream, count: Int): ByteArray {
+    val bytes = ByteArray(count)
+    var filled = 0
+    while (filled < count) {
+      val read = input.read(bytes, filled, count - filled)
+      if (read < 0) return bytes.copyOf(filled)
+      filled += read
+    }
+    return bytes
   }
 
   /**
@@ -250,7 +267,7 @@ object HttpWire {
         readHeaders(input, endOfInputEndsBlock = true)
         return out.toByteArray()
       }
-      val chunk = input.readNBytes(size)
+      val chunk = readUpTo(input, size)
       if (chunk.size != size) {
         throw MalformedHttpException("a chunk declared $size bytes and carried ${chunk.size}")
       }

@@ -72,7 +72,14 @@ sealed interface BookUiState {
     val book: BookSummary,
     val chapters: Chapters,
     val settings: BookSettings,
-  ) : BookUiState
+    val bookmarks: List<BookmarkRow>,
+    /** A bookmark was just deleted here and can still be put back. */
+    val offersBookmarkUndo: Boolean,
+  ) : BookUiState {
+
+    /** What is left of the book, at the speed it is heard at. */
+    val remainingListeningMs: Long get() = listeningMs(book.remainingMs, settings.speed)
+  }
 }
 
 /**
@@ -94,7 +101,19 @@ internal fun bookUiState(
   bookId: String,
   chapters: BookUiState.Chapters,
   settings: BookSettings,
+  bookmarks: BookmarkEdits,
 ): BookUiState = when (val book = books.firstOrNull { it.bookId == bookId }) {
   null -> BookUiState.NotFound
-  else -> BookUiState.Content(book, chapters, settings)
+  else -> BookUiState.Content(
+    book = book,
+    chapters = chapters,
+    settings = settings,
+    bookmarks = bookmarkRows(bookmarks.bookmarks, timelineOf(chapters)),
+    offersBookmarkUndo = bookmarks.deleted != null,
+  )
+}
+
+private fun timelineOf(chapters: BookUiState.Chapters): List<BookChapter> = when (chapters) {
+  is BookUiState.Chapters.Ready -> chapters.chapters
+  BookUiState.Chapters.Reading, BookUiState.Chapters.Unavailable -> emptyList()
 }

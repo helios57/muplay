@@ -79,7 +79,15 @@ class UpnpRenderer(
   suspend fun setUri(item: CastItem) {
     // Look BEFORE setting: a grouped Sonos accepts the call and plays nothing, so checking
     // afterwards would leave a session that looks established and is not.
-    positionInfo().followedCoordinator?.let { throw RendererFollowsAnotherException(it) }
+    //
+    // A renderer that refuses the question -- some do while stopped, which is exactly when the next
+    // track is handed over -- is not a Sonos follower. Sonos always answers it.
+    val following = try {
+      positionInfo().followedCoordinator
+    } catch (refused: UpnpErrorException) {
+      null
+    }
+    following?.let { throw RendererFollowsAnotherException(it) }
 
     avTransport(
       "SetAVTransportURI",

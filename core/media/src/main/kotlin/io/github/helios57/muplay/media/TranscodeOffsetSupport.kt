@@ -37,10 +37,10 @@ import kotlinx.coroutines.withContext
  * here, beside the answer it was negotiated with, keeps one object holding one session's worth of
  * "what this server can do", rather than a second class holding a second copy of the credentials.
  *
- * The session-scoped assumption is stated rather than hidden: [refresh] runs once per
- * `MuPlaybackService` lifetime, and a user who signs into a **different server** without the
- * service being recreated keeps the previous server's answer and the previous server's source until
- * it is. That is the same window [isSupported] has always had; nothing here narrows or widens it.
+ * The answer belongs to the account it was asked for. [SubsonicSourceProvider] hands out the same
+ * source for as long as the credentials are the same, so a different one means another sign-in, and
+ * [refreshIfUnknown] asks again: the old answer would be about the wrong server, and the old source
+ * would seek with a login that is no longer this phone's.
  */
 // `androidx.annotation.OptIn`, not `kotlin.OptIn` -- see `MuPlayerFactory` for the full argument.
 // `MediaItem.Builder.setCustomCacheKey` is the `@UnstableApi` member used below, and the Kotlin
@@ -50,6 +50,7 @@ import kotlinx.coroutines.withContext
 @Singleton
 class TranscodeOffsetSupport @Inject constructor(
   private val sourceProvider: SubsonicSourceProvider,
+  private val dataSources: MuPlayDataSourceFactory,
 ) : TranscodeSeekSupport {
 
   @Volatile private var negotiated: Negotiated? = null
@@ -58,17 +59,18 @@ class TranscodeOffsetSupport @Inject constructor(
   val isSupported: Boolean get() = negotiated?.supportsOffset == true
 
   /**
-   * Negotiates capabilities once, if that has not already succeeded.
+   * Negotiates capabilities once per account, if that has not already succeeded.
    *
-   * Called by `PlaybackLauncher` on every play, which costs one round trip per session and none
-   * afterwards. **Not** from `MuPlaybackService.onCreate`, which is where it started and is the
+   * Called by `QueueRepository` for every queue with a transcode in it, which costs one round trip
+   * per session and none afterwards. **Not** from `MuPlaybackService.onCreate`, which is where it started and is the
    * wrong place: the service is created the first time anything binds a `MediaController`, which
    * on a first run is *before* the user has finished signing in. The negotiation then failed, and
    * because it ran once per service lifetime the gate answered "not supported" for the rest of the
    * session -- withdrawing the seek bar on every transcode, silently and for the wrong reason.
    */
   override suspend fun refreshIfUnknown() {
-    if (negotiated == null) refresh()
+    val source = withContext(Dispatchers.IO) { runCatching { sourceProvider.current() }.getOrNull() }
+    if (source == null || negotiated?.source !== source) refresh()
   }
 
   /**
@@ -99,6 +101,10 @@ class TranscodeOffsetSupport @Inject constructor(
       serverSupportsTranscodeOffset = isSupported,
       targetPositionMs = targetPositionMs,
     )
+
+  /** An item that starts inside the track is never kept, so only the whole track's own can be. */
+  override fun isWholeOnPhone(mediaItem: MediaItem): Boolean =
+    MediaItems.timeOffsetMsOf(mediaItem) == 0L && dataSources.holdsWhole(mediaItem.mediaId)
 
   /**
    * [mediaItem] with its URI rebuilt at [timeOffsetSeconds], its cache key moved with it, and the

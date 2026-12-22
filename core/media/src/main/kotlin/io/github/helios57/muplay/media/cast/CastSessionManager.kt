@@ -13,7 +13,10 @@ import io.github.helios57.muplay.cast.session.CastSession
 import io.github.helios57.muplay.cast.session.CastSessionState
 import io.github.helios57.muplay.cast.soap.SoapClient
 import io.github.helios57.muplay.media.ArtworkUrls
+import io.github.helios57.muplay.media.MediaItems
+import io.github.helios57.muplay.media.TranscodeSeekSupport
 import io.github.helios57.muplay.media.MuPlayer
+import io.github.helios57.muplay.media.PauseRewind
 import io.github.helios57.muplay.media.PlaybackOutputSwitch
 import io.github.helios57.muplay.media.ProgressWriter
 import io.github.helios57.muplay.media.ResumeTarget
@@ -30,6 +33,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Starts and ends a cast session, and moves playback between the phone and a speaker **without
@@ -82,6 +88,8 @@ class CastSessionManager @Inject constructor(
    * from. See [io.github.helios57.muplay.media.ArtworkUri] for why the item does not carry one.
    */
   private val artworkUrls: ArtworkUrls,
+  private val transcodeSeek: TranscodeSeekSupport,
+  private val keepAwake: CastKeepAwake,
   @CastCommands private val scope: CoroutineScope,
 ) {
 
@@ -108,15 +116,24 @@ class CastSessionManager @Inject constructor(
    */
   private var progressWriter: ProgressWriter? = null
 
+  /** The UDN of the speaker [castPlayer] drives. */
+  private var castUdn: String? = null
+
   /**
-   * True once a [CastSessionState.Failed] or [CastSessionState.Lost] has been reported.
+   * Which cast is the current one. Moves on with every new cast **and** every hand-back.
    *
-   * Its whole job is to stop **the consequences of a failure erasing its diagnosis**: handing back
-   * releases the session, releasing it reports `Idle`, and `Idle` overwriting `Failed("… refused:
-   * 714 …")` would leave the user with a picker that says nothing happened. Cleared by the next
-   * [castTo] or [stopCasting], both of which are the user saying something new.
+   * A session reports from a background coroutine and is released asynchronously, so a report can
+   * arrive after its session stopped mattering: the `Idle` of a release would erase the failure that
+   * caused it, and the last word of the speaker just left would end the one just chosen.
    */
-  private var terminal = false
+  @Volatile
+  private var currentCast = 0
+
+  /** One handover at a time: both directions suspend half way, to write the position down. */
+  private val handovers = Mutex()
+
+  /** The speaker given up last, and the player that may still be on its way to stopping it. */
+  private var leaving: Pair<String?, UpnpPlayer>? = null
 
   private val mainScope = CoroutineScope(
     SupervisorJob() +
@@ -134,6 +151,9 @@ class CastSessionManager @Inject constructor(
    * Call on the player's application thread. Returns as soon as the incoming player has been told
    * what to play; the speaker's own answer arrives through [state] and through the player's
    * listeners.
+   *
+   * Choosing another speaker while one is playing moves playback over and silences the first.
+   * Choosing the one that is already playing changes nothing.
    */
   // `incoming` is a [MuPlayer], and `MuPlayer` is a `ForwardingPlayer`, which is `@UnstableApi` --
   // so `prepare()` and `play()` resolve to `ForwardingPlayer`'s members rather than `Player`'s and
@@ -145,10 +165,17 @@ class CastSessionManager @Inject constructor(
   // clean and fails much later at `lintDebug`. This file arrived on master having done exactly
   // that -- green in its own worktree, red on the first `--no-build-cache check` after the merge.
   @androidx.annotation.OptIn(UnstableApi::class)
-  suspend fun castTo(device: CastDevice) {
+  suspend fun castTo(device: CastDevice): Unit = handovers.withLock {
     val outgoing = switch.current() ?: return
-    terminal = false
-    _state.value = CastSessionState.Connecting(device.friendlyName)
+    val previous = castPlayer
+    if (previous != null && castUdn == device.udn) return
+    val cast = ++currentCast
+    _state.value = CastSessionState.Connecting(device.friendlyName, device.udn)
+    // The `Stop` still on its way to this very speaker would silence what is about to start.
+    leaving?.takeIf { (udn, _) -> udn == device.udn }?.let { (_, player) ->
+      withTimeoutOrNull(LEAVE_TIMEOUT_MS) { player.awaitCommands() }
+    }
+    leaving = previous?.let { castUdn to it }
     val handover = snapshot(outgoing)
 
     val remote = UpnpPlayer(
@@ -168,14 +195,15 @@ class CastSessionManager @Inject constructor(
         scope = scope,
         nowMs = clock::millis,
         onPlaybackChanged = onPlaybackChanged,
-        onSessionStateChanged = ::handleSessionState,
+        onSessionStateChanged = { state -> handleSessionState(cast, state) },
       )
     }
     castPlayer = remote
+    castUdn = device.udn
     // Wrapped in the same seam the local player wears, and that is not symmetry for its own sake:
     // an unwrapped remote would be the one code path in this application that can set a playback
     // position, sitting inside the object a `MediaController` in a car reaches.
-    val incoming = MuPlayer(remote, oneShot)
+    val incoming = MuPlayer(remote, oneShot, pauseRewind = PauseRewind(clock))
 
     // 1 then 2 -- see this class's KDoc.
     handover?.let {
@@ -191,38 +219,51 @@ class CastSessionManager @Inject constructor(
     // records nothing at all while a book plays on a speaker, and nobody finds out until they lose
     // their place.
     progressWriter?.attach(incoming)
+    keepAwake.follow(incoming)
+    // Only now, when nothing reads from it any more. See `handBackTo`.
+    previous?.let { runCatching { it.release() } }
     // 3: an ordinary `setMediaItems`, with a zero position. The seam is fed, not bypassed -- the
     // position comes from the policy, which is what step 2 armed.
     incoming.setMediaItems(handover?.items.orEmpty().toMutableList(), handover?.index ?: 0, 0L)
     incoming.prepare()
+    incoming.repeatMode = handover?.repeatMode ?: Player.REPEAT_MODE_OFF
     if (handover?.wasPlaying == true) incoming.play()
   }
 
   /** Back to the phone, at the second the speaker had reached. Call on the application thread. */
-  suspend fun stopCasting() {
-    if (castPlayer == null) return
+  suspend fun stopCasting(): Unit = handovers.withLock {
     handBackTo(forcePaused = false)
-    terminal = false
     _state.value = CastSessionState.Idle
   }
 
   /**
-   * Every state the session reports, and the two that end it.
+   * The playback service is going away and has released whatever was playing.
+   *
+   * This class is a `@Singleton` and outlives it: the next service brings a new local player, and
+   * must not find a cast that is not there. Call on the application thread.
+   */
+  fun onServiceDestroyed() {
+    currentCast++
+    castPlayer = null
+    castUdn = null
+    progressWriter = null
+    keepAwake.follow(null)
+    _state.value = CastSessionState.Idle
+  }
+
+  /**
+   * Every state the current session reports, and the two that end it.
    *
    * A speaker that failed or vanished hands playback back **paused**. The spec says playback
    * stopping when the phone leaves the network is intended behaviour; losing the listener's place
    * is not, and neither is starting audio out of a phone's own loudspeaker in somebody's pocket.
    */
-  internal fun handleSessionState(state: CastSessionState) {
-    when {
-      state is CastSessionState.Failed || state is CastSessionState.Lost -> {
-        terminal = true
-        _state.value = state
-        mainScope.launch { handBackTo(forcePaused = true) }
-      }
-      // The `Idle` that the hand-back's own `release()` reports. See [terminal].
-      terminal -> Unit
-      else -> _state.value = state
+  private fun handleSessionState(cast: Int, state: CastSessionState) {
+    if (cast != currentCast) return
+    _state.value = state
+    if (state !is CastSessionState.Failed && state !is CastSessionState.Lost) return
+    mainScope.launch {
+      handovers.withLock { if (cast == currentCast) handBackTo(forcePaused = true) }
     }
   }
 
@@ -234,6 +275,7 @@ class CastSessionManager @Inject constructor(
     val remote = castPlayer ?: return
     val local = switch.localPlayer() ?: return
     val active = switch.current() ?: return
+    currentCast++
     castPlayer = null
 
     val handover = snapshot(active)
@@ -248,7 +290,10 @@ class CastSessionManager @Inject constructor(
     // player that still answers. A released `SimpleBasePlayer` is not a good place to be tidying up
     // from, and the failure would be a stack trace during a speaker outage.
     progressWriter?.attach(local)
+    keepAwake.follow(null)
     runCatching { remote.release() }
+    leaving = castUdn to remote
+    castUdn = null
     // The session's own `release()` revokes too; this is here because the commonest reason to hand
     // back is that the speaker stopped answering, and that path has already thrown once. A proxy
     // still serving after its session has ended is a capability lying on the LAN with nobody
@@ -257,6 +302,8 @@ class CastSessionManager @Inject constructor(
 
     local.setMediaItems(handover?.items.orEmpty().toMutableList(), handover?.index ?: 0, 0L)
     local.prepare()
+    // Also when it was off: the phone's own player still has what it was left at.
+    handover?.let { local.repeatMode = it.repeatMode }
     if (!forcePaused && handover?.wasPlaying == true) local.play()
   }
 
@@ -266,6 +313,7 @@ class CastSessionManager @Inject constructor(
     val index: Int,
     val items: List<MediaItem>,
     val wasPlaying: Boolean,
+    val repeatMode: Int,
   )
 
   private fun snapshot(player: Player): Handover? {
@@ -276,8 +324,23 @@ class CastSessionManager @Inject constructor(
       // `media_progress` would sort ahead of every real one.
       positionMs = player.currentPosition.coerceAtLeast(0L),
       index = player.currentMediaItemIndex,
-      items = (0 until player.mediaItemCount).map(player::getMediaItemAt),
-      wasPlaying = player.isPlaying,
+      items = (0 until player.mediaItemCount).map { fromItsStart(player.getMediaItemAt(it)) },
+      // Not `isPlaying`, which is false while it buffers: casting in the first second of a track
+      // used to arrive on the speaker paused.
+      wasPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED,
+      repeatMode = player.repeatMode,
     )
+  }
+
+  /**
+   * A transcode that was seeked carries a URL that begins inside the track, and [Handover.positionMs]
+   * is counted from the track's own start. Handed over together they are out by the seek.
+   */
+  private fun fromItsStart(item: MediaItem): MediaItem =
+    if (MediaItems.timeOffsetMsOf(item) == 0L) item else transcodeSeek.reissue(item, 0)
+
+  private companion object {
+    /** How long a speaker gets to finish stopping before it is given something new to play. */
+    const val LEAVE_TIMEOUT_MS = 3_000L
   }
 }

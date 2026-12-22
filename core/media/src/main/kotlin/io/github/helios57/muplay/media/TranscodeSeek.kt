@@ -98,6 +98,9 @@ object TranscodeSeek {
   fun cacheKeyFor(mediaId: String, timeOffsetSeconds: Int): String =
     if (timeOffsetSeconds <= 0) mediaId else "$mediaId$OFFSET_KEY_SEPARATOR$timeOffsetSeconds"
 
+  /** Whether [cacheKey] is one [cacheKeyFor] made for a stream that starts inside the track. */
+  fun isOffsetKey(cacheKey: String): Boolean = OFFSET_KEY_SEPARATOR in cacheKey
+
   /**
    * Separates a track id from an offset in a cache key. `@` rather than `-` or `:` because Subsonic
    * ids are opaque and this one must not be a character an id can contain: Navidrome's are

@@ -5,13 +5,16 @@ import android.os.Bundle
 import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.helios57.muplay.database.entity.MediaProgressEntity
+import io.github.helios57.muplay.media.MediaItems
 import io.github.helios57.muplay.media.NoOpPlayer
+import io.github.helios57.muplay.media.SavedQueue
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -122,6 +125,25 @@ class PlaybackResumptionTest {
     // ...and it holds a real answer, not merely a latch that flipped: the item the queue starts on
     // has the position the seed wrote for it.
     assertThat(graph.audiobookSnapshot.itemFor("bk-second-p1")?.positionMs).isEqualTo(50_000L)
+  }
+
+  /** What the listener left comes before the newest book, and goes on in the song it stopped in. */
+  @Test
+  fun theQueueTheListenerLeftComesBackAtTheSecondItWasLeftAt() {
+    build()
+    val songs = runBlocking {
+      listOf("tr-r1", "tr-a2").map { checkNotNull(graph.browseRepository.song(it)) { "no song $it" } }
+    }
+    runBlocking {
+      graph.queueStore.save(SavedQueue(songs, 1, 42_000L, Player.REPEAT_MODE_OFF, shuffle = false))
+    }
+
+    val answer = resume()
+
+    assertThat(answer.mediaItems.map { it.mediaId }).containsExactlyElementsOf(songs.map { it.id })
+    assertThat(answer.startIndex).isEqualTo(1)
+    // On the item, because `MuPlayer` discards `startPositionMs`.
+    assertThat(answer.mediaItems.map(MediaItems::resumeAtMsOf)).containsExactly(0L, 42_000L)
   }
 
   @Test

@@ -3,6 +3,7 @@ package io.github.helios57.muplay.database.entity
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import io.github.helios57.muplay.database.SearchText
 
 /**
  * A mirrored track.
@@ -85,4 +86,11 @@ data class SongEntity(
    * so that refresh happens on the next poll rather than whenever the server next rescans.
    */
   val path: String? = null,
+  /**
+   * What a search compares against: title, artist and album, folded by [SearchText].
+   *
+   * Derived from the other columns and defaulted from them, so no caller can store a row that a
+   * search would miss. The next schema version that changes the folding has to fill it again.
+   */
+  val searchText: String = SearchText.of(title, artistName, albumName),
 )

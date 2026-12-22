@@ -63,6 +63,14 @@ class NavidromeLoadErrorHandlingPolicyTest {
   }
 
   @Test
+  fun anErrorDocumentInPlaceOfTheSongIsNotAskedForAgain() {
+    // Media3's own answer at attempt 1 is a retry, at once.
+    val refused = HttpDataSource.InvalidContentTypeException("application/json", dataSpec())
+
+    assertThat(policy.getRetryDelayMsFor(loadError(refused, errorCount = 1))).isEqualTo(C.TIME_UNSET)
+  }
+
+  @Test
   fun theRetryAfterHeaderIsReadOutOfTheExceptionAndNotAssumed() {
     // Two different header values at the same attempt count, and neither is a number Media3's own
     // formula or this policy's backoff would ever produce at errorCount 1 (1_000). A forwarder

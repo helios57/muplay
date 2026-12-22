@@ -18,6 +18,7 @@ class BookActionsTest {
     assertThat(actions.offersStartOver).isFalse
     assertThat(actions.confirmsStartOver).isFalse
     assertThat(actions.finishToggle).isEqualTo(FinishToggle.MarkFinished)
+    assertThat(actions.offersNotStarted).isFalse
   }
 
   @Test
@@ -28,6 +29,7 @@ class BookActionsTest {
     assertThat(actions.offersStartOver).isTrue
     assertThat(actions.confirmsStartOver).isTrue
     assertThat(actions.finishToggle).isEqualTo(FinishToggle.MarkFinished)
+    assertThat(actions.offersNotStarted).isTrue
   }
 
   @Test
@@ -37,6 +39,7 @@ class BookActionsTest {
     assertThat(actions.primary).isEqualTo(BookPrimary.ListenAgain)
     assertThat(actions.offersStartOver).isFalse
     assertThat(actions.finishToggle).isEqualTo(FinishToggle.MarkUnfinished)
+    assertThat(actions.offersNotStarted).isTrue
   }
 
   @Test

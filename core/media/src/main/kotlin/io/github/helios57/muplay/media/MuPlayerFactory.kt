@@ -9,6 +9,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.time.Clock
 import javax.inject.Inject
 
 /**
@@ -101,6 +102,8 @@ class MuPlayerFactory @Inject constructor(
   // task removes. The Kotlin default below exists only for the nine hand-constructions in this
   // module's own instrumented suites, none of which plays a transcode.
   private val transcodeSeek: TranscodeSeekSupport = TranscodeSeekSupport.None,
+  // The same reasoning: without it a book resumes mid-word however long it was paused.
+  private val clock: Clock? = null,
 ) {
 
   /**
@@ -139,7 +142,8 @@ class MuPlayerFactory @Inject constructor(
    * [transcodeSeek] would produce a player that plays, passes every unit test, and moves the seek
    * bar without moving the audio inside the one format this app transcodes.
    */
-  fun wrap(exoPlayer: ExoPlayer): MuPlayer = MuPlayer(exoPlayer, resumePolicy, transcodeSeek)
+  fun wrap(exoPlayer: ExoPlayer): MuPlayer =
+    MuPlayer(exoPlayer, resumePolicy, transcodeSeek, clock?.let(::PauseRewind))
 
   /**
    * The **raw** player, for the three device suites whose subject is an `ExoPlayer` behaviour

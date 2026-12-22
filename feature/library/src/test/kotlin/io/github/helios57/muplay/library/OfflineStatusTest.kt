@@ -1,8 +1,10 @@
 package io.github.helios57.muplay.library
 
 import io.github.helios57.muplay.database.OfflinePlaylist
+import io.github.helios57.muplay.database.StoredPlaylists
 import io.github.helios57.muplay.database.SyncFailure
 import io.github.helios57.muplay.media.DownloadActivity
+import io.github.helios57.muplay.media.StallCause
 import io.github.helios57.muplay.model.Playlist
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -34,15 +36,32 @@ class OfflineStatusTest {
 
   @Test
   fun `a stalled download says it paused rather than that it is still going`() {
-    val status = offlineStatus(saved("a", 2), DownloadActivity.Stalled("timeout"))
+    val status = offlineStatus(saved("a", 2), DownloadActivity.Stalled(StallCause.UNREACHABLE))
 
-    assertThat(status).isEqualTo(OfflineStatus.Paused(2, 3))
+    assertThat(status).isEqualTo(OfflineStatus.Paused(2, 3, StallCause.UNREACHABLE))
     assertThat(status.label()).contains("paused").contains("2 of 3")
   }
 
   @Test
+  fun `a stalled download names its own reason, and offers to try again where that can help`() {
+    val paused = StallCause.entries.associateWith { OfflineStatus.Paused(2, 3, it) }
+
+    assertThat(paused.mapValues { it.value.label()!!.substringAfter("on this phone. ") }).isEqualTo(
+      mapOf(
+        StallCause.UNREACHABLE to "The server could not be reached.",
+        StallCause.REFUSED to "The server did not send the others.",
+        StallCause.NOT_STORED to "The others could not be stored; the phone may be full.",
+        StallCause.METERED to "The others were added later and wait for Wi-Fi.",
+      ),
+    )
+    assertThat(paused.filterValues { it.canRetry() }.keys)
+      .containsExactly(StallCause.UNREACHABLE, StallCause.REFUSED, StallCause.NOT_STORED)
+    assertThat(OfflineStatus.Downloading(1, 3).canRetry()).isFalse
+  }
+
+  @Test
   fun `a complete playlist is on the phone, whatever the downloader is doing for another`() {
-    val status = offlineStatus(saved("a", 3), DownloadActivity.Stalled("timeout"))
+    val status = offlineStatus(saved("a", 3), DownloadActivity.Stalled(StallCause.UNREACHABLE))
 
     assertThat(status).isEqualTo(OfflineStatus.Kept)
     assertThat(status.label()).isEqualTo("On this phone")
@@ -56,7 +75,7 @@ class OfflineStatusTest {
   @Test
   fun `an unreachable server shows the kept playlists instead of only an error`() {
     val state = playlistsContent(
-      PlaylistsFetch.Failed(SyncFailure.Unreachable),
+      NOTHING_STORED, PlaylistsRefresh.Failed(SyncFailure.Unreachable),
       LibraryFilterState.Unknown,
       saved = listOf(saved("night", 3), saved("train", 1)),
     ) as PlaylistsUiState.Content
@@ -69,7 +88,7 @@ class OfflineStatusTest {
   @Test
   fun `an unreachable server with nothing kept is still the error`() {
     assertThat(
-      playlistsContent(PlaylistsFetch.Failed(SyncFailure.Unreachable), LibraryFilterState.Unknown, saved = emptyList()),
+      playlistsContent(NOTHING_STORED, PlaylistsRefresh.Failed(SyncFailure.Unreachable), LibraryFilterState.Unknown, saved = emptyList()),
     ).isEqualTo(PlaylistsUiState.Failed(SyncFailure.Unreachable))
   }
 
@@ -79,22 +98,25 @@ class OfflineStatusTest {
     // would leave them wondering why nothing new ever appears.
     val rejected = SyncFailure.SignInRejected(40)
 
-    assertThat(playlistsContent(PlaylistsFetch.Failed(rejected), LibraryFilterState.Unknown, listOf(saved("a", 3))))
+    assertThat(playlistsContent(NOTHING_STORED, PlaylistsRefresh.Failed(rejected), LibraryFilterState.Unknown, listOf(saved("a", 3))))
       .isEqualTo(PlaylistsUiState.Failed(rejected))
   }
 
   @Test
   fun `the live list marks which playlists are kept`() {
     val state = playlistsContent(
-      PlaylistsFetch.Loaded(listOf(playlist("a"), playlist("b")), emptyMap()),
+      StoredPlaylists(listOf(playlist("a"), playlist("b")), emptyMap()),
+      PlaylistsRefresh.Done(listed = 2),
       LibraryFilterState.Unknown,
       saved = listOf(saved("b", 1)),
     ) as PlaylistsUiState.Content
 
     assertThat(state.showingKeptOnly).isFalse
     assertThat(state.kept.keys).containsExactly("b")
-    assertThat(keptBadge(state.kept["b"])).isEqualTo("Downloading 1 of 3")
+    assertThat(keptBadge(state.kept["b"])).isEqualTo("1 of 3 on this phone")
     assertThat(keptBadge(saved("c", 3))).isEqualTo("On this phone")
     assertThat(keptBadge(null)).isNull()
   }
 }
+
+private val NOTHING_STORED = StoredPlaylists(emptyList(), emptyMap())

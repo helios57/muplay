@@ -3,6 +3,7 @@ package io.github.helios57.muplay.binaural
 import kotlin.math.abs
 import kotlin.math.sqrt
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.within
 import org.assertj.core.data.Offset
 import org.junit.jupiter.api.Test
 
@@ -116,6 +117,24 @@ class BinauralSynthTest {
     assertThat(tail.size).isEqualTo(rate)
     assertThat(peak(tail, 0.0, 0.1)).isGreaterThan(0.08)
     assertThat(peak(tail, 0.95, 1.0)).isLessThan(0.002)
+    assertThat(synth.isFinished).isTrue
+  }
+
+  @Test
+  fun `a fade under way can be made faster, without a jump, and never slower`() {
+    val synth = BinauralSynth(steady(4.0, 150.0, seconds = 600.0))
+    render(synth, 1.0)
+    synth.release(seconds = 3.0)
+    val before = channel(render(synth, 1.0), right = false)
+
+    synth.release(seconds = 0.3)
+    synth.release(seconds = 10.0)
+    val after = channel(render(synth, 5.0), right = false)
+
+    // A third of the way down when the fast one took over, so two thirds of its 0.3 s are left.
+    assertThat(after.size).isEqualTo((0.2 * rate).toInt())
+    assertThat(peak(after, 0.0, 0.01)).isCloseTo(peak(before, 0.99, 1.0), within(0.01))
+    assertThat(peak(after, 0.19, 0.2)).isLessThan(0.002)
     assertThat(synth.isFinished).isTrue
   }
 

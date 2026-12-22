@@ -51,6 +51,9 @@ class PlaybackFailureTest {
       .isEqualTo(PlaybackFailure.Server)
     assertThat(failureFor(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND))
       .isEqualTo(PlaybackFailure.Server)
+    // An error document where the song should be: `AudioOnlyDataSource` raises this one.
+    assertThat(failureFor(PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE))
+      .isEqualTo(PlaybackFailure.Server)
   }
 
   /** A speaker that refused the stream. `UpnpPlayer` raises this one for a cast failure. */
