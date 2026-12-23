@@ -3,49 +3,56 @@ package io.github.helios57.muplay.book
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
-/**
- * What the book screen offers, by where the listener is in the book. It used to offer `Resume`
- * whatever the state -- on a book never opened, and on a finished one, where it replayed the last
- * seconds of the last file.
- */
+/** What the book screen offers, by where the listener is in the book. */
 class BookActionsTest {
 
   @Test
-  fun `a book nobody has opened is played, and there is nothing to start over`() {
-    val actions = bookActions(hasStarted = false, isFinished = false)
+  fun `a book nobody has opened is played, and can only be put away as finished`() {
+    val actions = bookActions(hasStarted = false, isFinished = false, keepsPlace = false)
 
     assertThat(actions.primary).isEqualTo(BookPrimary.Play)
-    assertThat(actions.offersStartOver).isFalse
-    assertThat(actions.confirmsStartOver).isFalse
-    assertThat(actions.finishToggle).isEqualTo(FinishToggle.MarkFinished)
-    assertThat(actions.offersNotStarted).isFalse
+    assertThat(actions.menu).containsExactly(BookMenuItem.MarkFinished)
+    assertThat(actions.losesPlace).isFalse
   }
 
   @Test
-  fun `a book in progress resumes, and starting over asks first because it forgets the place`() {
-    val actions = bookActions(hasStarted = true, isFinished = false)
+  fun `a book in progress resumes, and whatever forgets the place asks first`() {
+    val actions = bookActions(hasStarted = true, isFinished = false, keepsPlace = false)
 
     assertThat(actions.primary).isEqualTo(BookPrimary.Resume)
-    assertThat(actions.offersStartOver).isTrue
-    assertThat(actions.confirmsStartOver).isTrue
-    assertThat(actions.finishToggle).isEqualTo(FinishToggle.MarkFinished)
-    assertThat(actions.offersNotStarted).isTrue
+    assertThat(actions.menu).containsExactly(
+      BookMenuItem.StartOver, BookMenuItem.MarkFinished, BookMenuItem.MarkNotStarted,
+    )
+    assertThat(actions.losesPlace).isTrue
   }
 
   @Test
-  fun `a finished book is listened to again from the start, and can be marked unfinished`() {
-    val actions = bookActions(hasStarted = true, isFinished = true)
+  fun `a book heard to its end has no place to go back to, so nothing offers one and nothing asks`() {
+    val actions = bookActions(hasStarted = true, isFinished = true, keepsPlace = false)
 
     assertThat(actions.primary).isEqualTo(BookPrimary.ListenAgain)
-    assertThat(actions.offersStartOver).isFalse
-    assertThat(actions.finishToggle).isEqualTo(FinishToggle.MarkUnfinished)
-    assertThat(actions.offersNotStarted).isTrue
+    assertThat(actions.menu).containsExactly(BookMenuItem.MarkNotStarted)
+    assertThat(actions.losesPlace).isFalse
   }
 
   @Test
-  fun `each primary action has its own words`() {
+  fun `a book marked finished half way can go back to its place, and listening again asks first`() {
+    val actions = bookActions(hasStarted = true, isFinished = true, keepsPlace = true)
+
+    assertThat(actions.primary).isEqualTo(BookPrimary.ListenAgain)
+    assertThat(actions.menu)
+      .containsExactly(BookMenuItem.NotFinishedYet, BookMenuItem.MarkNotStarted)
+    assertThat(actions.losesPlace).isTrue
+  }
+
+  @Test
+  fun `every action has its own words, and every menu entry says what it does to the place`() {
     assertThat(BookPrimary.entries.map { it.label }).doesNotHaveDuplicates()
     assertThat(BookPrimary.Resume.label).isEqualTo(RESUME_LABEL)
+    assertThat(BookMenuItem.entries.map { it.label }).doesNotHaveDuplicates()
+    assertThat(BookMenuItem.entries.map { it.effect }).doesNotHaveDuplicates()
+    assertThat(BookMenuItem.MarkFinished.effect).contains("place is kept")
+    assertThat(BookMenuItem.NotFinishedYet.effect).contains("where you stopped")
   }
 
   @Test

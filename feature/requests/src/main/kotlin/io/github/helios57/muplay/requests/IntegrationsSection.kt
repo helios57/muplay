@@ -27,7 +27,7 @@ const val INTEGRATIONS_TITLE: String = "Integrations"
 
 /** What the row says when nothing is set up, which is where every user starts. */
 const val INTEGRATIONS_NONE: String =
-  "Request albums and audiobooks from Lidarr or Bindery. Neither is set up."
+  "Ask for albums and audiobooks you do not have yet. This needs Lidarr or Bindery."
 
 /** The row that reaches the requests screen. Present only while something is configured. */
 const val REQUESTS_TITLE: String = "Requests"

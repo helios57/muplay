@@ -1,12 +1,39 @@
 package io.github.helios57.muplay.player
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import io.github.helios57.muplay.media.QueueEdit
 import io.github.helios57.muplay.media.QueueEditor
+import io.github.helios57.muplay.media.QueueUndo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/** One line for the snackbar. With an [undo] it offers to take back what it reports. */
+data class QueueMessage(val text: String, val undo: QueueUndo? = null)
+
+/**
+ * The part of the queue editor that is about what has already happened: what it did, and taking it
+ * back. A seam for the reason [QueueControls] is one.
+ */
+interface QueueHistory {
+
+  val edits: Flow<QueueEdit>
+
+  suspend fun undo(undo: QueueUndo)
+}
+
+/** What is said about [edit], and what can be done about it. */
+internal fun queueMessage(edit: QueueEdit): QueueMessage = QueueMessage(
+  text = queueEditMessage(edit),
+  undo = when (edit) {
+    is QueueEdit.Removed -> edit.undo
+    is QueueEdit.Cleared -> edit.undo
+    is QueueEdit.Appended, is QueueEdit.InsertedNext, QueueEdit.OnlyBooks -> null
+  },
+)
 
 /**
  * The sentence one queue edit is worth.
@@ -28,30 +55,43 @@ internal fun queueEditMessage(edit: QueueEdit): String = when (edit) {
     if (edit.trackCount == 1) QUEUE_NEXT_LABEL else "${edit.trackCount} tracks playing next"
 
   QueueEdit.OnlyBooks -> QUEUE_NO_BOOKS_LABEL
+
+  is QueueEdit.Removed -> "Removed ${edit.title}"
+
+  is QueueEdit.Cleared ->
+    if (edit.trackCount == 1) "Removed 1 track from the queue"
+    else "Removed ${edit.trackCount} tracks from the queue"
 }
 
 /**
  * Turns what the queue editor did into what the user is told.
  *
- * Holds no state and makes no decision -- [queueEditMessage] is the decision, and it is a pure
+ * Holds no state and makes no decision -- [queueMessage] is the decision, and it is a pure
  * function with its own floor. This exists because `MuPlayApp` is a composable and a `@Singleton`
  * is not something a composable may reach for; a view model is this app's only door to one.
- *
- * The constructor parameter is a `Flow` rather than the editor, which is seam enough on its own:
- * `Flow` is already an interface, so a test hands it a `MutableSharedFlow` and needs no fake, no
- * mock framework (banned here) and no media session.
  */
 @HiltViewModel
-class QueueFeedbackViewModel(edits: Flow<QueueEdit>) : ViewModel() {
+class QueueFeedbackViewModel(private val history: QueueHistory) : ViewModel() {
 
-  @Inject constructor(editor: QueueEditor) : this(editor.edits)
+  @Inject
+  constructor(editor: QueueEditor) : this(
+    object : QueueHistory {
+      override val edits: Flow<QueueEdit> = editor.edits
+
+      override suspend fun undo(undo: QueueUndo) = editor.undo(undo)
+    },
+  )
 
   /**
    * One message per edit that reached the timeline, and nothing while the app is not looking:
    * `QueueEditor.edits` has no replay, so a confirmation missed while backgrounded stays missed.
    * That is correct -- a snackbar is about a tap that just happened.
    */
-  val messages: Flow<String> = edits.map(::queueEditMessage)
+  val messages: Flow<QueueMessage> = history.edits.map(::queueMessage)
+
+  fun undo(undo: QueueUndo) {
+    viewModelScope.launch { history.undo(undo) }
+  }
 }
 
 /** Shown after appending one track. */
@@ -70,3 +110,6 @@ const val QUEUE_NO_BOOKS_LABEL: String = "Audiobooks play on their own, not from
  * a user discovers the queue screen exists without first opening the player.
  */
 const val QUEUE_VIEW_LABEL: String = "View"
+
+/** The snackbar's action after something was taken out. */
+const val QUEUE_UNDO_LABEL: String = "Undo"

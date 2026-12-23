@@ -2,23 +2,22 @@ package io.github.helios57.muplay.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation3.runtime.NavKey
 import io.github.helios57.muplay.designsystem.component.Message
+import io.github.helios57.muplay.designsystem.component.ScreenHeader
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 
-/** The heading, and what a screen with nothing in it says. Asserted by `SettingsScreenTest`. */
+/** The heading. Asserted by `SettingsScreenTest`. */
 const val SETTINGS_TITLE: String = "Settings"
 
 /**
@@ -38,11 +37,17 @@ const val SETTINGS_EMPTY: String = "There is nothing to configure yet."
  */
 @Composable
 fun SettingsScreen(
+  onBack: () -> Unit,
   onNavigate: (NavKey) -> Unit,
   modifier: Modifier = Modifier,
   viewModel: SettingsViewModel = hiltViewModel(),
 ) {
-  SettingsScreen(sections = viewModel.sections, onNavigate = onNavigate, modifier = modifier)
+  SettingsScreen(
+    sections = viewModel.sections,
+    onBack = onBack,
+    onNavigate = onNavigate,
+    modifier = modifier,
+  )
 }
 
 /**
@@ -53,25 +58,33 @@ fun SettingsScreen(
 @Composable
 fun SettingsScreen(
   sections: List<SettingsSection>,
+  onBack: () -> Unit,
   onNavigate: (NavKey) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  Column(modifier = modifier.fillMaxSize()) {
+    ScreenHeader(title = SETTINGS_TITLE, onBack = onBack)
+    Sections(sections, onNavigate)
+  }
+}
+
+@Composable
+private fun Sections(sections: List<SettingsSection>, onNavigate: (NavKey) -> Unit) {
   Column(
-    modifier = modifier
+    modifier = Modifier
       .fillMaxWidth()
       // Scrollable, not a `LazyColumn`: the number of sections is bounded by the number of feature
       // modules in the build, and a `LazyColumn` would only compose the visible ones -- which is
       // wrong for a screen whose sections each own a subscription to their own preference.
       .verticalScroll(rememberScrollState())
-      .padding(horizontal = MuPlaySpacing.gutter, vertical = MuPlaySpacing.lg),
+      .padding(
+        start = MuPlaySpacing.gutter,
+        end = MuPlaySpacing.gutter,
+        top = MuPlaySpacing.sm,
+        bottom = MuPlaySpacing.lg,
+      ),
     verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.lg),
   ) {
-    Text(
-      text = SETTINGS_TITLE,
-      style = MaterialTheme.typography.headlineSmall,
-      modifier = Modifier.semantics { heading() },
-    )
-
     // The shared component rather than a top-left `Text`, which is what this was. A sentence
     // pinned to the top-left corner of an otherwise blank screen reads as a rendering accident;
     // `Message` centres it with room around it, which reads as the app answering. Same sentence,

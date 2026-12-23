@@ -47,6 +47,7 @@ internal fun bookSummary(
   author: String,
   positionMs: Long = 0L,
   isFinished: Boolean = false,
+  keepsPlace: Boolean = false,
   coverArtId: String? = null,
   durationMs: Long = BOOK_DURATION_MS,
 ): BookSummary = BookSummary(
@@ -60,6 +61,7 @@ internal fun bookSummary(
   positionMs = positionMs,
   isFinished = isFinished,
   lastPlayedAtEpochMs = 1_700_000_000_000L,
+  keepsPlace = keepsPlace,
 )
 
 internal fun startedBook(): BookSummary =

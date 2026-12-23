@@ -1,6 +1,8 @@
 package io.github.helios57.muplay
 
 import android.Manifest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -8,9 +10,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
 import androidx.compose.ui.test.filter
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso
@@ -18,11 +22,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import io.github.helios57.muplay.designsystem.component.ADD_TO_QUEUE_LABEL
 import io.github.helios57.muplay.designsystem.component.PLAY_NEXT_LABEL
-import io.github.helios57.muplay.designsystem.component.QUEUE_MENU_LABEL
+import io.github.helios57.muplay.designsystem.component.SONG_MENU_LABEL
+import io.github.helios57.muplay.player.CLEAR_QUEUE_LABEL
 import io.github.helios57.muplay.player.MOVE_UP_LABEL
+import io.github.helios57.muplay.player.QUEUE_ACTIONS_LABEL
 import io.github.helios57.muplay.player.QUEUE_ADDED_LABEL
 import io.github.helios57.muplay.player.QUEUE_NEXT_LABEL
 import io.github.helios57.muplay.player.QUEUE_TITLE
+import io.github.helios57.muplay.player.QUEUE_UNDO_LABEL
 import io.github.helios57.muplay.player.QUEUE_VIEW_LABEL
 import io.github.helios57.muplay.player.REMOVE_LABEL
 import io.github.helios57.muplay.ui.NAV_TAB_TAG_PREFIX
@@ -126,8 +133,8 @@ class QueueJourneyTest {
 
     // ---- Append -------------------------------------------------------------------------------
     // The first row's menu -- the header's control that queues the whole album has a different
-    // accessible name (`QUEUE_ALL_MENU_LABEL`), so it is not in this list at all.
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[FIRST_ROW].performClick()
+    // accessible name (`ALL_SONGS_MENU_LABEL`), so it is not in this list at all.
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[FIRST_ROW].performClick()
     composeRule.onNodeWithText(ADD_TO_QUEUE_LABEL).performClick()
 
     // The confirmation is raised by `QueueEditor.edits` *after* the controller took the edit, so
@@ -153,8 +160,8 @@ class QueueJourneyTest {
       .isEqualTo("1 of ${appended.size}")
 
     // ---- Reorder ------------------------------------------------------------------------------
-    // The last row's "Move up". Every row carries one, in list order, so the index is the row.
-    // Two statements, not `add(size - 1, removeAt(lastIndex))`: Kotlin evaluates arguments left to
+    // The last row's "Move up", the action a screen reader has where a finger drags: `QueueScreenTest`
+    // does the dragging. Two statements, not `add(size - 1, removeAt(lastIndex))`: Kotlin evaluates arguments left to
     // right, so that one-liner computes the index against the list's length *before* the removal
     // shortens it and appends the row back where it started. It typechecks, it reads like a swap,
     // and it produced a list identical to `appended` -- so the wait below timed out against an
@@ -163,13 +170,22 @@ class QueueJourneyTest {
       val moved = removeAt(lastIndex)
       add(size - 1, moved)
     }
-    composeRule.onAllNodesWithContentDescription(MOVE_UP_LABEL)[appended.lastIndex].performClick()
+    val lastRow = queueRows()[appended.lastIndex].fetchSemanticsNode()
+    composeRule.runOnUiThread {
+      lastRow.config[SemanticsActions.CustomActions].single { it.label == MOVE_UP_LABEL }.action()
+    }
     awaitQueue(reordered, "the queue after moving its last row up one")
 
     // ---- Remove -------------------------------------------------------------------------------
     // The row that was just moved, which is now one off the end.
     composeRule.onAllNodesWithContentDescription(REMOVE_LABEL)[reordered.lastIndex - 1].performClick()
     awaitQueue(album, "the queue after removing the row that was moved")
+    // A row is taken out by a tap beside the one that plays it, so it can be put back where it was.
+    awaitText(QUEUE_UNDO_LABEL)
+    composeRule.onNodeWithText(QUEUE_UNDO_LABEL).performClick()
+    awaitQueue(reordered, "the queue after taking the removal back")
+    composeRule.onAllNodesWithContentDescription(REMOVE_LABEL)[reordered.lastIndex - 1].performClick()
+    awaitQueue(album, "the queue after removing the row again")
 
     // ---- Play a row ---------------------------------------------------------------------------
     // The row itself, not a control on it: tapping a queued track is how a user skips ahead, and it
@@ -191,6 +207,17 @@ class QueueJourneyTest {
     assertThat(queueRowTitles())
       .describedAs("the queue after playing its last row")
       .isEqualTo(album)
+
+    // ---- Clear --------------------------------------------------------------------------------
+    // Everything but the track the player is on, which is the last one now, and all of it back.
+    composeRule.onNodeWithContentDescription(QUEUE_ACTIONS_LABEL).performClick()
+    composeRule.onNodeWithText(CLEAR_QUEUE_LABEL).performClick()
+    awaitQueue(listOf(album.last()), "the cleared queue")
+    // The whole sentence: the "Undo" of the removal above can still be on the screen.
+    awaitText("Removed ${album.size - 1} tracks from the queue")
+    composeRule.onNodeWithText(QUEUE_UNDO_LABEL).performClick()
+    awaitQueue(album, "the queue after taking the clearing back")
+    awaitSummary("${album.size} of ${album.size}", "the queue after taking the clearing back")
   }
 
   /**
@@ -207,7 +234,7 @@ class QueueJourneyTest {
     val album = playTheAlbumFromTheTopAndPause()
 
     // The third row, so an insert after the current item lands somewhere no append could put it.
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[THIRD_ROW].performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[THIRD_ROW].performClick()
     composeRule.onNodeWithText(PLAY_NEXT_LABEL).performClick()
 
     awaitText(QUEUE_NEXT_LABEL)
@@ -246,7 +273,7 @@ class QueueJourneyTest {
     // Three is what both walks need -- a third row to queue, and a last row that is not it.
     assertThat(album).describedAs("the tracks the seeded album lists").hasSizeGreaterThan(2)
 
-    composeRule.onAllNodes(rowMatcher())[FIRST_ROW].performClick()
+    trackRows()[FIRST_ROW].performClick()
     composeRule.pausePlayback()
     Espresso.pressBack()
     composeRule.waitUntil(UI_TIMEOUT_MILLIS) { albumTrackTitles() == album }
@@ -277,11 +304,23 @@ class QueueJourneyTest {
   /**
    * The titles of the album screen's track rows, in order.
    *
-   * `AlbumScreen`'s `TrackRow` composes the position and then the title into one clickable node, so
-   * the merged `Text` is `[number, title]` and the **last** entry is the title. Its sibling queue
-   * button carries a `contentDescription` and no text, so it is not in this list.
+   * A track's row is one clickable node with the texts `[number, title, length]`, and the title is
+   * the one after the number -- or the first, on the track that is playing, which has a mark in the
+   * number's place. The buttons and the artist's name above the tracks have neither.
    */
-  private fun albumTrackTitles(): List<String> = rowTexts().map { it.last() }
+  private fun albumTrackTitles(): List<String> = trackRows().fetchSemanticsNodes().map { node ->
+    val texts = node.config[SemanticsProperties.Text].map { it.text }
+    if (node.isPlayingNow()) texts[0] else texts[1]
+  }
+
+  private fun trackRows(): SemanticsNodeInteractionCollection = queueRows().filter(
+    SemanticsMatcher("is a numbered track, or the one that is playing") { node ->
+      node.isPlayingNow() || node.config[SemanticsProperties.Text].first().text.toIntOrNull() != null
+    },
+  )
+
+  private fun SemanticsNode.isPlayingNow(): Boolean =
+    config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(PLAYING_NOW_LABEL)
 
   /**
    * The titles of the queue screen's rows, in order.
@@ -301,7 +340,7 @@ class QueueJourneyTest {
    * Every list row on screen: something with a click action that says something.
    *
    * Two things on every screen in this app match that and are not rows, and both are excluded by
-   * name rather than by position. The **mini player** is a merging node carrying the playing
+   * name rather than by position, as is the "Undo" of the snackbar. The **mini player** is a merging node carrying the playing
    * track's title, which is one of the strings being counted -- see `JourneyNavigation`'s own note
    * on what that bar does to a text match. The **navigation bar's** four tabs are clickable text
    * too, and they carry `NAV_TAB_TAG_PREFIX` test tags precisely so a journey can tell them from
@@ -318,9 +357,7 @@ class QueueJourneyTest {
           node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(NAV_TAB_TAG_PREFIX) != true
         },
       )
-
-  private fun rowMatcher(): SemanticsMatcher =
-    hasClickAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)
+      .filter(!hasText(QUEUE_UNDO_LABEL))
 
   /** [awaitQueue] for the count line, and for the same reason: a red has to say what it read. */
   private fun awaitSummary(expected: String, describedAs: String) {
@@ -363,6 +400,7 @@ class QueueJourneyTest {
      */
     const val MUSIC_ALBUM = "Test Album"
     const val OPEN_LABEL = "Open"
+    const val PLAYING_NOW_LABEL = "Playing now"
 
     /** What `QueueUiState.Content.summary` puts between the position and the count. */
     const val SUMMARY_INFIX = " of "

@@ -13,6 +13,7 @@ import androidx.navigation3.runtime.NavKey
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
+import io.github.helios57.muplay.settings.MoreAbout
 import io.github.helios57.muplay.settings.SettingsSection
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -21,9 +22,12 @@ import kotlinx.coroutines.launch
 
 const val LIBRARIES_TITLE: String = "Libraries"
 
-const val LIBRARIES_BODY: String =
-  "What each library on your server holds. Audiobooks keep their place and are left out of " +
-    "music shuffles."
+const val LIBRARIES_SUMMARY: String = "What each library on your server holds."
+
+const val LIBRARIES_EXPLANATION: String =
+  "Audiobooks have a shelf of their own, remember where you stopped, and are left out of music " +
+    "shuffles.\n\n" +
+    "This is only how MuPlay treats them. Nothing on your server is changed."
 
 /** The libraries of the server and what the listener said each one is for. */
 interface LibraryTags {
@@ -67,10 +71,11 @@ internal fun LibrariesSummary(
   ) {
     Text(text = LIBRARIES_TITLE, style = MaterialTheme.typography.titleMedium)
     Text(
-      text = LIBRARIES_BODY,
-      style = MaterialTheme.typography.bodySmall,
+      text = LIBRARIES_SUMMARY,
+      style = MaterialTheme.typography.bodyMedium,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     libraries.forEach { LibraryTagCard(library = it, onRoleChosen = onRoleChosen) }
+    MoreAbout(about = LIBRARIES_TITLE, text = LIBRARIES_EXPLANATION)
   }
 }

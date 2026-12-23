@@ -155,6 +155,12 @@ class AlbumViewModel(
     viewModelScope.launch { source.play(content.songs, startIndex) }
   }
 
+  /** Plays this album in a random order, from the first song of that order. */
+  fun shuffle() {
+    val songs = songsOnScreen().orEmpty()
+    if (songs.isNotEmpty()) viewModelScope.launch { source.play(songs.shuffled(), 0) }
+  }
+
   /**
    * Adds the tapped row to the end of the queue, and **changes nothing about what is playing**.
    *

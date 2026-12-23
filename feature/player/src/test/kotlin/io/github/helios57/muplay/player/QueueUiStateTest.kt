@@ -1,7 +1,9 @@
 package io.github.helios57.muplay.player
 
+import io.github.helios57.muplay.media.PlaybackState
 import io.github.helios57.muplay.media.QueueItem
 import io.github.helios57.muplay.media.QueueSnapshot
+import io.github.helios57.muplay.media.Repeat
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
@@ -9,7 +11,7 @@ import org.junit.jupiter.api.Test
  * The queue screen's own decisions, on the fast tier.
  *
  * Everything the screen needs to know that is not a plain field copy is decided here: which row is
- * playing, which arrows are enabled at the ends of the list, and what a row is keyed by. They are
+ * playing, where a row can go from the ends of the list, and what a row is keyed by. They are
  * one pure function over a [QueueSnapshot] for the reason `playerUiState` is: a decision inside a
  * `@Composable` can only be checked on a device, and this project's device tier is the one that
  * disappears.
@@ -23,12 +25,12 @@ class QueueUiStateTest {
 
   @Test
   fun `an empty queue has nothing to show`() {
-    assertThat(queueUiState(QueueSnapshot.EMPTY)).isEqualTo(QueueUiState.Empty)
+    assertThat(queueUiState(QueueSnapshot.EMPTY, timeLeft = null)).isEqualTo(QueueUiState.Empty)
   }
 
   @Test
   fun `every queued item becomes a row, in queue order`() {
-    val state = queueUiState(snapshotOf(0, "First", "Second", "Third"))
+    val state = queueUiState(snapshotOf(0, "First", "Second", "Third"), timeLeft = null)
 
     assertThat(state).isInstanceOf(QueueUiState.Content::class.java)
     assertThat((state as QueueUiState.Content).rows.map { it.title })
@@ -47,22 +49,6 @@ class QueueUiStateTest {
     val rows = contentOf(snapshotOf(7, "First", "Second")).rows
 
     assertThat(rows.map { it.isCurrent }).containsExactly(false, false)
-  }
-
-  @Test
-  fun `the first row cannot move up and the last cannot move down`() {
-    val rows = contentOf(snapshotOf(0, "First", "Second", "Third")).rows
-
-    assertThat(rows.map { it.canMoveUp }).containsExactly(false, true, true)
-    assertThat(rows.map { it.canMoveDown }).containsExactly(true, true, false)
-  }
-
-  @Test
-  fun `a queue of one can be removed but has nowhere to move`() {
-    val rows = contentOf(snapshotOf(0, "Alone")).rows
-
-    assertThat(rows.single().canMoveUp).isFalse()
-    assertThat(rows.single().canMoveDown).isFalse()
   }
 
   @Test
@@ -87,7 +73,7 @@ class QueueUiStateTest {
     assertThat(rows.map { it.key }).doesNotHaveDuplicates()
   }
 
-  private fun contentOf(snapshot: QueueSnapshot) = queueUiState(snapshot) as QueueUiState.Content
+  private fun contentOf(snapshot: QueueSnapshot) = queueUiState(snapshot, timeLeft = null) as QueueUiState.Content
 
   // ---- what the header says, and where the list opens ------------------------------------------
   //
@@ -120,4 +106,93 @@ class QueueUiStateTest {
     assertThat(contentOf(snapshotOf(7, "First", "Second")).currentPosition).isNull()
   }
 
+  /**
+   * A row keeps its key while it is moved, or the list would take it for another row and jump
+   * instead of sliding.
+   */
+  @Test
+  fun `moving a row does not change what any row is keyed by`() {
+    val before = contentOf(snapshotOf(0, "First", "Second", "Third")).rows.map { it.key }
+    val after = contentOf(snapshotOf(0, "Third", "First", "Second")).rows.map { it.key }
+
+    assertThat(after).containsExactlyInAnyOrderElementsOf(before)
+  }
+
+  // ---- moving a row without dragging it -----------------------------------------------------------
+  //
+  // Media3's `moveMediaItem(from, to)` takes the place the item *ends up at*, so "up" is one less and
+  // "down" is one more. On a queue of two both mistakes give the same list, hence four rows.
+
+  @Test
+  fun `a row in the middle can go up, down and to the top`() {
+    val row = contentOf(snapshotOf(0, "First", "Second", "Third", "Fourth")).rows[2]
+
+    assertThat(row.moves)
+      .containsExactly(RowMove("Move up", 1), RowMove("Move down", 3), RowMove("Move to top", 0))
+  }
+
+  @Test
+  fun `the ends of the queue offer only the moves there are`() {
+    val rows = contentOf(snapshotOf(0, "First", "Second", "Third", "Fourth")).rows
+
+    assertThat(rows.first().moves).containsExactly(RowMove("Move down", 1))
+    assertThat(rows.last().moves).containsExactly(RowMove("Move up", 2), RowMove("Move to top", 0))
+    // For the second row, one up is the top.
+    assertThat(rows[1].moves).containsExactly(RowMove("Move up", 0), RowMove("Move down", 2))
+    assertThat(contentOf(snapshotOf(0, "Alone")).rows.single().moves).isEmpty()
+  }
+
+  // ---- the header's own actions -------------------------------------------------------------------
+
+  @Test
+  fun `a queue of one has nothing to clear`() {
+    assertThat(contentOf(snapshotOf(0, "Alone")).canClear).isFalse()
+    assertThat(contentOf(snapshotOf(0, "First", "Second")).canClear).isTrue()
+  }
+
+  @Test
+  fun `shuffling is offered while there is something to shuffle`() {
+    assertThat(contentOf(snapshotOf(0, "First", "Second", "Third")).canShuffleNext).isTrue()
+    assertThat(contentOf(snapshotOf(1, "First", "Second", "Third")).canShuffleNext).isFalse()
+  }
+
+  // ---- how long is left ---------------------------------------------------------------------------
+
+  private val tenMinutes = QueueSnapshot(
+    items = listOf(QueueItem("a", "A", null, durationMs = 600_000L)),
+    currentIndex = 0,
+  )
+
+  private fun playing(positionMs: Long = 0L, repeat: Repeat? = Repeat.OFF) =
+    PlaybackState.NOTHING_PLAYING.copy(mediaId = "a", positionMs = positionMs, repeat = repeat)
+
+  @Test
+  fun `the time that is left is said in minutes and hours`() {
+    assertThat(timeLeft(tenMinutes, playing())).isEqualTo("10 min left")
+    assertThat(timeLeft(tenMinutes, playing(positionMs = 545_000L))).isEqualTo("1 min left")
+    assertThat(timeLeft(tenMinutes, playing(positionMs = 590_000L))).isEqualTo("less than a minute left")
+    val long = tenMinutes.copy(items = List(13) { QueueItem("$it", "$it", null, durationMs = 600_000L) })
+    assertThat(timeLeft(long, playing())).isEqualTo("2 h 10 min left")
+    assertThat(timeLeft(long.copy(items = long.items.take(12)), playing())).isEqualTo("2 h left")
+  }
+
+  @Test
+  fun `a queue that starts again has no time left to tell`() {
+    assertThat(timeLeft(tenMinutes, playing(repeat = Repeat.ALL))).isNull()
+    assertThat(timeLeft(tenMinutes, playing(repeat = Repeat.ONE))).isNull()
+    // A speaker that cannot repeat plays to the end.
+    assertThat(timeLeft(tenMinutes, playing(repeat = null))).isEqualTo("10 min left")
+  }
+
+  @Test
+  fun `a book does not say it here, where nothing knows how fast it is read`() {
+    val book = tenMinutes.copy(items = tenMinutes.items.map { it.copy(isBook = true) })
+
+    assertThat(timeLeft(book, playing())).isNull()
+  }
+
+  @Test
+  fun `a queue of unknown length says nothing`() {
+    assertThat(timeLeft(snapshotOf(0, "First"), playing())).isNull()
+  }
 }

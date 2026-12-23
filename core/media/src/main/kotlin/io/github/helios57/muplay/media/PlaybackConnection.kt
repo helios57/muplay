@@ -375,6 +375,8 @@ class PlaybackConnection @Inject constructor(
         mediaId = item.mediaId,
         title = item.mediaMetadata.title?.toString() ?: item.mediaId,
         artist = item.mediaMetadata.artist?.toString(),
+        durationMs = item.mediaMetadata.durationMs ?: 0L,
+        isBook = MediaItems.isBookFile(item),
       )
     }
     _queue.value = QueueSnapshot(items = items, currentIndex = player.currentMediaItemIndex)
@@ -426,6 +428,9 @@ class PlaybackConnection @Inject constructor(
         mode = player.repeatMode,
         supported = player.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE),
       ),
+      libraryId = MediaItems.libraryIdOf(metadata),
+      artistId = MediaItems.artistIdOf(metadata),
+      albumId = MediaItems.albumIdOf(metadata),
     )
     moving.value = _state.value.isPlaying
   }

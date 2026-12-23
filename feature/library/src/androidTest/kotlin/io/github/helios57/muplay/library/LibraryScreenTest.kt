@@ -1,11 +1,12 @@
 package io.github.helios57.muplay.library
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -20,12 +21,14 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.helios57.muplay.database.AlbumSort
+import io.github.helios57.muplay.database.SyncFailure
+import io.github.helios57.muplay.database.SyncProgress
+import io.github.helios57.muplay.designsystem.component.ADD_TO_PLAYLIST_LABEL
 import io.github.helios57.muplay.designsystem.component.ADD_TO_QUEUE_LABEL
 import io.github.helios57.muplay.designsystem.component.FAST_SCROLL_BAR_TAG
 import io.github.helios57.muplay.designsystem.component.PLAY_NEXT_LABEL
-import io.github.helios57.muplay.designsystem.component.QUEUE_MENU_LABEL
-import io.github.helios57.muplay.database.SyncFailure
-import io.github.helios57.muplay.database.SyncProgress
+import io.github.helios57.muplay.designsystem.component.SONG_MENU_LABEL
 import io.github.helios57.muplay.model.Album
 import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.LibraryRole
@@ -56,7 +59,7 @@ import org.junit.runner.RunWith
  * `:feature:library`'s nested-class floor in the root `build.gradle.kts` records.
  *
  * The two queue tests use a **two**-album shelf on purpose: at twenty the A-Z rail draws itself
- * over the right-hand edge of every row, which is where `AddToQueueButton` lives, and the tap under
+ * over the right-hand edge of every row, which is where `SongMenuButton` lives, and the tap under
  * test would land on the rail instead of on the button it names.
  */
 @RunWith(AndroidJUnit4::class)
@@ -66,6 +69,9 @@ class LibraryScreenTest {
   val composeRule = createComposeRule()
 
   private val actions = mutableListOf<String>()
+
+  /** The song the player has. */
+  private var playing: String? = null
 
   @Test
   fun playNextOnAShuffledRowQueuesThatRowsOwnIndex() {
@@ -89,7 +95,7 @@ class LibraryScreenTest {
 
   /**
    * Neither of the two above proves the row is queued rather than *played*, which is the whole
-   * point of the control -- a menu wired to `onShuffledSongClick` would satisfy both.
+   * point of the control -- a menu wired to the row's own `onClick` would satisfy both.
    */
   @Test
   fun queueingAShuffledRowDoesNotAlsoStartIt() {
@@ -221,9 +227,9 @@ class LibraryScreenTest {
     showSearch(songs = shuffleOf(3))
 
     composeRule.onNodeWithText("Shuffled Track 1").performClick()
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[2].performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[2].performClick()
     composeRule.onNodeWithText(PLAY_NEXT_LABEL).performClick()
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[0].performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[0].performClick()
     composeRule.onNodeWithText(ADD_TO_QUEUE_LABEL).performClick()
 
     assertThat(actions).containsExactly("playFound(1)", "playFoundNext(2)", "queueFound(0)")
@@ -243,7 +249,7 @@ class LibraryScreenTest {
     showSearch(songs = shuffleOf(1), shuffled = shuffleOf(2))
 
     composeRule.onNodeWithText("Shuffle this library").assertDoesNotExist()
-    composeRule.onNodeWithText("Refresh library").assertDoesNotExist()
+    composeRule.onNodeWithContentDescription("Refresh library").assertDoesNotExist()
     composeRule.onNodeWithText("Shuffled").assertDoesNotExist()
     composeRule.onNodeWithText(FOUND_SONGS_HEADING).assertIsDisplayed()
   }
@@ -276,37 +282,88 @@ class LibraryScreenTest {
   }
 
   @Test
-  fun aFoundArtistOpensAndTheOpenedOneLeadsBack() {
-    var uiState by mutableStateOf(searchFor(artists = artistsOf(2)))
-    composeRule.setContent { screen(uiState) }
-    composeRule.onNodeWithText("Artist 1").performClick()
-    assertThat(actions).containsExactly("artist(artist-1)")
+  fun aFoundArtistIsOpenedByItsOwnRow() {
+    showSearch(artists = artistsOf(2))
 
-    uiState = searchFor(albums = shelfOf(1), opened = artistsOf(2)[1])
-    composeRule.onNodeWithText("Artist 1").assertIsDisplayed()
-    composeRule.onNodeWithText("Artist 0").assertDoesNotExist()
-    composeRule.onNodeWithText("A Album").assertIsDisplayed()
-    composeRule.onNodeWithContentDescription(BACK_TO_RESULTS_LABEL).performClick()
-    // The system's own back means the same, rather than leaving the screen.
+    composeRule.onNodeWithText("Artist 1").performClick()
+
+    assertThat(actions).containsExactly("artist(artist-1)")
+  }
+
+  /** The system's back means the same as the cross in the box, rather than leaving the app. */
+  @Test
+  fun aSearchIsLeftByItsCrossAndByGoingBack() {
+    showSearch(songs = shuffleOf(1))
+
+    composeRule.onNodeWithContentDescription(CLEAR_SEARCH_LABEL).performClick()
+    composeRule.waitForIdle()
     Espresso.pressBack()
     composeRule.waitForIdle()
 
-    assertThat(actions).containsExactly("artist(artist-1)", "artistClosed", "artistClosed")
+    assertThat(actions).containsExactly("query()", "query()")
+  }
+
+  // ---- The whole library ------------------------------------------------------------------------
+
+  @Test
+  fun theLibraryIsShuffledAndRefreshedByItsOwnButtons() {
+    show(albums = shelfOf(1), shuffled = emptyList())
+
+    composeRule.onNodeWithText("Shuffle this library").performClick()
+    composeRule.onNodeWithContentDescription("Refresh library").performClick()
+
+    assertThat(actions).containsExactly("shuffle", "refresh")
+    // With nothing typed there is nothing to clear.
+    composeRule.onNodeWithContentDescription(CLEAR_SEARCH_LABEL).assertDoesNotExist()
   }
 
   @Test
-  fun anArtistOpenedFromFarDownTheResultsOpensAtTheirName() {
-    val last = artistsOf(SHELF_WITH_A_RAIL).last()
-    var uiState by mutableStateOf(searchFor(artists = artistsOf(SHELF_WITH_A_RAIL)))
-    composeRule.setContent { screen(uiState) }
-    scrollTo(last.name)
+  fun theSortButtonSaysTheOrderAndItsMenuChangesIt() {
+    show(albums = shelfOf(1), shuffled = emptyList())
 
-    composeRule.onNodeWithText(last.name).performClick()
-    composeRule.waitForIdle()
-    uiState = searchFor(albums = shelfOf(SHELF_WITH_A_RAIL), opened = last)
+    composeRule.onNodeWithContentDescription(sortedByLabel(AlbumSort.NAME)).performClick()
+    composeRule.onNodeWithText(AlbumSort.NAME.label()).assertIsSelected()
+    composeRule.onNodeWithText(AlbumSort.ARTIST.label()).assertIsNotSelected()
+    composeRule.onNodeWithText(AlbumSort.RECENTLY_ADDED.label()).performClick()
 
-    composeRule.onNodeWithContentDescription(BACK_TO_RESULTS_LABEL).assertIsDisplayed()
+    assertThat(actions).containsExactly("sort(RECENTLY_ADDED)")
+    composeRule.onNodeWithText(AlbumSort.ARTIST.label()).assertDoesNotExist()
+  }
+
+  /** By date, the letters would stand for nothing: `A` is wherever it was added. */
+  @Test
+  fun aShelfInTheOrderItWasAddedInGetsNoRail() {
+    composeRule.setContent {
+      screen(
+        content(shelfOf(SHELF_WITH_A_RAIL), shuffled = emptyList(), emptyReason = null)
+          .copy(sort = AlbumSort.RECENTLY_ADDED),
+      )
+    }
+
     composeRule.onNodeWithText("A Album").assertIsDisplayed()
+    composeRule.onNodeWithTag(FAST_SCROLL_BAR_TAG).assertDoesNotExist()
+  }
+
+  @Test
+  fun anAlbumOpensByItsOwnRow() {
+    show(albums = shelfOf(2), shuffled = emptyList())
+
+    composeRule.onNodeWithText("B Album").performClick()
+
+    assertThat(actions).containsExactly("album(album-1)")
+  }
+
+  @Test
+  fun aSongInAListCanBePutInAPlaylistAndTheOnePlayingIsMarked() {
+    playing = "song-1"
+    show(albums = shelfOf(1), shuffled = shuffleOf(3))
+
+    composeRule.onAllNodesWithContentDescription(PLAYING_NOW_LABEL).assertCountEquals(1)
+    composeRule.onNode(hasContentDescription(PLAYING_NOW_LABEL) and hasText("Shuffled Track 1")).assertIsDisplayed()
+    openQueueMenuOnShuffledRow(2)
+    composeRule.onNodeWithText(ADD_TO_PLAYLIST_LABEL).performClick()
+
+    assertThat(actions).containsExactly("toPlaylist(song-2)")
   }
 
   /** The rail indexes an alphabetical shelf. Search results are in order of how well they match. */
@@ -331,9 +388,8 @@ class LibraryScreenTest {
     songs: List<Song> = emptyList(),
     artists: List<Artist> = emptyList(),
     albums: List<Album> = emptyList(),
-    opened: Artist? = null,
   ) = content(albums, shuffled = emptyList(), emptyReason = null)
-    .copy(query = "something", found = FoundRows(songs, artists, opened))
+    .copy(query = "something", found = FoundRows(songs, artists))
 
   private fun scrollTo(text: String) {
     composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
@@ -347,7 +403,7 @@ class LibraryScreenTest {
   private fun syncing(progress: SyncProgress) = LibraryEmptyReason.Syncing(progress)
 
   private fun openQueueMenuOnShuffledRow(index: Int) {
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[index].performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[index].performClick()
   }
 
   /**
@@ -387,6 +443,7 @@ class LibraryScreenTest {
     selectedLibraryId = 1,
     query = "",
     albums = albums,
+    sort = AlbumSort.NAME,
     found = null,
     shuffled = shuffled,
     discardedOutOfScope = 0,
@@ -398,20 +455,27 @@ class LibraryScreenTest {
   private fun screen(uiState: LibraryUiState) {
     LibraryScreen(
       uiState = uiState,
-      onLibrarySelected = { actions += "library($it)" },
-      onQueryChanged = { actions += "query($it)" },
-      onShuffle = { actions += "shuffle" },
-      onRefresh = { actions += "refresh" },
-      onAlbumClick = { actions += "album($it)" },
-      onShuffledSongClick = { actions += "play($it)" },
-      onShuffledPlayNext = { actions += "playNext($it)" },
-      onShuffledAddToQueue = { actions += "addToQueue($it)" },
-      foundActions = FoundActions(
-        onSongClick = { actions += "playFound($it)" },
-        onSongPlayNext = { actions += "playFoundNext($it)" },
-        onSongAddToQueue = { actions += "queueFound($it)" },
+      playingSongId = playing,
+      actions = LibraryActions(
+        onLibrarySelected = { actions += "library($it)" },
+        onQueryChanged = { actions += "query($it)" },
+        onShuffle = { actions += "shuffle" },
+        onRefresh = { actions += "refresh" },
+        onSort = { actions += "sort($it)" },
+        onAlbumClick = { actions += "album($it)" },
         onArtistClick = { actions += "artist(${it.id})" },
-        onArtistClosed = { actions += "artistClosed" },
+        shuffled = SongActions(
+          onClick = { actions += "play($it)" },
+          onPlayNext = { actions += "playNext($it)" },
+          onAddToQueue = { actions += "addToQueue($it)" },
+          onAddToPlaylist = { actions += "toPlaylist(${it.id})" },
+        ),
+        found = SongActions(
+          onClick = { actions += "playFound($it)" },
+          onPlayNext = { actions += "playFoundNext($it)" },
+          onAddToQueue = { actions += "queueFound($it)" },
+          onAddToPlaylist = { actions += "foundToPlaylist(${it.id})" },
+        ),
       ),
       // Not null, and not a real URL. A null `coverArtId` would take `CoverArtImage`'s placeholder
       // branch, which no server this app talks to can produce -- Navidrome synthesises a cover id

@@ -1,5 +1,6 @@
 package io.github.helios57.muplay.player
 
+import io.github.helios57.muplay.model.SleepTimerState
 import io.github.helios57.muplay.model.SongRating
 import androidx.media3.common.MediaMetadata
 import io.github.helios57.muplay.media.PlaybackState
@@ -32,9 +33,18 @@ class PlayerUiStateTest {
     speed = 1.0f,
   )
 
+  private fun stateOf(
+    playback: PlaybackState,
+    scrubPositionMs: Long?,
+    rating: SongRating,
+    ratingFailed: Boolean,
+    sleepTimer: SleepTimerState = SleepTimerState.Off,
+    skipBackSeconds: Int = 30,
+  ) = playerUiState(playback, scrubPositionMs, rating, ratingFailed, sleepTimer, skipBackSeconds)
+
   @Test
   fun `nothing playing is its own state`() {
-    assertThat(playerUiState(PlaybackState.NOTHING_PLAYING, scrubPositionMs = null, SongRating.Neutral, ratingFailed = false))
+    assertThat(stateOf(PlaybackState.NOTHING_PLAYING, scrubPositionMs = null, SongRating.Neutral, ratingFailed = false))
       .isEqualTo(PlayerUiState.NothingPlaying)
   }
 
@@ -44,7 +54,7 @@ class PlayerUiStateTest {
     // player screen must render, and a screen that emptied itself on pause would be unusable.
     val paused = playing.copy(isPlaying = false)
 
-    assertThat(playerUiState(paused, null, SongRating.Neutral, ratingFailed = false)).isInstanceOf(PlayerUiState.Content::class.java)
+    assertThat(stateOf(paused, null, SongRating.Neutral, ratingFailed = false)).isInstanceOf(PlayerUiState.Content::class.java)
   }
 
   /**
@@ -61,24 +71,43 @@ class PlayerUiStateTest {
     val idOnly = PlaybackState.NOTHING_PLAYING.copy(mediaId = "song-9")
     val metadataWithoutAnId = playing.copy(mediaId = null)
 
-    assertThat(playerUiState(idOnly, null, SongRating.Neutral, ratingFailed = false)).isInstanceOf(PlayerUiState.Content::class.java)
-    assertThat(playerUiState(metadataWithoutAnId, null, SongRating.Neutral, ratingFailed = false)).isEqualTo(PlayerUiState.NothingPlaying)
+    assertThat(stateOf(idOnly, null, SongRating.Neutral, ratingFailed = false)).isInstanceOf(PlayerUiState.Content::class.java)
+    assertThat(stateOf(metadataWithoutAnId, null, SongRating.Neutral, ratingFailed = false)).isEqualTo(PlayerUiState.NothingPlaying)
   }
 
   @Test
   fun `the content carries the playback state it was given`() {
-    val content = playerUiState(playing, null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content
+    val content = stateOf(playing, null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content
 
     // The whole value, so no individual field can be dropped or replaced on the way through.
     assertThat(content.playback).isEqualTo(playing)
   }
 
   @Test
+  fun `the content carries the sleep timer and the length of a skip`() {
+    val timer = SleepTimerState.Running(remainingMs = 60_000L, untilEndOfChapter = false, isFading = false)
+    val content = stateOf(
+      playing, null, SongRating.Neutral, ratingFailed = false, sleepTimer = timer, skipBackSeconds = 15,
+    ) as PlayerUiState.Content
+
+    assertThat(content.sleepTimer).isEqualTo(timer)
+    assertThat(content.skipBackSeconds).isEqualTo(15)
+  }
+
+  /** The artist's page is one library's page of an artist, so half of the address is none. */
+  @Test
+  fun `the artist can be opened when both halves of the address are known`() {
+    assertThat(playing.copy(libraryId = 2, artistId = "ar-1").artistAddress).isEqualTo(2 to "ar-1")
+    assertThat(playing.copy(libraryId = 2, artistId = null).artistAddress).isNull()
+    assertThat(playing.copy(libraryId = null, artistId = "ar-1").artistAddress).isNull()
+  }
+
+  @Test
   fun `the displayed position is the player's own position when nobody is scrubbing`() {
     // Two observations of a value a constant could satisfy.
-    assertThat((playerUiState(playing, null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content).displayPositionMs)
+    assertThat((stateOf(playing, null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content).displayPositionMs)
       .isEqualTo(2_000L)
-    assertThat((playerUiState(playing.copy(positionMs = 4_100L), null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content).displayPositionMs)
+    assertThat((stateOf(playing.copy(positionMs = 4_100L), null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content).displayPositionMs)
       .isEqualTo(4_100L)
   }
 
@@ -89,7 +118,7 @@ class PlayerUiStateTest {
    */
   @Test
   fun `the displayed position is the scrub position while scrubbing`() {
-    val content = playerUiState(playing, scrubPositionMs = 4_500L, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content
+    val content = stateOf(playing, scrubPositionMs = 4_500L, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content
 
     assertThat(content.displayPositionMs).isEqualTo(4_500L)
     assertThat(content.isScrubbing).isTrue
@@ -105,7 +134,7 @@ class PlayerUiStateTest {
    */
   @Test
   fun `a scrub behind the player still wins`() {
-    val content = playerUiState(playing.copy(positionMs = 4_100L), scrubPositionMs = 300L, SongRating.Neutral, ratingFailed = false)
+    val content = stateOf(playing.copy(positionMs = 4_100L), scrubPositionMs = 300L, SongRating.Neutral, ratingFailed = false)
       as PlayerUiState.Content
 
     assertThat(content.displayPositionMs).isEqualTo(300L)
@@ -118,7 +147,7 @@ class PlayerUiStateTest {
    */
   @Test
   fun `scrubbing to the very start is scrubbing`() {
-    val content = playerUiState(playing, scrubPositionMs = 0L, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content
+    val content = stateOf(playing, scrubPositionMs = 0L, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content
 
     assertThat(content.displayPositionMs).isEqualTo(0L)
     assertThat(content.isScrubbing).isTrue
@@ -134,11 +163,11 @@ class PlayerUiStateTest {
   fun `the displayed position never runs past the end of the track`() {
     val overrun = playing.copy(positionMs = 5_010L, durationMs = 4_995L)
 
-    assertThat((playerUiState(overrun, null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content).displayPositionMs)
+    assertThat((stateOf(overrun, null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content).displayPositionMs)
       .isEqualTo(4_995L)
     // A second observation at a different duration, so the clamp cannot be a constant.
     assertThat(
-      (playerUiState(playing.copy(positionMs = 9_000L, durationMs = 6_000L), null, SongRating.Neutral, ratingFailed = false)
+      (stateOf(playing.copy(positionMs = 9_000L, durationMs = 6_000L), null, SongRating.Neutral, ratingFailed = false)
         as PlayerUiState.Content).displayPositionMs,
     ).isEqualTo(6_000L)
   }
@@ -153,7 +182,7 @@ class PlayerUiStateTest {
   fun `an unknown duration does not clamp the position to zero`() {
     val unknown = playing.copy(positionMs = 7_000L, durationMs = 0L)
 
-    assertThat((playerUiState(unknown, null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content).displayPositionMs)
+    assertThat((stateOf(unknown, null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content).displayPositionMs)
       .isEqualTo(7_000L)
   }
 
@@ -161,18 +190,18 @@ class PlayerUiStateTest {
   @Test
   fun `a negative position is floored at zero`() {
     assertThat(
-      (playerUiState(playing.copy(positionMs = -20L, durationMs = 0L), null, SongRating.Neutral, ratingFailed = false)
+      (stateOf(playing.copy(positionMs = -20L, durationMs = 0L), null, SongRating.Neutral, ratingFailed = false)
         as PlayerUiState.Content).displayPositionMs,
     ).isZero
     assertThat(
-      (playerUiState(playing.copy(positionMs = -20L, durationMs = 5_000L), null, SongRating.Neutral, ratingFailed = false)
+      (stateOf(playing.copy(positionMs = -20L, durationMs = 5_000L), null, SongRating.Neutral, ratingFailed = false)
         as PlayerUiState.Content).displayPositionMs,
     ).isZero
   }
 
   @Test
   fun `not scrubbing is reported as not scrubbing`() {
-    assertThat((playerUiState(playing, null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content).isScrubbing).isFalse
+    assertThat((stateOf(playing, null, SongRating.Neutral, ratingFailed = false) as PlayerUiState.Content).isScrubbing).isFalse
   }
 
   @Test

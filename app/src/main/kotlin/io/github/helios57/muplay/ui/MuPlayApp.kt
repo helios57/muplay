@@ -16,6 +16,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,7 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Density
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
@@ -39,13 +42,17 @@ import io.github.helios57.muplay.book.BookshelfScreen
 import io.github.helios57.muplay.designsystem.theme.MuPlayIcons
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.library.AlbumScreen
+import io.github.helios57.muplay.library.ArtistScreen
 import io.github.helios57.muplay.library.FolderScreen
 import io.github.helios57.muplay.library.LibraryScreen
+import io.github.helios57.muplay.library.PlaylistEditDialogs
+import io.github.helios57.muplay.library.PlaylistEditViewModel
 import io.github.helios57.muplay.library.PlaylistScreen
 import io.github.helios57.muplay.library.PlaylistsScreen
 import io.github.helios57.muplay.library.folderTitle
 import io.github.helios57.muplay.player.MiniPlayer
 import io.github.helios57.muplay.player.PlayerScreen
+import io.github.helios57.muplay.player.QUEUE_UNDO_LABEL
 import io.github.helios57.muplay.player.QUEUE_VIEW_LABEL
 import io.github.helios57.muplay.player.QueueFeedbackViewModel
 import io.github.helios57.muplay.player.QueueScreen
@@ -58,6 +65,7 @@ import io.github.helios57.muplay.settings.SettingsScreen
 import io.github.helios57.muplay.setup.SetupRoute
 import io.github.helios57.muplay.setup.SetupScreen
 import io.github.helios57.muplay.ui.navigation.AlbumRoute
+import io.github.helios57.muplay.ui.navigation.ArtistRoute
 import io.github.helios57.muplay.ui.navigation.BookPlayerRoute
 import io.github.helios57.muplay.ui.navigation.BookRoute
 import io.github.helios57.muplay.ui.navigation.BookshelfRoute
@@ -67,6 +75,9 @@ import io.github.helios57.muplay.ui.navigation.PlayerRoute
 import io.github.helios57.muplay.ui.navigation.PlaylistRoute
 import io.github.helios57.muplay.ui.navigation.WaveEditorRoute
 import io.github.helios57.muplay.ui.navigation.WavesRoute
+import io.github.helios57.muplay.ui.navigation.leave
+import io.github.helios57.muplay.ui.navigation.open
+import io.github.helios57.muplay.ui.navigation.openFromPlayer
 import io.github.helios57.muplay.ui.navigation.showPlayer
 import io.github.helios57.muplay.waves.WaveEditorScreen
 import io.github.helios57.muplay.waves.WavesScreen
@@ -204,20 +215,23 @@ private fun MuPlayNavigation(
     // behind it.
     queueFeedback.messages.collectLatest { message ->
       val result = snackbarHostState.showSnackbar(
-        message = message,
-        // No action while the queue is already on screen: an offer to go where you are is a
-        // control that does nothing, which this codebase treats as worse than no control.
-        actionLabel = if (backStack.lastOrNull() == QueueRoute) null else QUEUE_VIEW_LABEL,
+        message = message.text,
+        // No offer to go to the queue while it is already on screen: a control that does nothing is
+        // worse than no control. Taking an edit back is offered wherever it can be.
+        actionLabel = when {
+          message.undo != null -> QUEUE_UNDO_LABEL
+          backStack.lastOrNull() == QueueRoute -> null
+          else -> QUEUE_VIEW_LABEL
+        },
         withDismissAction = true,
         // Said, because a snackbar with an action otherwise stays until somebody dismisses it.
         duration = SnackbarDuration.Long,
       )
-      // Guarded rather than trusted: the snackbar outlives the frame it was posted from, so the
-      // user can reach the queue by other means while it is up. Two identical `data object` keys
-      // on one back stack are the same key twice, which is not a stack Navigation 3 should be
-      // asked to make sense of.
-      if (result == SnackbarResult.ActionPerformed && backStack.lastOrNull() != QueueRoute) {
-        backStack.add(QueueRoute)
+      // `open` does nothing when the queue is on top: the snackbar outlives the frame it was posted
+      // from, and the user can get there by other means while it is up.
+      if (result == SnackbarResult.ActionPerformed) {
+        val undo = message.undo
+        if (undo != null) queueFeedback.undo(undo) else backStack.open(QueueRoute)
       }
     }
   }
@@ -234,6 +248,19 @@ private fun MuPlayNavigation(
     )
     castViewModel.noticeShown()
   }
+
+  // One for all screens, for the reason the queue's messages are hosted here: a song is added to a
+  // playlist from five of them, and there is one sheet.
+  val playlistEditor: PlaylistEditViewModel = hiltViewModel()
+  LaunchedEffect(playlistEditor) {
+    playlistEditor.messages.collectLatest { message ->
+      snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
+    }
+  }
+  LaunchedEffect(playlistEditor) {
+    playlistEditor.deleted.collect { id -> backStack.removeAll { it == PlaylistRoute(id) } }
+  }
+  PlaylistEditDialogs(playlistEditor)
 
   Scaffold(
     modifier = modifier,
@@ -259,7 +286,7 @@ private fun MuPlayNavigation(
             // header of its own, so before this a user three folders deep could see no way out of
             // them. System back always worked; nothing on the screen said so.
             if (offersBackUp(onScreen)) {
-              IconButton(onClick = { backStack.removeLastOrNull() }) {
+              IconButton(onClick = { backStack.leave(onScreen) }) {
                 Icon(
                   imageVector = MuPlayIcons.ArrowBack,
                   contentDescription = BACK_LABEL,
@@ -272,7 +299,7 @@ private fun MuPlayNavigation(
             CastButton(onClick = { pickerOpen = true }, viewModel = castViewModel)
             // Out of the library screen's button row, where it sat between Refresh and a card
             // opening the bookshelf. Settings is not a library action and never was.
-            IconButton(onClick = { backStack.add(SettingsRoute) }) {
+            IconButton(onClick = { backStack.open(SettingsRoute) }) {
               Icon(
                 imageVector = MuPlayIcons.Settings,
                 contentDescription = SETTINGS_LABEL,
@@ -332,7 +359,7 @@ private fun MuPlayNavigation(
                     modifier = Modifier.size(MuPlaySpacing.xl),
                   )
                 },
-                label = { Text(destination.label) },
+                label = { TabLabel(destination.label) },
               )
             }
           }
@@ -351,26 +378,50 @@ private fun MuPlayNavigation(
               // Replace rather than push: going "back" into setup after finishing it would offer
               // to re-enter credentials the app already has.
               backStack.clear()
-              backStack.add(LibraryRoute)
+              backStack.open(LibraryRoute)
             },
           )
         }
         entry<LibraryRoute> {
           LibraryScreen(
-            onAlbumClick = { albumId -> backStack.add(AlbumRoute(albumId)) },
+            onAlbumClick = { albumId -> backStack.open(AlbumRoute(albumId)) },
             onOpenPlayer = { openPlayer() },
-            onBookClick = { bookId -> backStack.add(BookRoute(bookId)) },
+            onOpenArtist = { library, artist -> backStack.open(ArtistRoute(library, artist)) },
+            onAddToPlaylist = playlistEditor::askWhere,
+            onBookClick = { bookId -> backStack.open(BookRoute(bookId)) },
           )
         }
         // `route.albumId`, not the brief's parameterless `AlbumScreen()`: Task 9's own fix round
         // established that Navigation 3 populates no `SavedStateHandle` argument for a `NavKey`'s
         // properties, so the key's id is passed as an ordinary parameter. See `AlbumScreen`'s doc.
         entry<AlbumRoute> { route ->
-          AlbumScreen(albumId = route.albumId, onOpenPlayer = { openPlayer() })
+          AlbumScreen(
+            albumId = route.albumId,
+            onBack = { backStack.leave(route) },
+            onOpenPlayer = { openPlayer() },
+            onOpenArtist = { library, artist -> backStack.open(ArtistRoute(library, artist)) },
+            onAddToPlaylist = playlistEditor::askWhere,
+          )
+        }
+        entry<ArtistRoute> { route ->
+          ArtistScreen(
+            libraryId = route.libraryId,
+            artistId = route.artistId,
+            onBack = { backStack.leave(route) },
+            onOpenAlbum = { backStack.open(AlbumRoute(it)) },
+            onOpenBook = { backStack.open(BookRoute(it)) },
+            onOpenPlayer = { openPlayer() },
+            onAddToPlaylist = playlistEditor::askWhere,
+          )
         }
         entry<PlayerRoute> {
           PlayerScreen(
-            onOpenQueue = { backStack.add(QueueRoute) },
+            onBack = { backStack.leave(PlayerRoute) },
+            onOpenQueue = { backStack.open(QueueRoute) },
+            onOpenAlbum = { albumId -> backStack.openFromPlayer(AlbumRoute(albumId)) },
+            onOpenArtist = { libraryId, artistId ->
+              backStack.openFromPlayer(ArtistRoute(libraryId, artistId))
+            },
             castDeviceName = castDeviceName,
             castButton = {
               CastButton(onClick = { pickerOpen = true }, viewModel = castViewModel)
@@ -381,7 +432,7 @@ private fun MuPlayNavigation(
         // playing. The mini player is deliberately visible underneath -- `onPlayer` above is false
         // for this route -- because the queue is the one screen where "what is playing right now" and "what
         // plays next" are two different questions a user is holding at the same time.
-        entry<QueueRoute> { QueueScreen() }
+        entry<QueueRoute> { QueueScreen(onBack = { backStack.leave(QueueRoute) }) }
         // These three bodies are each **one statement on one line**, which is a coverage decision
         // and not a style one. `:app`'s only floor is a BUNDLE LINE 0.90 over merged JVM +
         // instrumented data, and nothing navigates to these three destinations until Plan 4 Task
@@ -393,45 +444,63 @@ private fun MuPlayNavigation(
         entry<FolderRoute> { route ->
           FolderScreen(
             path = route.path,
-            onOpenFolder = { backStack.add(FolderRoute(it)) },
+            onOpenFolder = { backStack.open(FolderRoute(it)) },
             onOpenPlayer = { openPlayer() },
+            onAddToPlaylist = playlistEditor::askWhere,
           )
         }
         entry<PlaylistsRoute> {
-          PlaylistsScreen(onOpenPlaylist = { backStack.add(PlaylistRoute(it)) })
+          PlaylistsScreen(
+            onOpenPlaylist = { backStack.open(PlaylistRoute(it)) },
+            onNewPlaylist = { playlistEditor.askNewName(emptyList()) },
+          )
         }
         entry<PlaylistRoute> { route ->
-          PlaylistScreen(playlistId = route.playlistId, onOpenPlayer = { openPlayer() })
+          PlaylistScreen(
+            playlistId = route.playlistId,
+            onBack = { backStack.leave(route) },
+            onOpenPlayer = { openPlayer() },
+            onAddToPlaylist = playlistEditor::askWhere,
+            editor = playlistEditor,
+          )
         }
         entry<BookshelfRoute> {
-          BookshelfScreen(onBookClick = { backStack.add(BookRoute(it)) }, onOpenPlayer = { openPlayer() })
+          BookshelfScreen(onBookClick = { backStack.open(BookRoute(it)) }, onOpenPlayer = { openPlayer() })
         }
         // `route.bookId`, for the reason `entry<AlbumRoute>` above passes `route.albumId`:
         // Navigation 3 populates no `SavedStateHandle` argument from a key's own properties.
-        entry<BookRoute> { route -> BookScreen(bookId = route.bookId, onOpenPlayer = { openPlayer() }) }
+        entry<BookRoute> { route ->
+          BookScreen(
+            bookId = route.bookId,
+            onBack = { backStack.leave(route) },
+            onOpenPlayer = { openPlayer() },
+          )
+        }
         entry<BookPlayerRoute> {
           BookPlayerScreen(
+            onBack = { backStack.leave(BookPlayerRoute) },
             castDeviceName = castDeviceName,
             castButton = {
               CastButton(onClick = { pickerOpen = true }, viewModel = castViewModel)
             },
           )
         }
-        entry<WavesRoute> { WavesScreen(onEdit = { backStack.add(WaveEditorRoute(it)) }) }
+        entry<WavesRoute> { WavesScreen(onEdit = { backStack.open(WaveEditorRoute(it)) }) }
         // A duplicate replaces the editor it was made from rather than stacking on it: back from the
         // copy goes to the list, which now shows both.
         entry<WaveEditorRoute> { route ->
           WaveEditorScreen(
             profileId = route.profileId,
-            onDone = { if (backStack.lastOrNull() == route) backStack.removeLastOrNull() },
+            onDone = { backStack.leave(route) },
             onOpen = { id ->
-              if (backStack.lastOrNull() == route) backStack.removeLastOrNull()
-              backStack.add(WaveEditorRoute(id))
+              backStack.leave(route)
+              backStack.open(WaveEditorRoute(id))
             },
           )
         }
         entry<SettingsRoute> {
           SettingsScreen(
+            onBack = { backStack.leave(SettingsRoute) },
             onNavigate = { key ->
               // **`SetupRoute` is a restart, not a push**, and `:app` is the only thing that can
               // make it one -- a section composed inside `:feature:settings` is handed
@@ -443,9 +512,9 @@ private fun MuPlayNavigation(
               // server, and a restored back stack would do the same without any gesture at all.
               if (key == SetupRoute) {
                 backStack.clear()
-                backStack.add(SetupRoute)
+                backStack.open(SetupRoute)
               } else {
-                backStack.add(key)
+                backStack.open(key)
               }
             },
           )
@@ -454,14 +523,18 @@ private fun MuPlayNavigation(
         // screen is the only thing that can. It is reached from the one always-present settings row,
         // which `:feature:requests` contributes into `:feature:settings`'s slot -- so nothing here
         // names it and deleting that module takes the row away with it.
-        entry<IntegrationsRoute> { IntegrationsScreen() }
+        entry<IntegrationsRoute> { IntegrationsScreen(onBack = { backStack.leave(IntegrationsRoute) }) }
         // **Always registered, and taken off the back stack when nothing is configured** -- by the
         // effect above. It used to be registered only then, and `NavDisplay` throws for a key
         // without an entry: coming back to this screen after the system had killed the process was a
         // crash, because the back stack is restored before the store has said what is configured.
-        // Until the effect runs, a user without an integration sees an empty screen: it renders
-        // nothing in that state.
-        entry<RequestsRoute> { RequestsScreen(onOpenAlbum = { backStack.add(AlbumRoute(it)) }) }
+        // Until the effect runs, a user without an integration sees only the screen's header.
+        entry<RequestsRoute> {
+          RequestsScreen(
+            onBack = { backStack.leave(RequestsRoute) },
+            onOpenAlbum = { backStack.open(AlbumRoute(it)) },
+          )
+        }
       },
     )
   }
@@ -479,6 +552,21 @@ private const val SETTINGS_LABEL = "Settings"
  * which on a nested path is not always where the user came from.
  */
 internal const val BACK_LABEL = "Up one folder"
+
+/**
+ * A tab's name, on one line whatever the text size. Five of them share the width of a phone, and past
+ * [MAX_TAB_FONT_SCALE] the longest broke inside the word and its neighbours touched.
+ */
+@Composable
+private fun TabLabel(text: String) {
+  val density = LocalDensity.current
+  val capped = Density(density.density, density.fontScale.coerceAtMost(MAX_TAB_FONT_SCALE))
+  CompositionLocalProvider(LocalDensity provides capped) {
+    Text(text = text, maxLines = 1, softWrap = false)
+  }
+}
+
+private const val MAX_TAB_FONT_SCALE = 1.2f
 
 /**
  * The prefix on every navigation bar tab's test tag, followed by the [TopLevelDestination] name.

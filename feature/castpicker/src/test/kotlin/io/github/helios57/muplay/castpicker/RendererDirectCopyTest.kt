@@ -4,18 +4,30 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
 /**
- * A test about **copy**, which is unusual and deliberate.
+ * A test about **copy**, because this copy is what makes a security decision informed. Turning the
+ * switch on hands a speaker a URL that carries a Subsonic auth token which never expires. "Someone
+ * shortened it" is a real way for that to go unsaid, and it breaks nothing else in the build.
  *
- * [RENDERER_DIRECT_EXPLANATION] is the one string in this application whose job is to make a
- * security decision informed. Turning the switch beside it on means handing a speaker a URL that
- * carries a non-expiring Subsonic auth token; a label reading only "Allow direct streaming" is not
- * a choice a user can be said to have made. "Someone shortened it" is a real way for that to stop
- * being true, and it is a change that breaks nothing else in the build.
- *
- * Each consequence is asserted separately rather than as one long `contains` chain, so a red names
- * the one that went missing.
+ * Each consequence is asserted separately, so a red names the one that went missing.
  */
 class RendererDirectCopyTest {
+
+  @Test
+  fun `the warning beside the switch says whose login goes where`() {
+    assertThat(RENDERER_DIRECT_WARNING).contains("your login", "home network")
+  }
+
+  @Test
+  fun `the warning is short enough to be read by somebody reaching for the switch`() {
+    assertThat(RENDERER_DIRECT_WARNING.length).isLessThan(120)
+  }
+
+  @Test
+  fun `the sentence under the title says which way to leave it`() {
+    // Risks without a recommendation leave the reader to infer one, and from a switch on a settings
+    // screen people infer that it is normal to turn it on.
+    assertThat(RENDERER_DIRECT_SUMMARY).startsWith("Leave this off")
+  }
 
   @Test
   fun `the explanation says the speaker is handed the user's auth token`() {
@@ -59,40 +71,23 @@ class RendererDirectCopyTest {
   }
 
   @Test
-  fun `the explanation says which way to leave it`() {
-    // A description of three risks with no recommendation leaves the reader to infer one, and the
-    // inference people make from a switch on a settings screen is "this is a normal thing to turn
-    // on".
-    assertThat(RENDERER_DIRECT_EXPLANATION).containsIgnoringCase("Leave this off")
-  }
-
-  @Test
-  fun `the explanation is a paragraph a person can act on, not a label`() {
-    // The mutation this is aimed at is literally `RENDERER_DIRECT_EXPLANATION = "Allow direct
-    // streaming"`. Every keyword assertion above fails on that, and this one states the property
-    // they are each an instance of, so a rewrite that keeps the words and loses the argument still
-    // has something to clear.
-    assertThat(RENDERER_DIRECT_EXPLANATION.length).isGreaterThan(400)
-    assertThat(RENDERER_DIRECT_EXPLANATION).isNotEqualTo(RENDERER_DIRECT_TITLE)
-  }
-
-  @Test
   fun `the title names the speaker and the server, so the switch means something on its own`() {
-    // A user who reads only the label still has to be able to tell what is being switched. "Direct
-    // streaming" says nothing about who is talking to whom.
-    assertThat(RENDERER_DIRECT_TITLE).containsIgnoringCase("speakers")
-    assertThat(RENDERER_DIRECT_TITLE).containsIgnoringCase("Navidrome")
+    // "Direct streaming" says nothing about who is talking to whom.
+    assertThat(RENDERER_DIRECT_TITLE).contains("speakers", "your server")
   }
 
   @Test
-  fun `neither string contains a URL, because this repository does not write one down`() {
-    // A worked example is the obvious way to improve copy like this, and it is exactly the way a
-    // credential-bearing stream URL gets committed -- once in a string resource, forever in the
-    // git history. `MediaModuleTest`'s `UPSTREAM` constant keeps the same rule from the other side.
-    //
-    // `://` rather than "http": the explanation is free to talk about addresses, and should.
-    assertThat(RENDERER_DIRECT_EXPLANATION).doesNotContain("://")
-    assertThat(RENDERER_DIRECT_TITLE).doesNotContain("://")
+  fun `no string contains a URL, because this repository does not write one down`() {
+    // A worked example is the obvious way to improve copy like this, and it is how a stream URL with
+    // a credential in it gets committed. `://` rather than "http": talking about addresses is fine.
+    for (text in listOf(
+      RENDERER_DIRECT_TITLE,
+      RENDERER_DIRECT_SUMMARY,
+      RENDERER_DIRECT_WARNING,
+      RENDERER_DIRECT_EXPLANATION,
+    )) {
+      assertThat(text).doesNotContain("://")
+    }
     // The three Subsonic auth parameters, by name, in the shape they appear in a stream URL.
     assertThat(RENDERER_DIRECT_EXPLANATION).doesNotContain("&t=", "&s=", "&u=")
   }

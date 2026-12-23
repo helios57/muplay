@@ -14,11 +14,13 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.helios57.muplay.designsystem.component.BACK_LABEL
 import io.github.helios57.muplay.media.BookChapter
 import io.github.helios57.muplay.model.BookSettings
 import io.github.helios57.muplay.model.BookSummary
@@ -64,6 +66,7 @@ class BookContentTest {
   private fun Book(state: BookUiState) {
     BookContent(
       state = state,
+      onBack = { actions += "back" },
       onResume = { actions += "resume" },
       onRestart = { actions += "restart" },
       onSetFinished = { actions += "finished=$it" },
@@ -115,6 +118,20 @@ class BookContentTest {
     composeRule.onNode(hasScrollAction()).performScrollToNode(hasContentDescription(description))
   }
 
+  /** Opens the menu in the header and presses [item]. */
+  private fun choose(item: BookMenuItem) {
+    composeRule.onNodeWithContentDescription(BOOK_MENU_LABEL).performClick()
+    composeRule.onNodeWithText(item.label).performClick()
+  }
+
+  /** What the menu offers, top to bottom, and leaves it open. */
+  private fun openedMenu(): List<BookMenuItem> {
+    composeRule.onNodeWithContentDescription(BOOK_MENU_LABEL).performClick()
+    return BookMenuItem.entries
+      .filter { composeRule.onAllNodesWithText(it.label).fetchSemanticsNodes().isNotEmpty() }
+      .onEach { composeRule.onNodeWithText(it.effect, useUnmergedTree = true).assertIsDisplayed() }
+  }
+
   private fun topOf(text: String): Float =
     composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
 
@@ -124,8 +141,21 @@ class BookContentTest {
 
     composeRule.onNodeWithText(LOADING_BOOK_LABEL).assertIsDisplayed()
     composeRule.onNodeWithText(RESUME_LABEL).assertDoesNotExist()
-    composeRule.onNodeWithText(START_OVER_LABEL).assertDoesNotExist()
+    composeRule.onNodeWithContentDescription(BOOK_MENU_LABEL).assertDoesNotExist()
     composeRule.onNodeWithText(CHAPTERS_HEADING).assertDoesNotExist()
+  }
+
+  /** Also from a book that is gone, which is a page nobody wants to be stuck on. */
+  @Test
+  fun thePageCanBeLeftInEveryState() {
+    var state by mutableStateOf<BookUiState>(BookUiState.Loading)
+    composeRule.setContent { Book(state) }
+    for (next in listOf(BookUiState.Loading, BookUiState.NotFound, content())) {
+      state = next
+      composeRule.onNodeWithContentDescription(BACK_LABEL).performClick()
+    }
+
+    assertThat(actions).containsExactly("back", "back", "back")
   }
 
   /**
@@ -275,23 +305,19 @@ class BookContentTest {
   }
 
   /**
-   * Resume and start-over are two different buttons wired to two different things. Clicking both
-   * in one composition is what makes the assertion value-bearing: a screen that wired both to
-   * `onResume` records `["resume", "resume"]`.
-   *
-   * Start-over on a book in progress forgets the place, so it asks first; cancelling forgets
-   * nothing, and only the confirmation restarts.
+   * Resume is the one button and starting over is in the menu. Starting over forgets the place, so
+   * it asks first; cancelling forgets nothing, and only the confirmation restarts.
    */
   @Test
-  fun resumeAndStartOverAreWiredToTwoDifferentActions() {
+  fun resumeIsTheButtonAndStartingOverIsInTheMenuAndAsks() {
     show(content())
 
     composeRule.onNodeWithText(RESUME_LABEL).performClick()
-    composeRule.onNodeWithText(START_OVER_LABEL).performClick()
+    choose(BookMenuItem.StartOver)
     composeRule.onNodeWithText(CANCEL_LABEL).performClick()
     assertThat(actions).containsExactly("resume")
 
-    composeRule.onNodeWithText(START_OVER_LABEL).performClick()
+    choose(BookMenuItem.StartOver)
     composeRule.onNodeWithText(START_OVER_CONFIRM).performClick()
 
     assertThat(actions).containsExactly("resume", "restart")
@@ -299,16 +325,39 @@ class BookContentTest {
 
   /** A finished book offers to be heard again from the start, not to replay its last seconds. */
   @Test
-  fun aFinishedBookOffersListenAgainAndCanBeMarkedNotFinished() {
-    show(content(book = startedBook().copy(isFinished = true)))
+  fun aBookHeardToItsEndStartsAgainWithoutAskingBecauseThereIsNoPlaceToLose() {
+    show(content(book = startedBook().copy(isFinished = true, keepsPlace = false)))
 
     composeRule.onNodeWithText(RESUME_LABEL).assertDoesNotExist()
-    composeRule.onNodeWithText(START_OVER_LABEL).assertDoesNotExist()
     composeRule.onNodeWithText(FINISHED_LABEL).assertIsDisplayed()
     composeRule.onNodeWithText(LISTEN_AGAIN_LABEL).performClick()
-    composeRule.onNodeWithText(MARK_UNFINISHED_LABEL).performClick()
+    choose(BookMenuItem.MarkNotStarted)
 
-    assertThat(actions).containsExactly("restart", "finished=false")
+    assertThat(actions).containsExactly("restart", "notStarted")
+  }
+
+  @Test
+  fun aBookHeardToItsEndOffersOneMarkAndNotTwoThatSoundAlike() {
+    show(content(book = startedBook().copy(isFinished = true, keepsPlace = false)))
+
+    assertThat(openedMenu()).containsExactly(BookMenuItem.MarkNotStarted)
+  }
+
+  /** The mark can be taken back, and until then the place under it is not thrown away unasked. */
+  @Test
+  fun aBookMarkedFinishedByHandAsksBeforeItsPlaceIsLost() {
+    show(content(book = startedBook().copy(isFinished = true, keepsPlace = true)))
+
+    composeRule.onNodeWithText(LISTEN_AGAIN_LABEL).performClick()
+    composeRule.onNodeWithText(START_OVER_CONFIRM_TITLE).assertIsDisplayed()
+    composeRule.onNodeWithText(CANCEL_LABEL).performClick()
+    choose(BookMenuItem.MarkNotStarted)
+    composeRule.onNodeWithText(NOT_STARTED_CONFIRM_TITLE).assertIsDisplayed()
+    composeRule.onNodeWithText(CANCEL_LABEL).performClick()
+    assertThat(actions).isEmpty()
+
+    choose(BookMenuItem.NotFinishedYet)
+    assertThat(actions).containsExactly("finished=false")
   }
 
   /** It forgets the place, so it asks, and only the confirmation does it. */
@@ -316,12 +365,12 @@ class BookContentTest {
   fun markingABookAsNotStartedAsksFirst() {
     show(content())
 
-    composeRule.onNodeWithText(MARK_NOT_STARTED_LABEL).performClick()
+    choose(BookMenuItem.MarkNotStarted)
     composeRule.onNodeWithText(NOT_STARTED_CONFIRM_TITLE).assertIsDisplayed()
     composeRule.onNodeWithText(CANCEL_LABEL).performClick()
     assertThat(actions).isEmpty()
 
-    composeRule.onNodeWithText(MARK_NOT_STARTED_LABEL).performClick()
+    choose(BookMenuItem.MarkNotStarted)
     composeRule.onNodeWithText(NOT_STARTED_CONFIRM).performClick()
     assertThat(actions).containsExactly("notStarted")
   }
@@ -330,10 +379,21 @@ class BookContentTest {
   fun aBookNobodyHasOpenedCanBeMarkedFinishedAndHasNothingToForget() {
     show(content(book = unstartedBook()))
 
-    composeRule.onNodeWithText(MARK_NOT_STARTED_LABEL).assertDoesNotExist()
+    composeRule.onNodeWithText(PLAY_BOOK_LABEL).assertIsDisplayed()
+    assertThat(openedMenu()).containsExactly(BookMenuItem.MarkFinished)
     composeRule.onNodeWithText(MARK_FINISHED_LABEL).performClick()
 
     assertThat(actions).containsExactly("finished=true")
+  }
+
+  @Test
+  fun theMenuSaysWhatEachChoiceDoesToThePlace() {
+    show(content())
+
+    assertThat(openedMenu()).containsExactly(
+      BookMenuItem.StartOver, BookMenuItem.MarkFinished, BookMenuItem.MarkNotStarted,
+    )
+    composeRule.assertEveryTapTargetIsBigEnough()
   }
 
   /** Phones are turned while a dialog is up, and the question must still be there. */
@@ -341,7 +401,7 @@ class BookContentTest {
   fun theQuestionBeforeForgettingAPlaceSurvivesARotation() {
     val restoration = StateRestorationTester(composeRule)
     restoration.setContent { Book(content()) }
-    composeRule.onNodeWithText(MARK_NOT_STARTED_LABEL).performClick()
+    choose(BookMenuItem.MarkNotStarted)
 
     restoration.emulateSavedInstanceStateRestore()
 

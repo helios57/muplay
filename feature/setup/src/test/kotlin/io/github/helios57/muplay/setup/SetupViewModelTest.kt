@@ -70,6 +70,12 @@ class SetupViewModelTest {
       songIndexesToRemove: List<Int>,
     ) = error("updatePlaylist is not used by setup")
 
+    override suspend fun renamePlaylist(playlistId: String, name: String) =
+      error("renamePlaylist is not used by setup")
+
+    override suspend fun deletePlaylist(playlistId: String) =
+      error("deletePlaylist is not used by setup")
+
     override suspend fun capabilities(): ServerCapabilities = error("not used by setup")
     override suspend fun getPlaylists(): List<Playlist> = error("not used by setup")
     override suspend fun getPlaylist(playlistId: String, musicFolderId: Int): PlaylistWithSongs =

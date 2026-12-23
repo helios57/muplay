@@ -1,5 +1,6 @@
 package io.github.helios57.muplay.player
 
+import io.github.helios57.muplay.media.PlaybackState
 import io.github.helios57.muplay.media.QueueItem
 import io.github.helios57.muplay.media.QueueSnapshot
 import kotlinx.coroutines.Dispatchers
@@ -24,9 +25,9 @@ import org.junit.jupiter.api.Test
  * `MediaController` to the main `Looper` and `QueueEditor` needs one, so neither can be built here,
  * and this project bans mock frameworks.
  *
- * The seam is primitives again: `move(from, to)` rather than `moveUp(index)`, so that the
- * off-by-one this class exists to get right is decided *here*, where a test can see it, and not in
- * the adapter, where nothing can.
+ * The seam is primitives again: `move(from, to)` rather than `moveUp(index)`, so that where a row
+ * goes is decided in `QueueRow.moves` and `slotFor`, where a test can see it, and not in the
+ * adapter, where nothing can.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class QueueViewModelTest {
@@ -36,6 +37,7 @@ class QueueViewModelTest {
 
     private val published = MutableStateFlow(QueueSnapshot.EMPTY)
     override val queue: StateFlow<QueueSnapshot> = published
+    override val playback = MutableStateFlow(PlaybackState.NOTHING_PLAYING)
 
     fun publish(snapshot: QueueSnapshot) {
       published.value = snapshot
@@ -55,6 +57,14 @@ class QueueViewModelTest {
 
     override suspend fun move(from: Int, to: Int) {
       calls += "move($from, $to)"
+    }
+
+    override suspend fun shuffleNext() {
+      calls += "shuffleNext"
+    }
+
+    override suspend fun clear() {
+      calls += "clear"
     }
   }
 
@@ -140,39 +150,48 @@ class QueueViewModelTest {
     assertThat(controls.calls).containsExactly("remove(3)")
   }
 
-  /**
-   * The arrows, and the whole reason this class has a test.
-   *
-   * Media3's `moveMediaItem(from, to)` takes the index the item should **end up at**, so "up" is
-   * `index - 1` and "down" is `index + 1`. Getting either backwards is invisible on a two-item
-   * queue -- moving item 1 to index 0 and item 0 to index 1 produce the same list -- so both
-   * assertions below run against a queue of three.
-   */
+  /** Media3's `moveMediaItem(from, to)`: the second is the place the item ends up at. */
   @Test
-  fun `the up arrow moves a row one place towards the front`() = runTest(dispatcher) {
+  fun `a move says which row and where it goes`() = runTest(dispatcher) {
     val controls = FakeQueueControls()
     val viewModel = warm(controls)
-    controls.publish(snapshotOf(0, "First", "Second", "Third"))
     advanceUntilIdle()
     controls.calls.clear()
 
-    viewModel.moveUp(2)
+    viewModel.move(3, 1)
     advanceUntilIdle()
 
-    assertThat(controls.calls).containsExactly("move(2, 1)")
+    assertThat(controls.calls).containsExactly("move(3, 1)")
   }
 
   @Test
-  fun `the down arrow moves a row one place towards the end`() = runTest(dispatcher) {
+  fun `the two edits of the whole queue reach the queue`() = runTest(dispatcher) {
     val controls = FakeQueueControls()
     val viewModel = warm(controls)
-    controls.publish(snapshotOf(0, "First", "Second", "Third"))
     advanceUntilIdle()
     controls.calls.clear()
 
-    viewModel.moveDown(0)
+    viewModel.shuffleNext()
     advanceUntilIdle()
+    assertThat(controls.calls).containsExactly("shuffleNext")
 
-    assertThat(controls.calls).containsExactly("move(0, 1)")
+    viewModel.clear()
+    advanceUntilIdle()
+    assertThat(controls.calls).containsExactly("shuffleNext", "clear")
+  }
+
+  @Test
+  fun `the time that is left follows the position`() = runTest(dispatcher) {
+    val controls = FakeQueueControls()
+    val viewModel = warm(controls)
+    controls.publish(
+      QueueSnapshot(listOf(QueueItem("a", "A", null, durationMs = 600_000L)), currentIndex = 0),
+    )
+    advanceUntilIdle()
+    assertThat((viewModel.uiState.value as QueueUiState.Content).timeLeft).isEqualTo("10 min left")
+
+    controls.playback.value = PlaybackState.NOTHING_PLAYING.copy(mediaId = "a", positionMs = 240_000L)
+    advanceUntilIdle()
+    assertThat((viewModel.uiState.value as QueueUiState.Content).timeLeft).isEqualTo("6 min left")
   }
 }

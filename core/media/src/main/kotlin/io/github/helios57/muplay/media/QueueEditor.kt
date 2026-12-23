@@ -1,9 +1,12 @@
 package io.github.helios57.muplay.media
 
 import androidx.media3.common.MediaItem
+import androidx.media3.session.MediaController
+import io.github.helios57.muplay.database.NotConfiguredException
 import io.github.helios57.muplay.model.Song
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.random.Random
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -48,6 +51,14 @@ import kotlinx.coroutines.flow.asSharedFlow
  * append and every insert, emitted **after** the controller took it, and `MuPlayApp` turns that
  * into one line of confirmation with a way to go and look. A message raised at the tap instead
  * would keep saying "Added to queue" for the empty list that added nothing.
+ *
+ * A removal says so too, and what it says carries the [QueueUndo] that [undo] takes back.
+ *
+ * ### Items that go back are built again
+ *
+ * What a controller has in its timeline has no URL: the session keeps those to itself. So [undo] and
+ * [shuffleNext] build their items anew from the songs, which takes a moment, and look at the queue
+ * again once they have them.
  */
 @Singleton
 class QueueEditor @Inject constructor(
@@ -98,8 +109,60 @@ class QueueEditor @Inject constructor(
   }
 
   suspend fun remove(index: Int) {
+    val removed = playbackConnection.onController { controller ->
+      if (!canRemoveFrom(index, controller.mediaItemCount)) return@onController null
+      val item = controller.getMediaItemAt(index)
+      val undo = QueueUndo(controller.mediaIds(), listOf(index..index))
+      controller.removeMediaItem(index)
+      QueueEdit.Removed(item.mediaMetadata.title?.toString() ?: item.mediaId, undo)
+    }
+    removed?.let(_edits::tryEmit)
+  }
+
+  /** Takes out everything but the playing item, which goes on playing. */
+  suspend fun clear() {
+    val undo = playbackConnection.onController { controller ->
+      val taken = aroundCurrent(controller.currentMediaItemIndex, controller.mediaItemCount)
+      val undo = QueueUndo(controller.mediaIds(), taken)
+      taken.asReversed().forEach { controller.removeMediaItems(it.first, it.last + 1) }
+      undo
+    }
+    if (undo.takenAt.isNotEmpty()) _edits.tryEmit(QueueEdit.Cleared(undo.taken.size, undo))
+  }
+
+  /**
+   * Puts back what an edit took out, as far as that still makes sense: see [putBack].
+   *
+   * Into an empty queue with `setMediaItems` and not `addMediaItems`: that is how a queue begins,
+   * and where a book goes on from is asked there and nowhere else.
+   */
+  suspend fun undo(undo: QueueUndo) {
+    val items = itemsFor(undo.taken)
+    if (items.isEmpty()) return
     playbackConnection.onController { controller ->
-      if (canRemoveFrom(index, controller.mediaItemCount)) controller.removeMediaItem(index)
+      if (controller.mediaItemCount == 0) {
+        controller.setMediaItems(undo.taken.mapNotNull(items::get))
+        controller.prepare()
+        return@onController
+      }
+      putBack(controller.mediaIds(), undo).forEach { (at, ids) ->
+        controller.addMediaItems(at.coerceAtMost(controller.mediaItemCount), ids.mapNotNull(items::get))
+      }
+    }
+  }
+
+  /**
+   * Puts what comes after the playing item into another order, in the timeline itself. The player's
+   * own shuffle mode would leave the list on the screen, in the car and on the watch as it was.
+   */
+  suspend fun shuffleNext() {
+    val next = playbackConnection.onController { it.mediaIds().drop(it.currentMediaItemIndex + 1) }
+    val items = itemsFor(next)
+    playbackConnection.onController { controller ->
+      val from = controller.currentMediaItemIndex + 1
+      val live = controller.mediaIds().drop(from).map { items[it] ?: return@onController }
+      if (live.size < 2 || live.any(MediaItems::isBookFile)) return@onController
+      controller.replaceMediaItems(from, controller.mediaItemCount, inAnotherOrder(live, Random.Default))
     }
   }
 
@@ -117,6 +180,21 @@ class QueueEditor @Inject constructor(
       controller.play()
     }
   }
+
+  /** Playable items for [mediaIds], by id. Nothing for an id this process never queued. */
+  private suspend fun itemsFor(mediaIds: List<String>): Map<String, MediaItem> {
+    val songs = mediaIds.distinct().mapNotNull(queueRepository::songFor)
+    if (songs.isEmpty()) return emptyMap()
+    return try {
+      queueRepository.mediaItems(PlaybackQueue.of(songs)).associateBy { it.mediaId }
+    } catch (signedOut: NotConfiguredException) {
+      // An undo is on offer for a while, and signing out empties the queue it was for.
+      emptyMap()
+    }
+  }
+
+  private fun MediaController.mediaIds(): List<String> =
+    List(mediaItemCount) { getMediaItemAt(it).mediaId }
 
   /**
    * `null` for an empty list, which is ordinary rather than a programming error: "add this album to

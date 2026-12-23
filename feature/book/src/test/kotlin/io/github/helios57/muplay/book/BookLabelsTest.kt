@@ -3,6 +3,7 @@ package io.github.helios57.muplay.book
 import io.github.helios57.muplay.media.BookChapter
 import io.github.helios57.muplay.model.Bookmark
 import io.github.helios57.muplay.model.ShelfSort
+import io.github.helios57.muplay.model.SleepTimerState
 import java.util.Locale
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
@@ -37,6 +38,11 @@ class BookLabelsTest {
     repeat(3) { speed += 0.1f }
 
     assertThat(formatSpeed(speed)).isEqualTo("Speed 1.3x")
+  }
+
+  @Test
+  fun `the player's speed button says the number and nothing else`() {
+    assertThat(speedText(1.4f)).isEqualTo("1.4x")
   }
 
   @Test
@@ -102,6 +108,16 @@ class BookLabelsTest {
   fun `a book on a speaker says which one, and what does not work there`() {
     assertThat(playingOnLabel("Kitchen"))
       .isEqualTo("Playing on Kitchen at normal speed. Speed and skip silence work on this phone only.")
+  }
+
+  @Test
+  fun `the sleep timer's button is the countdown while it runs, and always says what it is`() {
+    val running = SleepTimerState.Running(872_000L, untilEndOfChapter = false, isFading = false)
+
+    assertThat(sleepTimerText(SleepTimerState.Off)).isEqualTo("Sleep")
+    assertThat(sleepTimerDescription(SleepTimerState.Off)).isEqualTo("Sleep timer")
+    assertThat(sleepTimerText(running)).isEqualTo("14:32")
+    assertThat(sleepTimerDescription(running)).isEqualTo("Sleep timer, 14:32 left")
   }
 
   @Test

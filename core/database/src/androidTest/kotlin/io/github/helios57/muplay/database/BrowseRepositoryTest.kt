@@ -167,6 +167,80 @@ class BrowseRepositoryTest {
       .containsExactly("Library Two Album")
   }
 
+  // ---- albums(libraryId, sort) -----------------------------------------------------------------
+
+  @Test
+  fun albumsComeInTheOrderThatWasChosen() = runTest {
+    val a = album("a", "Aurora", 1).copy(artistName = "Zed", addedAtEpochMs = 1)
+    val b = album("b", "Borealis", 1).copy(artistName = "Ann", addedAtEpochMs = 3)
+    val c = album("c", "Comet", 1).copy(artistName = "Moe", addedAtEpochMs = 2)
+    dao.replaceLibraryContents(
+      1, emptyList(), listOf(a, b, c), listOf(song("s-a", "One", 1, "a"), song("s-c", "Two", 1, "c")),
+    )
+    // The other library's play is the newest, and must not decide anything here.
+    dao.replaceLibraryContents(2, emptyList(), listOf(album("x", "Xenon", 2)), listOf(song("s-x", "X", 2, "x")))
+    val plays = db.songPlayDao()
+    plays.recordPlay("s-a", 10)
+    plays.recordPlay("s-c", 20)
+    plays.recordPlay("s-x", 30)
+
+    suspend fun ids(sort: AlbumSort) = repository.albums(1, sort).first().map { it.id }
+    assertThat(ids(AlbumSort.NAME)).containsExactly("a", "b", "c")
+    assertThat(ids(AlbumSort.ARTIST)).containsExactly("b", "c", "a")
+    assertThat(ids(AlbumSort.RECENTLY_ADDED)).containsExactly("b", "c", "a")
+    assertThat(ids(AlbumSort.RECENTLY_PLAYED)).containsExactly("c", "a", "b")
+  }
+
+  // ---- One artist ------------------------------------------------------------------------------
+
+  /** `ann` made album `own`; she is a guest on `sampler`, whose other song is not hers. */
+  private suspend fun seedAnArtistWithAGuestAppearance() {
+    dao.replaceLibraryContents(
+      1,
+      listOf(artist("ann", "Ann", 1)),
+      listOf(album("own", "Own", 1, "ann"), album("sampler", "A Sampler", 1, "various"), album("other", "Other", 1, "bob")),
+      listOf(
+        song("own-2", "Second", 1, "own", track = 2).copy(artistId = "ann", artistName = "Ann"),
+        song("own-1", "First", 1, "own", track = 1).copy(artistId = "ann feat bob", artistName = "Ann feat. Bob"),
+        song("guest", "Guest", 1, "sampler", track = 7).copy(artistId = "ann", artistName = "Ann"),
+        song("not-hers", "Not hers", 1, "sampler", track = 1).copy(artistId = "bob", artistName = "Bob"),
+        song("bobs", "Bob's", 1, "other").copy(artistId = "bob", artistName = "Bob"),
+      ),
+    )
+    dao.replaceLibraryContents(
+      2, listOf(artist("ann", "Ann elsewhere", 2)), listOf(album("book", "Book", 2, "ann")),
+      listOf(song("chapter", "Chapter", 2, "book").copy(artistId = "ann")),
+    )
+  }
+
+  @Test
+  fun anArtistsOwnAlbumsAndTheOnesTheyAreAGuestOnAreTwoLists() = runTest {
+    seedAnArtistWithAGuestAppearance()
+
+    assertThat(repository.albumsByArtist(1, "ann").first().map { it.id }).containsExactly("own")
+    assertThat(repository.albumsFeaturing(1, "ann").first().map { it.id }).containsExactly("sampler")
+    assertThat(repository.albumsFeaturing(2, "ann").first()).isEmpty()
+  }
+
+  @Test
+  fun anArtistsSongsAreTheirAlbumsWholeAndOnlyTheirOwnFromASampler() = runTest {
+    seedAnArtistWithAGuestAppearance()
+
+    // By album name, then track: "A Sampler" before "Own".
+    assertThat(repository.songsByArtist(1, "ann").map { it.id }).containsExactly("guest", "own-1", "own-2")
+    assertThat(repository.songsByArtist(2, "ann").map { it.id }).containsExactly("chapter")
+  }
+
+  @Test
+  fun anArtistWithNoAlbumOfTheirOwnStillHasAName() = runTest {
+    seedAnArtistWithAGuestAppearance()
+
+    assertThat(repository.artistName(1, "ann")).isEqualTo("Ann")
+    assertThat(repository.artistName(2, "ann")).isEqualTo("Ann elsewhere")
+    assertThat(repository.artistName(1, "ann feat bob")).isEqualTo("Ann feat. Bob")
+    assertThat(repository.artistName(1, "nobody")).isNull()
+  }
+
   // ---- songs(albumId) ------------------------------------------------------------------------
 
   @Test

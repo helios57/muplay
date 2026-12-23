@@ -2,7 +2,11 @@ package io.github.helios57.muplay.player
 
 import androidx.media3.common.MediaMetadata
 import io.github.helios57.muplay.media.PlaybackState
+import io.github.helios57.muplay.media.QueueSnapshot
 import io.github.helios57.muplay.media.Repeat
+import io.github.helios57.muplay.model.SkipLengths
+import io.github.helios57.muplay.model.SleepTimerRequest
+import io.github.helios57.muplay.model.SleepTimerState
 import io.github.helios57.muplay.model.SongRating
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,7 +59,11 @@ internal fun content(
   isScrubbing: Boolean = false,
   rating: SongRating = SongRating.Neutral,
   ratingFailed: Boolean = false,
-) = PlayerUiState.Content(playback, displayPositionMs, isScrubbing, rating, ratingFailed)
+  sleepTimer: SleepTimerState = SleepTimerState.Off,
+  skipBackSeconds: Int = 30,
+) = PlayerUiState.Content(
+  playback, displayPositionMs, isScrubbing, rating, ratingFailed, sleepTimer, skipBackSeconds,
+)
 
 /**
  * A hand-written [PlaybackControls] for the two suites' *stateful* cases — the ones that compose
@@ -76,6 +84,8 @@ internal class RecordingPlaybackControls : PlaybackControls {
 
   private val published = MutableStateFlow(PlaybackState.NOTHING_PLAYING)
   override val state: StateFlow<PlaybackState> = published
+  override val queue = MutableStateFlow(QueueSnapshot.EMPTY)
+  override val skipLengths = MutableStateFlow(SkipLengths())
 
   fun publish(playback: PlaybackState) {
     published.value = playback
@@ -112,6 +122,12 @@ internal class RecordingPlaybackControls : PlaybackControls {
     calls += "seekTo($positionMs)"
   }
 
+  override suspend fun positionMs(): Long = published.value.positionMs
+
+  override suspend fun seekTo(index: Int, positionMs: Long) {
+    calls += "seekTo($index, $positionMs)"
+  }
+
   override suspend fun retry() {
     calls += "retry"
   }
@@ -143,4 +159,28 @@ internal class InMemoryRatings : Ratings {
 
   private fun flowFor(songId: String) =
     ratings.getOrPut(songId) { MutableStateFlow(SongRating.Neutral) }
+}
+
+/** A [SleepTimer] that runs from the moment it is started and never runs down. */
+internal class RecordingSleepTimer : SleepTimer {
+
+  val calls = mutableListOf<Any>()
+
+  override val state = MutableStateFlow<SleepTimerState>(SleepTimerState.Off)
+
+  override fun start(request: SleepTimerRequest) {
+    calls += request
+    if (request is SleepTimerRequest.Duration) {
+      state.value = SleepTimerState.Running(request.millis, untilEndOfChapter = false, isFading = false)
+    }
+  }
+
+  override fun extend() {
+    calls += "extend"
+  }
+
+  override fun cancel() {
+    calls += "cancel"
+    state.value = SleepTimerState.Off
+  }
 }

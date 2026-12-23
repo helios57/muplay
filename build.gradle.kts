@@ -706,7 +706,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // project's own recorded defect classes.
     //
     // Measured today, all at 1.0000: `BrowseTree` 130/130, its five synthetic comparator classes
-    // 1/1 or 2/2 each, `BrowseText` 13/13 and `BookSummary` 14/14.
+    // 1/1 or 2/2 each, `BrowseText` 13/13 and `BookSummary` 16/16.
     //
     // Verified fireable rather than assumed so, and verified to catch what the BRANCH rule above
     // cannot: with the two `bookChildren` tests, the `artistNodes` test, the childStyle test and
@@ -998,7 +998,25 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       ),
       requiresInstrumentedData = true,
     ),
-    // 81/83 = 0.9759 LINE -- the one Compose-bearing file in this module, gated on LINE rather
+    // What the two buttons of a library are called: 4/4 on the JVM tier, 2026-12-22. With
+    // `LibraryUseTest`'s `a button is named for its library ..` withheld it reads 3/4 = 0.75.
+    CoverageFloor(
+      counter = "LINE",
+      element = "CLASS",
+      minimum = BigDecimal("0.90"),
+      includes = listOf("io.github.helios57.muplay.setup.LibraryUse"),
+    ),
+    // The card itself, which setup and the settings share: 32/33 = 0.9697 from this module's own
+    // `LibrariesSectionTest`, 2026-12-22. The missed line is a closing brace. Not falsified.
+    CoverageFloor(
+      counter = "LINE",
+      element = "CLASS",
+      minimum = BigDecimal("0.90"),
+      includes = listOf("io.github.helios57.muplay.setup.LibraryTagCardKt"),
+      requiresInstrumentedData = true,
+    ),
+    // 111/116 = 0.9569 LINE, 2026-12-23, after the library card moved out of this file
+    // (`LibraryTagCardKt` above). Gated on LINE rather
     // than BRANCH per the ruling in this table's own doc. Reachable only because FirstRunJourneyTest
     // composes SetupScreen for real on an emulator, down every terminal state -- a successful
     // connect, a rejection, and (added this task) every library tagged through to Continue
@@ -1008,7 +1026,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // own dispatch instructions run on every composition regardless of which state is current --
     // the line was lighting up green with the branch behind it, and the text it renders, never
     // once executed. completingEveryTagReachesReadyAndShowsSetupComplete closes that specifically.
-    // The 2 lines still missing are the private SetupScreen overload's declaration line and its
+    // Of the lines still missing, two are the private SetupScreen overload's declaration line and its
     // `when` block's closing brace -- see coverageFloors's own doc above for what is and is not
     // known about them.
     //
@@ -1041,7 +1059,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
   // preconditions on `replaceLibraryContents`) and LINE 27/27; MirrorReplacement LINE 7/7; BrowseRepository BRANCH
   // 18/20 and LINE 20/21, see its own rule.
   ":core:database" to listOf(
-    // Three decisions that need no device: 10/10, 32/32 and 8/8 on the JVM tier, 2026-12-22.
+    // Three decisions that need no device: 22/22, 32/32 and 8/8 on the JVM tier, 2026-12-22.
     // Each floor added that day was seen failing with its class's own test withheld, except
     // `BookFinish`, which a second test covers as well.
     CoverageFloor(
@@ -1236,6 +1254,9 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.database.SearchText",
         "io.github.helios57.muplay.database.PlaylistMapper",
         "io.github.helios57.muplay.database.PlaylistMapper*",
+        // 6/6: the four orders of the album list, and what comes last in each.
+        "io.github.helios57.muplay.database.AlbumSortKt",
+        "io.github.helios57.muplay.database.AlbumSort",
       ),
     ),
     // The SQL half of the same two features, which only a device can run: `MirrorSearch` **4/4**,
@@ -1752,8 +1773,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // point: a three-key comparator with two direction flips is exactly the code that is wrong at
     // one boundary, and an emulator round trip per mutation is the wrong price for finding out.
     //
-    // Measured from `BookSummariesTest` (25 tests) with the instrumented `.ec` absent:
-    // `BookSummaries` BRANCH **38/38 = 1.0000**, LINE **53/53**. It read 39/40 first; the one
+    // Measured from the JVM tier with the instrumented `.ec` absent, 2026-12-22:
+    // `BookSummaries` BRANCH **32/32 = 1.0000**, LINE **57/57**. It once read 39/40; the one
     // missed branch was `resumePoint`'s second `?: return null`, unreachable because
     // `currentFileIndex` only ever names a file that has a row -- **deleted rather than covered**,
     // the same call `BrowseText`'s own entry above records for its unreachable `max(0L, ..)`, and
@@ -1939,12 +1960,13 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       ),
     ),
     // What survives a restart (the queue, the place in it, the covers) and the small pieces beside it, on
-    // the JVM tier, 2026-12-22: `SavedQueueCodec` 84/84, `CoverFiles` 20/20, `QueueStore` 19/20 (the line missed is
-    // `saveBlocking`, which `QueueKeeperTest` calls on a device). `QueueKeeper` itself needs a player.
+    // the JVM tier, 2026-12-22: `SavedQueueCodec` 84/84, `CoverFiles` 20/20. `QueueKeeper` itself needs a player.
+    // `QueueStore` read 23/25 and 24/25 on one tree: whether `withContext` suspends or returns at once is a race,
+    // and the closing brace after it counts only when it suspends. Hence 0.90 and not 0.95.
     CoverageFloor(
       counter = "LINE",
       element = "CLASS",
-      minimum = BigDecimal("0.95"),
+      minimum = BigDecimal("0.90"),
       includes = listOf(
         "io.github.helios57.muplay.media.CoverFiles",
         "io.github.helios57.muplay.media.LastCoverUrl",
@@ -1980,6 +2002,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // five edits against the real session.
     //
     // MEASURED 11/22 = 0.5000 BRANCH, 38/41 = 0.9268 LINE.
+    //
+    // Since 2026-12-22 the class also clears, undoes and shuffles, and `QueueEditorTest` drives those
+    // three and `remove` in this module: 20/48 BRANCH and 55/89 LINE from it alone. The figures above
+    // and the stashing below are from before that, and are to be taken again with `:app`'s data in.
     //
     // FALSIFIED by stashing `:app`'s `.ec` and re-running the report on the identical tree:
     // **0/22 and 0/41**, both floors red. So this is entirely held by the `:app` device tier, which
@@ -3992,10 +4018,9 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // "append" is `items.size` and not the last index move no number here. They are not redundant;
     // this floor simply cannot see them.
     //
-    // `QueueSnapshot`, `QueueSnapshot.Companion` and `QueueItem` ride along carrying zero BRANCH
-    // counters (two `data class`es and an object holding `EMPTY`), so per-CLASS they answer NaN
-    // and cannot move this rule; they are named so `warnUngatedClasses` has nothing to say about
-    // them on every run. All 10 branches are `QueueSnapshotKt`'s.
+    // `QueueSnapshot` has 10 of its own since 2026-12-22, whether what comes next can be shuffled and
+    // how long it plays: 10/10. `QueueSnapshot.Companion` and `QueueItem` have none, and are named so
+    // `warnUngatedClasses` has nothing to say about them on every run.
     //
     // FALSIFIED three ways, all measured with `@Disabled` and
     // `:core:media:jacocoTestReport --rerun-tasks`, none of them predicted:
@@ -4018,35 +4043,13 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.media.QueueSnapshot",
         "io.github.helios57.muplay.media.QueueSnapshot.Companion",
         "io.github.helios57.muplay.media.QueueItem",
+        // Where an undo puts what it brings back, what Clear takes, and an order that is another one:
+        // 18/18 on the JVM tier, 2026-12-22.
+        "io.github.helios57.muplay.media.QueueOrderKt",
       ),
     ),
-    // `QueueEditor` (BRANCH 0/22, LINE 0/35) carries **no rule, and no test on any tier**. Saying
-    // so here is the point: it is the half of the play queue that talks to a live
-    // `MediaController` -- `enqueue`, `playNext`, `remove`, `move`, `jumpTo` -- so nothing about it
-    // can be reached without a session, and a session means `MediaController.Builder` binding to
-    // `MuPlaybackService` under Hilt. That is `:app`'s tier, not this module's: this module's
-    // instrumented suite runs under the default test application with no Hilt graph, which is why
-    // `MuPlaybackServiceTest` and `PlaybackJourneyTest` live in `:app` and not beside
-    // `ControllerAccessGateTest`. The missing test is an `:app` queue journey, and it is missing
-    // because the shared emulator was replaced mid-session with one started without
-    // `-feature Minigbm`, so `ci/prepare-emulator.sh` correctly refuses and no journey written now
-    // could be run, let alone falsified. CLAUDE.md's ruling for that state is not to invent the
-    // floor, and a journey nobody has watched fail is worth about as much as one.
-    //
-    // What that leaves untested is worth naming rather than leaving to be discovered: the
-    // `wasEmpty -> prepare()` arm in `enqueue` and `playNext` (add-to-queue against a session with
-    // nothing in it), and the `mediaItemsFor` null for an empty list. The *guards* are not in that
-    // set -- `playNextIndexIn`, `canRemoveFrom` and `canMoveWithin` are the floored functions
-    // above, which is the whole reason `QueueEditor` asks them instead of re-deriving bounds from
-    // the controller.
-    //
-    // `PlaybackConnection$onController$2` (LINE 0/1) is ungated for the same reason and is the
-    // same class of thing: the `withContext(mainDispatcher)` hop `onController` exists to make, so
-    // that every edit above reaches the controller on the thread the player was built on. Nothing
-    // off a device can execute it.
-    //
     // `QueueEdit.Appended` and `QueueEdit.InsertedNext` (LINE 0/1 each, no branches) are ungated
-    // for a third reason, and it is the one worth writing down. They are *exercised* -- six tests
+    // for a reason worth writing down. They are *exercised* -- six tests
     // in `:feature:player`'s `QueueFeedbackTest` construct them -- but that is another module's
     // JVM tier, and `jacocoTestReport` here merges only this module's execution data. So the two
     // classes read 0/1 in this report and 1/1 in the run that actually covers them. A floor here
@@ -4130,12 +4133,12 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       minimum = BigDecimal("1.00"),
       includes = listOf("io.github.helios57.muplay.designsystem.component.FastScrollIndexKt"),
     ),
-    // `AddToQueueButtonKt` -- the overflow menu every track row now carries ("Play next" / "Add to
-    // queue") -- has **no rule**, for the same reason `FastScrollBarKt` above has none: it is a
+    // `SongMenuButtonKt` -- the overflow menu every track row carries ("Play next" / "Add to queue" /
+    // "Add to playlist") -- has **no rule**, for the same reason `FastScrollBarKt` above has none: it is a
     // Composable file, it measures 0 from the JVM, and this module's only Composable floor is the
     // `requiresInstrumentedData` LINE rule above, which it cannot join without making that rule
     // unenforceable on the fast tier. It is a menu with no arithmetic in it -- the decision of
-    // *what* the two items do belongs to the three view models behind `QueueSink` in
+    // *what* its items do belongs to the view models behind `QueueSink` in
     // `:feature:library` and is tested there on the fast tier -- so what a device run would add
     // here is only that the menu opens. It goes on being
     // reported by `warnUngatedClasses` until one of them composes it on a device.
@@ -4154,10 +4157,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.OfflineStatusKt",
       ),
     ),
-    // 76/76 -- libraryContent's own branches: the empty-libraries early return, the
-    // firstOrNull-elvis-firstOrNull selection repair, which of the library, a search's albums or an
-    // opened artist's is listed, which found song is a book's, and the five empties -- all covered
-    // by LibraryUiStateTest's own cases.
+    // 79/79 -- libraryContent's own branches: the empty-libraries early return, the
+    // firstOrNull-elvis-firstOrNull selection repair, whether the library or a search's albums are
+    // listed, which found song is a book's, the letters beside the list for each order, and the four
+    // empties -- all covered by LibraryUiStateTest's own cases.
     //
     // LibraryUiState* rides along for the same reason SetupUiState did in :feature:setup's own
     // rule above: Content/Loading/NoLibraries carry 0 branches of their own (a sealed interface
@@ -4174,7 +4177,6 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.LibraryUiState*",
         "io.github.helios57.muplay.library.FoundRows",
         "io.github.helios57.muplay.library.SearchAnswer",
-        "io.github.helios57.muplay.library.ArtistAlbums",
         // AlbumUiState rides along on exactly the same reasoning -- Loading/NotFound/Content carry
         // no BRANCH counter at all (measured: branch n/a, line 1/1 for Content) -- rather than
         // being left to warn forever about three types with nothing a floor could gate. It has no
@@ -4190,10 +4192,9 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // nested ones to go on warning, which is what warnUngatedClasses is for. Precedent for exact
     // names beside wildcards in this same table: "io.github.helios57.muplay.setup.SetupViewModel".
     //
-    // Measured: LibraryViewModel 42/42 BRANCH (62/65 LINE, hence no LINE rule -- the three are the
-    // @Inject secondary constructor's own body, reachable only through Hilt), AlbumViewModel 2/2
-    // BRANCH (the double-load guard, both ways, since review round 1 covered it; it was 1/2 and
-    // therefore genuinely ungateable before that).
+    // Measured 2026-12-22: LibraryViewModel 38/38 BRANCH (65/68 LINE, hence no LINE rule -- the three
+    // are the @Inject secondary constructor's own body, reachable only through Hilt), AlbumViewModel
+    // 30/30, ArtistViewModel 4/4 and PlaylistEditViewModel 4/4, each with the same kind of remainder.
     //
     // AlbumViewModel*Fetch* rides along, same reasoning as LibraryUiState* above: `Fetch`,
     // `Fetch.Pending` and `Fetch.Done` carry no BRANCH counters at all (an `object` and a `class`
@@ -4207,7 +4208,37 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.LibraryViewModel",
         "io.github.helios57.muplay.library.AlbumViewModel",
         "io.github.helios57.muplay.library.AlbumViewModel*Fetch*",
+        "io.github.helios57.muplay.library.ArtistViewModel",
+        "io.github.helios57.muplay.library.PlaylistEditViewModel",
       ),
+    ),
+    // What the album's and the artist's page say and in which order, and what is said about a
+    // playlist that was edited. Each in a file without a `@Composable`, so that the JVM reaches it.
+    // Measured 2026-12-22: AlbumTracksKt 22/22, ArtistUiStateKt 6/6, DurationsKt 16/16. The types
+    // beside them have no branch of their own.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("1.00"),
+      includes = listOf(
+        "io.github.helios57.muplay.library.AlbumTracksKt",
+        "io.github.helios57.muplay.library.AlbumTrack",
+        "io.github.helios57.muplay.library.ArtistUiStateKt",
+        "io.github.helios57.muplay.library.ArtistUiState",
+        "io.github.helios57.muplay.library.ArtistUiState*",
+        "io.github.helios57.muplay.library.DurationsKt",
+        "io.github.helios57.muplay.library.PlaylistEditUiState",
+        "io.github.helios57.muplay.library.PlaylistQuestion",
+        "io.github.helios57.muplay.library.PlaylistQuestion*",
+      ),
+    ),
+    // 15/16, and that is the ceiling: `songs.singleOrNull()?.title ?: ..` checks a non-null title for
+    // null. See `CoverArtCacheKeyKt` below.
+    CoverageFloor(
+      counter = "BRANCH",
+      element = "CLASS",
+      minimum = BigDecimal("0.93"),
+      includes = listOf("io.github.helios57.muplay.library.PlaylistEditingKt"),
     ),
     // 3/4 = 0.75, and 0.75 is the honest ceiling rather than a rounded-down 0.90: the fourth
     // branch is the non-null path of `sizePx?.toString() ?: "full"` on a value Kotlin has already
@@ -4455,6 +4486,11 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //   LibraryScreenKt   274/276 = 0.9928 LINE   (this module alone: 233/276)
     //   PlaylistScreensKt 185/191 = 0.9686 LINE   (this module alone: 184/191, `:app` alone: 46/191)
     //
+    // And 2026-12-23, after the rows, menus and dialogs moved to files of their own, both suites
+    // complete: `LibraryScreenKt` 232/234, `FolderScreenKt` 77/79, `AlbumScreenKt` 120/127,
+    // `PlaylistScreensKt` 164/168, `ArtistScreenKt` 72/74. The last read 0.62 and fired this rule
+    // until `:app`'s `ArtistJourneyTest` opened the page: this module draws its stateless half only.
+    //
     // `PlaylistScreensKt` had a rule of its own at 0.20 until its two screens were split into a
     // stateful and a stateless half. The shared Navidrome is seeded with **no playlists**, so no
     // journey can ever draw a row of that tab or open one; `PlaylistScreenTest` composes the
@@ -4499,6 +4535,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.FolderScreenKt",
         "io.github.helios57.muplay.library.AlbumScreenKt",
         "io.github.helios57.muplay.library.PlaylistScreensKt",
+        "io.github.helios57.muplay.library.ArtistScreenKt",
+        "io.github.helios57.muplay.library.PlaylistEditDialogsKt",
+        "io.github.helios57.muplay.library.AlbumRowKt",
+        "io.github.helios57.muplay.library.SongRowKt",
         "io.github.helios57.muplay.library.LibraryChipsKt",
         "io.github.helios57.muplay.library.LibrarySelectionFilter",
       ),
@@ -4601,6 +4641,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.FolderScreenKt*",
         "io.github.helios57.muplay.library.PlaylistScreensKt*",
         "io.github.helios57.muplay.library.AlbumScreenKt*",
+        "io.github.helios57.muplay.library.ArtistScreenKt*",
+        "io.github.helios57.muplay.library.PlaylistEditDialogsKt*",
+        "io.github.helios57.muplay.library.AlbumRowKt*",
+        "io.github.helios57.muplay.library.SongRowKt*",
         "io.github.helios57.muplay.library.CoverArtKt*",
       ),
       excludes = listOf(
@@ -4608,6 +4652,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.FolderScreenKt",
         "io.github.helios57.muplay.library.AlbumScreenKt",
         "io.github.helios57.muplay.library.PlaylistScreensKt",
+        "io.github.helios57.muplay.library.ArtistScreenKt",
+        "io.github.helios57.muplay.library.PlaylistEditDialogsKt",
+        "io.github.helios57.muplay.library.AlbumRowKt",
+        "io.github.helios57.muplay.library.SongRowKt",
         "io.github.helios57.muplay.library.CoverArtKt",
       ),
       requiresInstrumentedData = true,
@@ -4641,17 +4689,22 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.library.AlbumViewModel",
         "io.github.helios57.muplay.library.AlbumViewModel*Fetch*",
         "io.github.helios57.muplay.library.LibraryViewModel.1.special..inlined.map*",
+        "io.github.helios57.muplay.library.LibraryViewModel.albums.lambda.0..inlined.map*",
       ),
       requiresInstrumentedData = true,
     ),
-    // The `Flow.map`s inside the Hilt-only source. 2/3 each with every collector driven: the third
+    // The `Flow.map`s inside the Hilt-only source, and the one that pairs the albums with their
+    // order (2/3 = 0.6667, 2026-12-23). 2/3 each with every collector driven: the third
     // line is the one after a `collect` that never returns. `:core:database` has the same family at
     // the same minimum.
     CoverageFloor(
       counter = "LINE",
       element = "CLASS",
       minimum = BigDecimal("0.50"),
-      includes = listOf("io.github.helios57.muplay.library.LibraryViewModel.1.special..inlined.map*"),
+      includes = listOf(
+        "io.github.helios57.muplay.library.LibraryViewModel.1.special..inlined.map*",
+        "io.github.helios57.muplay.library.LibraryViewModel.albums.lambda.0..inlined.map*",
+      ),
       requiresInstrumentedData = true,
     ),
   ),
@@ -4801,7 +4854,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     ),
     // What the two book screens decide about bookmarks, scrubbing and their own layout, in files
     // without a composable so that this tier reaches them: `BookmarkRowsKt` 14/14,
-    // `BookmarkEditor` 6/6, `BookActionsKt` 6/6, `ScrubbingKt` 2/2, `PlayerLayoutKt` 2/2 BRANCH.
+    // `BookmarkEditor` 6/6, `BookActionsKt` 8/8, `ScrubbingKt` 2/2, `PlayerLayoutKt` 2/2 BRANCH.
     // The rest ride along with no BRANCH counter.
     //
     // FALSIFIED, `@Disabled` on the named tests:
@@ -4810,7 +4863,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //   - `BookmarkRowsTest`'s two tests of a file the server no longer has -> 12/14 = 0.85.
     //   - `ScrubbingTest`'s chapter nobody has measured -> 1/2.
     //   - `BookActionsTest`'s `a finished book says it is finished rather than how little is left`
-    //     -> 4/6 = 0.66.
+    //     -> 6/8 = 0.75.
     //   - `PlayerLayoutTest`: `chapterItemIndex`'s case alone left it at 2/2, because `coerceAtLeast`
     //     is no branch. The two header tests -> 0/2.
     CoverageFloor(
@@ -4825,7 +4878,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.book.BookmarkDraft",
         "io.github.helios57.muplay.book.BookActions",
         "io.github.helios57.muplay.book.BookActionsKt",
-        "io.github.helios57.muplay.book.FinishToggle",
+        "io.github.helios57.muplay.book.BookMenuItem",
         "io.github.helios57.muplay.book.BookPrimary",
         "io.github.helios57.muplay.book.ScrubbingKt",
         "io.github.helios57.muplay.book.ChapterDrag",
@@ -4943,7 +4996,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // ---- Plan 4 Task 9, piece 5: the screens. ----
     //
     // `BookLabelsKt` -- `formatSpeed`, `chapterRowLabel` and the other words these screens put
-    // together -- LINE 23/23 = 1.0000 (BRANCH 7/7). `ListeningTimeKt`, one line, is the sum behind
+    // together -- LINE 33/33 = 1.0000 (BRANCH 11/11). `ListeningTimeKt`, one line, is the sum behind
     // every "left" and has no branch at all.
     //
     // **These functions are in their own files so that they can be gated at all**, which is
@@ -4954,8 +5007,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //
     // FALSIFIED: `@Disabled` on `BookLabelsTest`'s three `formatSpeed` cases (`the speed reads as
     // one decimal place with an x`, `a speed arrived at by stepping still reads as one decimal
-    // place`, `the speed's decimal separator is a dot under any default locale`) -> 22/23 = 0.95,
-    // reported and failed.
+    // place`, `the speed's decimal separator is a dot under any default locale`) -> 32/33 = 0.97.
     CoverageFloor(
       counter = "LINE",
       element = "CLASS",
@@ -5097,7 +5149,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // `PlayerUiState`/`PlayerUiState*` ride along, carrying zero BRANCH counters of their own (a
     // sealed interface, a `data object` and a `data class` with no body), so they cannot move this
     // ratio; they are listed only so `warnUngatedClasses` has nothing to say about them on every
-    // run. The floor is not thereby vacuous: all 8 branches come from `PlayerUiStateKt`.
+    // run. The floor is not thereby vacuous: all 14 branches (2026-12-22) come from `PlayerUiStateKt`.
     //
     // Falsified by withholding the covering test, not by raising the minimum: at a measured 1.0000
     // a higher minimum is rejected by JaCoCo before it compares anything ("given minimum ratio is
@@ -5159,6 +5211,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       includes = listOf(
         "io.github.helios57.muplay.player.PlayerViewModel",
         "io.github.helios57.muplay.player.PlayerViewModel*playPause*",
+        // Where a skip back lands, in this part of a book or the one before: 6/6 on the JVM tier, 2026-12-22.
+        "io.github.helios57.muplay.player.PlayerViewModelKt",
       ),
     ),
     // The view model's coroutine and `Flow` codegen -- `$2` (the `init` block's connect launch),
@@ -5245,6 +5299,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // the moment somebody adds a member to it** -- there is no cheaper tier that would have
     // complained.
     //
+    // **26 lines since the skip back of 2026-12-22.** `positionMs` and `seekTo(index, ..)`, three
+    // lines, run only when the mini player's "Back 30 seconds" is tapped over a book; without a
+    // journey that does it this reads 23/26 = 0.8846 and is red.
+    //
     // Falsified by withholding the covering data rather than by raising the minimum, since it
     // measures 1.0000: with the instrumented `.ec` files moved aside this reports
     // `io.github.helios57.muplay.player.PlayerViewModel.1: lines covered ratio is 0.00, but expected minimum is
@@ -5271,6 +5329,11 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //   PlayerScreenKt  58/61 = 0.9508     MiniPlayerKt  47/49 = 0.9592
     //   ArtworkKt       20/21 = 0.9524
     //
+    // And 2026-12-22, 93/93 green, with the queue, its drag and the sleep timer's menu:
+    //
+    //   PlayerScreenKt 297/301   MiniPlayerKt 155/158   ArtworkKt  21/22
+    //   QueueScreenKt  136/139   QueueDragKt   38/38    RowDragState 63/63   SleepTimerKt 72/72
+    //
     // This module carries its own instrumented suite rather than waiting for Task 10's journey,
     // and that is what makes 0.90 an honest number here instead of the 0.7377/0.7551 these two
     // measured before it existed. Both stateless overloads are `internal` for exactly that reason,
@@ -5293,6 +5356,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.player.PlayerScreenKt",
         "io.github.helios57.muplay.player.MiniPlayerKt",
         "io.github.helios57.muplay.player.ArtworkKt",
+        "io.github.helios57.muplay.player.QueueScreenKt",
+        "io.github.helios57.muplay.player.QueueDragKt",
+        "io.github.helios57.muplay.player.RowDragState",
+        "io.github.helios57.muplay.player.SleepTimerKt",
       ),
       requiresInstrumentedData = true,
     ),
@@ -5305,7 +5372,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // ones, and no floor can reach it.
     //
     // MEASURED 2026-09-06: 4/4 = 1.0000 BRANCH, 14/14 LINE, from **JVM data alone**
-    // (`QueueUiStateTest`'s eight tests and `QueueViewModelTest`'s seven).
+    // (`QueueUiStateTest`'s eight tests and `QueueViewModelTest`'s seven). 20/20 since 2026-12-22,
+    // with how long the queue still plays, and 10/10 in `QueueUiState.Content`.
     // `requiresInstrumentedData` is deliberately absent -- this decision never needs an emulator.
     //
     // `QueueUiState`, `QueueUiState*` and `QueueRow` ride along carrying **zero BRANCH counters**
@@ -5366,25 +5434,9 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // rule above is LINE: what is worth knowing about compiler-generated continuation machinery is
     // whether it ran, not which state-machine arms the compiler emitted.
     //
-    // MEASURED 2026-09-06, JVM data alone:
-    //
-    //   `$2` (the `init` block's connect launch)      1/1     `$jumpTo$1`   1/1
-    //   `$remove$1`                                   1/1     `$moveUp$1`   1/1
-    //   `$moveDown$1`                                 1/1
-    //   `$special$$inlined$map$1$2`                   2/2
-    //   `$special$$inlined$map$1`                     2/3 = 0.6667   <- this sets the minimum
-    //
-    // **0.65, and the number is the one inherited class in the set rather than anything in this
-    // repository.** `$special$$inlined$map$1` is compiled from kotlinx-coroutines' own
-    // `SafeCollector.common.kt`, not from any file here, and its missed line is that file's line
-    // 108 -- the `Unit.INSTANCE; areturn` that `collect` reaches only by *returning normally*.
-    // Read out of the class file rather than guessed, and confirmed against the report's own
-    // line-level data (`line 105` ci 3, `line 107` ci 6, `line 108` ci 0). `controls.queue` is a
-    // `StateFlow`, whose `collect` never completes, so that return is unreachable -- the same
-    // shape, and the same reasoning, as `:core:media`'s `AudiobookSnapshot$start$1` at 6/7.
-    //
-    // Element is CLASS, so 0.65 is not the weak floor it looks like: every other class here is
-    // 1/1 or 2/2 and is checked on its own, where any loss at all reads 0.0000 and fires.
+    // MEASURED 2026-12-22, JVM data alone: `$2` (the `init` block's connect launch), `$jumpTo$1`,
+    // `$remove$1`, `$move$1`, `$shuffleNext$1` and `$clear$1`, 1/1 each. The 0.65 that stood here was
+    // for the class `map` generates, and `uiState` is a `combine` since the time left is in it.
     //
     // Two exclusions, both load-bearing and both copied from the `PlayerViewModel*` rule above:
     //
@@ -5394,19 +5446,15 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //  * `QueueViewModel$1` -- written `QueueViewModel.1`, because a literal `$` in a JaCoCo
     //    pattern never matches (this table's own doc, gotcha 3). It is the anonymous
     //    `QueueControls` adapter the `@Inject` constructor builds over `PlaybackConnection` and
-    //    `QueueEditor`: **0/7 LINE**, reachable only through Hilt's graph. `PlayerViewModel.1` has
-    //    a floor because `:app`'s `PlaybackJourneyTest` reaches it; nothing opens the queue screen
-    //    in a journey yet, and the emulator is unavailable, so this one is deliberately left at
-    //    0.0000 in `warnUngatedClasses`'s output rather than given an invented floor.
+    //    `QueueEditor`: **0/10 LINE** here, reachable only through Hilt's graph, which is
+    //    `:app`'s `QueueJourneyTest`. Not measured with that data in, so it has no floor.
     //
     // FALSIFIED 2026-09-06 with `@Disabled` on the whole `QueueViewModelTest`: every class in this
-    // set drops to 0.0000 -- `$2`, `$jumpTo$1`, `$remove$1`, `$moveUp$1`, `$moveDown$1` to 0/1,
-    // `$special$$inlined$map$1$2` to 0/2 and `$special$$inlined$map$1` to 0/3 -- and
-    // `jacocoJvmCoverageVerification` names each one.
+    // set drops to 0.0000, and `jacocoJvmCoverageVerification` names each one.
     CoverageFloor(
       counter = "LINE",
       element = "CLASS",
-      minimum = BigDecimal("0.65"),
+      minimum = BigDecimal("0.90"),
       includes = listOf("io.github.helios57.muplay.player.QueueViewModel*"),
       excludes = listOf(
         "io.github.helios57.muplay.player.QueueViewModel",
@@ -5417,7 +5465,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // `QueueFeedbackKt` -- `queueEditMessage`, the sentence a queue edit is confirmed with.
     //
     // MEASURED 2026-09-06 from the JVM tier alone (`QueueFeedbackTest`, six tests):
-    // **6/6 = 1.0000 BRANCH**, 6/6 LINE. Six branches: the `when` over the two `QueueEdit` arms,
+    // **6/6 = 1.0000 BRANCH**, 6/6 LINE (22/22 and 18/18 since 2026-12-22, with what was removed and
+    // the undo of it). Six branches: the `when` over the two `QueueEdit` arms,
     // and a singular/plural `if` inside each.
     //
     // FALSIFIED, and the result is the reason this is 1.00 rather than the house-usual 0.90 --
@@ -5457,34 +5506,20 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // ceiling this set can be held to, and one rule with no excludes holds all three -- `element =
     // "CLASS"` checks each individually, so the view model cannot be dragged along by the others.
     //
+    // Re-measured 2026-12-22 with the undo in it: the view model **5/8 = 0.6250**, still short of
+    // nothing but its `@Inject` constructor, so 0.60. `QueueFeedbackViewModel$1`, the adapter that
+    // constructor builds, is 0/3 here and left out: only Hilt's graph reaches it.
+    //
     // FALSIFIED 2026-09-06: `@Disabled` on `the view model reports one message per edit, in order`
     // alone sends every class in this set to **0.0000** and the rule names each one. The other five
     // tests in the file are pure-function tests and touch none of it.
     CoverageFloor(
       counter = "LINE",
       element = "CLASS",
-      minimum = BigDecimal("0.65"),
+      minimum = BigDecimal("0.60"),
       includes = listOf("io.github.helios57.muplay.player.QueueFeedbackViewModel*"),
+      excludes = listOf("io.github.helios57.muplay.player.QueueFeedbackViewModel.1"),
     ),
-    // `QueueScreenKt` (LINE 0/93, BRANCH 0/188 -- re-measured 2026-09-06 after the header and the
-    // open-on-the-playing-row effect landed; it was 0/80 and 0/182) and `QueueViewModel$1` (LINE
-    // 0/7) carry **no rule on purpose**, and both go on being reported by `warnUngatedClasses`
-    // until a device is available. `feature/player/src/androidTest/.../QueueScreenTest.kt` exists,
-    // compiles and has ten tests; **it has never been executed** -- the shared emulator was replaced mid-session
-    // with one started without `-feature Minigbm`, so `ci/prepare-emulator.sh` correctly refuses
-    // and the whole instrumented tier is unavailable. CLAUDE.md's ruling for exactly this state is
-    // to write the tests and *not* invent the floors. When the emulator is back:
-    //
-    //   1. `./gradlew :feature:player:assembleDebugAndroidTest :feature:player:assembleDebug`,
-    //      then `ci/device-lock.sh ./gradlew --max-workers=1
-    //      :feature:player:connectedDebugAndroidTest`, then `:feature:player:jacocoTestReport` --
-    //      separate invocations, nothing touching `feature/player/build/outputs/` in between, and
-    //      confirm the `.ec` exists before reading any ratio.
-    //   2. Read `QueueScreenKt`'s LINE ratio and expect it below the three Composable files above:
-    //      `QueueScreenTest` composes the stateless overload for nine of its ten tests.
-    //   3. Falsify with JUnit 4's **`@Ignore`** (this source set is JUnit 4) and a **fresh
-    //      `connectedDebugAndroidTest`** -- re-reading the report measures nothing, because JaCoCo
-    //      matches the previous run's `.ec` to the unchanged production class by class id.
   ),
   // 78/81 = 0.9630 LINE across the whole module, re-measured at Plan 3 Task 10 with
   // `PlaybackJourneyTest` in the run (the module has grown since the 61/63 recorded here before
@@ -5499,10 +5534,8 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
   // Plan 6 Task 12. The settings **slot** -- a screen that renders whatever `SettingsSection`
   // implementations the Hilt graph contains and names none of them.
   ":feature:settings" to listOf(
-    // **NOT YET MEASURED -- see this task's report.** The host was at load average 101 on 24
-    // vCPUs for the whole of this lane's gate window and no `jacocoTestReport` completed, so this
-    // number is the project's target rather than a reading, which is the one thing every other
-    // comment in this table is not. It must be measured and this comment corrected before merge.
+    // Measured on the JVM tier, 2026-12-22: `SettingsViewModel` 3/3, `SettingsSectionKt` 1/1 and
+    // `SectionCopyKt` 2/2. With `SectionCopyTest` withheld the last one reads 0/2.
     //
     // What it is intended to gate: `SettingsViewModel` is the slot's only logic (`orderedSections`,
     // in `SettingsSectionKt`) and it is pure JVM -- a `Set` has no order, so returning it untouched
@@ -5513,9 +5546,16 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       counter = "LINE",
       element = "CLASS",
       minimum = BigDecimal("0.90"),
-      includes = listOf("io.github.helios57.muplay.settings.SettingsViewModel", "io.github.helios57.muplay.settings.SettingsSectionKt*"),
+      includes = listOf(
+        "io.github.helios57.muplay.settings.SettingsViewModel",
+        "io.github.helios57.muplay.settings.SettingsSectionKt*",
+        "io.github.helios57.muplay.settings.SectionCopyKt",
+      ),
     ),
-    // **NOT YET MEASURED -- see this task's report**, same reason as the entry above.
+    // `SectionPartsKt`, the switch row and the "More about this" button the sections share, is
+    // 41/41 from this module's own device suite, 2026-12-22. `SettingsScreenKt` is 27/38 from that
+    // suite alone: the rest is the overload with the view model, which only `:app`'s journeys
+    // compose. Neither is falsified.
     //
     // LINE and not BRANCH because `SettingsScreenKt` is `@Composable` code: the Compose compiler
     // weaves `$changed`/`$dirty` recomposition-skip branches into every composable body, so a
@@ -5527,7 +5567,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       counter = "LINE",
       element = "CLASS",
       minimum = BigDecimal("0.90"),
-      includes = listOf("io.github.helios57.muplay.settings.SettingsScreenKt"),
+      includes = listOf(
+        "io.github.helios57.muplay.settings.SettingsScreenKt",
+        "io.github.helios57.muplay.settings.SectionPartsKt",
+      ),
       requiresInstrumentedData = true,
     ),
   ),
@@ -5552,11 +5595,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         "io.github.helios57.muplay.castpicker.CastViewModel",
       ),
     ),
-    // **NOT YET MEASURED -- see this task's report**, same reason as the `:feature:settings`
-    // entries above.
+    // 14/15 = 0.9333 from this module's own device suite, 2026-12-22. Not falsified.
     //
-    // `RendererDirectSectionKt` is the file's top-level half: the two copy constants and the
-    // stateless `RendererDirectSwitch` composable. LINE, because it is Compose. Covered by
+    // `RendererDirectSectionKt` is the file's top-level half: the copy constants and the stateless
+    // `RendererDirectSwitch` composable. LINE, because it is Compose. Covered by
     // `RendererDirectSectionTest` on the device; the *content* of the copy is gated separately and
     // on the JVM tier by `RendererDirectCopyTest`, which is the assertion that actually matters
     // here -- a rendered string nobody reads is not an informed choice.
@@ -5567,7 +5609,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
       includes = listOf("io.github.helios57.muplay.castpicker.RendererDirectSectionKt"),
       requiresInstrumentedData = true,
     ),
-    // **NOT YET MEASURED -- see this task's report**, same reason as above.
+    // 12/12 from the same run. Not falsified.
     //
     // The stateful section: the flow collection with `initialValue = DEFAULT_ALLOW_RENDERER_DIRECT`
     // (a screen that painted the switch on for one frame would be telling the user something false
@@ -5605,13 +5647,15 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
   // Re-measure BOTH numbers when this module grows again, and re-run the withholding -- a recorded
   // falsification is a measurement with a timestamp, not a property.
   ":app" to listOf(
-    // Two of this module's decisions that need no activity: 14/14 and 10/10 on the JVM tier, 2026-12-22.
+    // Three of this module's decisions that need no activity: 14/14, 10/10 and 6/6 on the JVM tier,
+    // 2026-12-22.
     CoverageFloor(
       counter = "BRANCH",
       element = "CLASS",
       minimum = BigDecimal("1.00"),
       includes = listOf(
         "io.github.helios57.muplay.ImagesOnly",
+        "io.github.helios57.muplay.ui.navigation.BackStackKt",
         "io.github.helios57.muplay.ui.navigation.PlayerOnStackKt",
       ),
     ),

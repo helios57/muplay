@@ -1,24 +1,15 @@
 package io.github.helios57.muplay.library
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,20 +17,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.helios57.muplay.designsystem.component.ADD_ALL_TO_QUEUE_LABEL
-import io.github.helios57.muplay.designsystem.component.AddToQueueButton
 import io.github.helios57.muplay.designsystem.component.FastScrollBar
 import io.github.helios57.muplay.designsystem.component.Message
-import io.github.helios57.muplay.designsystem.component.PLAY_ALL_NEXT_LABEL
-import io.github.helios57.muplay.designsystem.component.QUEUE_ALL_MENU_LABEL
 import io.github.helios57.muplay.designsystem.component.fastScrollBuckets
 import io.github.helios57.muplay.designsystem.component.listIndexOf
 import io.github.helios57.muplay.designsystem.theme.MuPlayIcons
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
-import io.github.helios57.muplay.model.FolderNode
 import io.github.helios57.muplay.model.Song
 import kotlinx.coroutines.launch
 
@@ -60,12 +45,15 @@ fun FolderScreen(
   path: String,
   onOpenFolder: (String) -> Unit,
   onOpenPlayer: () -> Unit,
+  onAddToPlaylist: (List<Song>) -> Unit,
   modifier: Modifier = Modifier,
   viewModel: FolderViewModel = hiltViewModel(),
+  playing: NowPlayingViewModel = hiltViewModel(),
 ) {
   LaunchedEffect(path) { viewModel.open(path) }
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val libraryFilter by viewModel.libraryFilter.collectAsStateWithLifecycle()
+  val playingSongId by playing.songId.collectAsStateWithLifecycle()
 
   val state = uiState
   if (state == null) {
@@ -75,19 +63,38 @@ fun FolderScreen(
   FolderScreen(
     uiState = state,
     libraryFilter = libraryFilter,
-    onLibrarySelected = viewModel::selectLibrary,
-    onOpenFolder = onOpenFolder,
-    onShuffle = { viewModel.shuffleFolder(); onOpenPlayer() },
-    onPlayAll = { viewModel.playFolder(); onOpenPlayer() },
-    onTrackClick = { index -> viewModel.playTrack(index); onOpenPlayer() },
-    // No `onOpenPlayer()`: queueing leaves the user in the folder they are adding from.
-    onTrackPlayNext = viewModel::playNext,
-    onTrackAddToQueue = viewModel::enqueue,
-    onFolderPlayNext = viewModel::playAllNext,
-    onFolderAddToQueue = viewModel::enqueueAll,
+    playingSongId = playingSongId,
+    actions = FolderActions(
+      onLibrarySelected = viewModel::selectLibrary,
+      onOpenFolder = onOpenFolder,
+      onPlay = { viewModel.playFolder(); onOpenPlayer() },
+      onShuffle = { viewModel.shuffleFolder(); onOpenPlayer() },
+      onPlayAllNext = viewModel::playAllNext,
+      onAddAllToQueue = viewModel::enqueueAll,
+      onAddAllToPlaylist = { viewModel.withAllSongs(onAddToPlaylist) },
+      tracks = SongActions(
+        onClick = { index -> viewModel.playTrack(index); onOpenPlayer() },
+        // No `onOpenPlayer()`: queueing leaves the user in the folder they are adding from.
+        onPlayNext = viewModel::playNext,
+        onAddToQueue = viewModel::enqueue,
+        onAddToPlaylist = { onAddToPlaylist(listOf(it)) },
+      ),
+    ),
     modifier = modifier,
   )
 }
+
+/** What can be done with a folder. All of it but [tracks] is about everything beneath it. */
+internal class FolderActions(
+  val onLibrarySelected: (Int) -> Unit,
+  val onOpenFolder: (String) -> Unit,
+  val onPlay: () -> Unit,
+  val onShuffle: () -> Unit,
+  val onPlayAllNext: () -> Unit,
+  val onAddAllToQueue: () -> Unit,
+  val onAddAllToPlaylist: () -> Unit,
+  val tracks: SongActions,
+)
 
 /**
  * The stateless overload, `internal` for the reason `LibraryScreen`'s is: `FolderScreenTest`
@@ -99,15 +106,8 @@ fun FolderScreen(
 internal fun FolderScreen(
   uiState: FolderUiState,
   libraryFilter: LibraryFilterState,
-  onLibrarySelected: (Int) -> Unit,
-  onOpenFolder: (String) -> Unit,
-  onShuffle: () -> Unit,
-  onPlayAll: () -> Unit,
-  onTrackClick: (Int) -> Unit,
-  onTrackPlayNext: (Int) -> Unit,
-  onTrackAddToQueue: (Int) -> Unit,
-  onFolderPlayNext: () -> Unit,
-  onFolderAddToQueue: () -> Unit,
+  playingSongId: String?,
+  actions: FolderActions,
   modifier: Modifier = Modifier,
 ) {
   // Subfolders and then tracks, as one list, because that is what the `LazyColumn` below draws and
@@ -125,7 +125,7 @@ internal fun FolderScreen(
     LazyColumn(
       state = listState,
       modifier = Modifier.fillMaxWidth(),
-      contentPadding = PaddingValues(MuPlaySpacing.gutter),
+      contentPadding = SECTION_PADDING,
       verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
     ) {
       // **At the root only.** Below it the screen is showing one library's subtree, and a chip row
@@ -136,35 +136,25 @@ internal fun FolderScreen(
       // `parentPath` rather than `path.isEmpty()`: the same fact, read off the one place that
       // already decides it -- see `folderContent`.
       if (uiState.parentPath == null && libraryFilter.offersChoice) {
-        item { LibraryChips(state = libraryFilter, onLibrarySelected = onLibrarySelected) }
+        item { LibraryChips(state = libraryFilter, onLibrarySelected = actions.onLibrarySelected) }
       }
 
       if (uiState.canShuffle) {
         item {
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            // Shuffle first and filled: it is what the user asked this screen for, and on a folder
-            // of a hundred files it is the only one of the two anybody taps.
-            Button(onClick = onShuffle) {
-              Icon(MuPlayIcons.Shuffle, contentDescription = null, modifier = Modifier.size(ICON_DP))
-              Text(
-                text = SHUFFLE_FOLDER_LABEL,
-                modifier = Modifier.padding(start = MuPlaySpacing.sm),
-              )
-            }
-            OutlinedButton(onClick = onPlayAll) { Text(PLAY_FOLDER_LABEL) }
-            // Third and unlabelled, because it is the only one of the three that does not take
-            // over playback -- and `canShuffle` already guarantees there is something beneath this
-            // folder to queue, which is the same precondition the two buttons beside it need.
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            PlayButtons(
+              onPlay = actions.onPlay,
+              onShuffle = actions.onShuffle,
+              modifier = Modifier.weight(1f),
+            )
             if (uiState.canQueue) {
-              AddToQueueButton(
-                onPlayNext = onFolderPlayNext,
-                onAddToQueue = onFolderAddToQueue,
-                menuLabel = QUEUE_ALL_MENU_LABEL,
-                playNextLabel = PLAY_ALL_NEXT_LABEL,
-                addToQueueLabel = ADD_ALL_TO_QUEUE_LABEL,
+              AllSongsMenuButton(
+                items = allSongsMenu(
+                  onPlayNext = actions.onPlayAllNext,
+                  onAddToQueue = actions.onAddAllToQueue,
+                  onAddToPlaylist = actions.onAddAllToPlaylist,
+                ),
+                modifier = Modifier.padding(start = MuPlaySpacing.sm),
               )
             }
           }
@@ -176,18 +166,24 @@ internal fun FolderScreen(
       }
 
       items(uiState.folders, key = { "folder:" + it.path }) { folder ->
-        FolderRow(folder = folder, onClick = { onOpenFolder(folder.path) })
+        IconRow(
+          icon = MuPlayIcons.Folder,
+          title = folder.name,
+          // Counted through every folder below it, because that is what playing it plays.
+          detail = trackCountLabel(folder.trackCount),
+          onClick = { actions.onOpenFolder(folder.path) },
+        )
       }
 
       // Indexed so a tap can name its own row, which is what makes the queue start on the song the
       // user pointed at rather than on the first one.
       itemsIndexed(uiState.tracks, key = { _, song -> "track:" + song.id }) { index, song ->
-        FolderTrackRow(
+        SongRow(
           song = song,
-          canQueue = uiState.canQueue,
-          onClick = { onTrackClick(index) },
-          onPlayNext = { onTrackPlayNext(index) },
-          onAddToQueue = { onTrackAddToQueue(index) },
+          detail = song.artistName,
+          playing = song.id == playingSongId,
+          menu = if (uiState.canQueue) actions.tracks.menu(index, song) else emptyList(),
+          onClick = { actions.tracks.onClick(index) },
         )
       }
     }
@@ -207,88 +203,4 @@ internal fun FolderScreen(
   }
 }
 
-@Composable
-private fun FolderRow(folder: FolderNode, onClick: () -> Unit) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clickable(onClick = onClick)
-      // Not a bare `heightIn` on a text row: two short rows in a column each grow to the 48dp
-      // minimum touch target and then overlap, which is the defect the tap-target sweeps in this
-      // repository were written to catch. Holding the row itself at 48dp is what stops it.
-      .heightIn(min = MuPlaySpacing.minTouchTarget)
-      .padding(vertical = MuPlaySpacing.xs),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
-  ) {
-    Icon(MuPlayIcons.Folder, contentDescription = null, modifier = Modifier.size(ICON_DP))
-    Column(modifier = Modifier.weight(1f)) {
-      Text(
-        text = folder.name,
-        style = MaterialTheme.typography.bodyLarge,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text(
-        // The number the shuffle will actually draw from, counted through every subfolder --
-        // see `FolderNode.trackCount`. A count of this folder's own files would promise less
-        // than the button beside it delivers.
-        text = trackCountLabel(folder.trackCount),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
-  }
-}
-
-@Composable
-private fun FolderTrackRow(
-  song: Song,
-  canQueue: Boolean,
-  onClick: () -> Unit,
-  onPlayNext: () -> Unit,
-  onAddToQueue: () -> Unit,
-) {
-  Row(
-    modifier = Modifier.fillMaxWidth().heightIn(min = MuPlaySpacing.minTouchTarget),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
-  ) {
-    // A sibling of the queue button, not its parent -- see `AlbumScreen`'s `TrackRow` for the
-    // semantics-merging reason a control nested in a clickable row is unreachable to TalkBack.
-    Row(
-      modifier = Modifier
-        .weight(1f)
-        .clickable(onClick = onClick)
-        .heightIn(min = MuPlaySpacing.minTouchTarget)
-        .padding(vertical = MuPlaySpacing.xs),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
-    ) {
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = song.title,
-          style = MaterialTheme.typography.bodyLarge,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        song.artistName?.let {
-          Text(
-            text = it,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-    }
-    if (canQueue) AddToQueueButton(onPlayNext = onPlayNext, onAddToQueue = onAddToQueue)
-  }
-}
-
-private val ICON_DP = MuPlaySpacing.xl
-
 internal const val FOLDER_LOADING_LABEL = "Loading…"
-internal const val SHUFFLE_FOLDER_LABEL = "Shuffle"
-internal const val PLAY_FOLDER_LABEL = "Play in order"

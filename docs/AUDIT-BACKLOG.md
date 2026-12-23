@@ -162,8 +162,8 @@ settled it; two of the three turned out to be about something other than what th
   file). `Color.kt` carries the measurement at the value itself.
 - ✅ **The library chip now keeps the colour setup taught for it.** `LibraryChips` tints its
   *selected* container from `library.role`: `tertiaryContainer` for an audiobook library,
-  `primaryContainer` for music — the same pairing `SetupScreen`'s "Tag as Music" / "Tag as
-  Audiobooks" chips draw, and the same voice as the `Books` card three rows below. Unselected
+  `primaryContainer` for music — the same pairing `SetupScreen`'s "Music" / "Audiobooks"
+  buttons draw, and the same voice as the `Books` card three rows below. Unselected
   chips stay outlines in both voices; tinting those would turn a row of libraries into a colour
   key nobody asked for. Held by `LibraryChipVoiceTest`, a source scan for the reason
   `BookVoiceApplicationTest` is one — there is no Compose matcher for "what colour is that chip".
@@ -387,6 +387,42 @@ v0.3.0. All were closed on 2026-12-22.
   `BookSpeedControllerTest.turningSilenceSkippingOnWhileABookPlaysShortensTheSilenceItIsIn` plays a
   file with sixteen seconds of silence in it: with the switch off two of those seconds take their own
   time, and after it is turned on the remaining thirteen take under half.
+
+---
+
+## P2 — the screens, looked at one by one on 2026-12-22
+
+A tour of 0.3.1 on `muplay37`, every screen by day and by night and at text size 1.6, read from
+screenshots. Closed in the version after it.
+
+- ✅ FIXED — **The album page told less than the server knows and offered less than it could.** No
+  year, no length, no discs, no way to the artist, no Play for the whole album, no back arrow.
+- ✅ FIXED — **There was no page for an artist.** The name on an album led nowhere.
+- ✅ FIXED — **Albums stood in one order only.** They can be sorted by name, by artist, and by what
+  was added or played last, and the choice is remembered.
+- ✅ FIXED — **Playlists could be played and not made.** Making, filling, renaming and deleting one now
+  works from the menu beside any song, and only for playlists that are this user's own.
+- ✅ FIXED — **At a large text size the tab "Playlists" broke into two lines** and pushed its icon up.
+  The labels under the icons grow to 1.2 times and no further.
+- ✅ FIXED — **Two quick taps on a back arrow closed two screens**, and from a page directly above the
+  start screen that crashed the app. `BackStackTest` holds it.
+- ✅ FIXED — **A sheet swiped away while it was saving stayed over the screen unseen** and took every
+  tap. Met in this round's own work and not shipped.
+- ✅ FIXED — **The queue could be read and hardly changed.** Songs are dragged into place, what comes
+  next can be shuffled, and clearing or removing can be undone.
+- ✅ FIXED — **A sleep timer existed for books only.** The music player has one, with "end of song".
+- ✅ FIXED — **The player did not lead to the album or the artist of what it played**, and going round
+  between queue and player piled up screens. `PlayerOnStackTest` holds it.
+- ✅ FIXED — **The chapters of a book began below the edge of its player.** Speed, timer, skip lengths
+  and bookmarks had a row each; they share one now, and the chapter being heard is marked.
+- ✅ FIXED — **"Resume" on a finished book played its last seconds**, and starting over forgot the
+  listener's place without a question. The button says what it does and a place is not lost unasked.
+- ✅ FIXED — **The settings explained before they said anything.** One sentence each, the rest behind
+  "More about this". What handing a speaker the login means stays in sight.
+- ✅ FIXED — **Settings, Integrations, Requests and the book pages had no back arrow.**
+- **Open: a playlist of more than 100 songs that fails half way stays on the server half full**, and
+  trying again makes a second one. The songs go up in lots of a hundred, and Subsonic has no way to
+  do it in one step. Rare, and nothing is lost.
 
 ---
 

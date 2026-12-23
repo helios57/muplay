@@ -4,7 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -38,20 +38,49 @@ class LibrariesSectionTest {
 
     composeRule.onNodeWithText("Songs").assertIsDisplayed()
     composeRule.onNodeWithText("Books").assertIsDisplayed()
-    composeRule.onAllNodesWithText("Tag as Music")[SONGS].assertIsSelected()
-    composeRule.onAllNodesWithText("Tag as Audiobooks")[SONGS].assertIsNotSelected()
-    composeRule.onAllNodesWithText("Tag as Music")[BOOKS].assertIsSelected()
+    composeRule.onNodeWithContentDescription("Songs: Music").assertIsSelected()
+    composeRule.onNodeWithContentDescription("Songs: Audiobooks").assertIsNotSelected()
+    composeRule.onNodeWithContentDescription("Books: Music").assertIsSelected()
+  }
+
+  /** What setup shows of a library nobody has said anything about. */
+  @Test
+  fun aLibraryWithoutATagHasNeitherSideChosen() {
+    tags.libraries.value = listOf(MusicLibrary(7, "Songs", LibraryRole.UNASSIGNED))
+
+    show()
+
+    composeRule.onNodeWithContentDescription("Songs: Music").assertIsNotSelected()
+    composeRule.onNodeWithContentDescription("Songs: Audiobooks").assertIsNotSelected()
+  }
+
+  /** Servers do call them that, and the first-run journey finds a library by its name. */
+  @Test
+  fun aLibraryCalledMusicIsTheOnlyTextThatSaysMusic() {
+    tags.libraries.value = listOf(MusicLibrary(7, "Music", LibraryRole.UNASSIGNED))
+
+    show()
+
+    composeRule.onNodeWithText("Music").assertIsDisplayed()
+    composeRule.onNodeWithContentDescription("Music: Music").assertIsDisplayed()
+  }
+
+  @Test
+  fun theTwoSidesOfEveryLibraryAreBigEnoughAndDoNotTouch() {
+    show()
+
+    composeRule.assertEveryTapTargetIsBigEnough()
   }
 
   @Test
   fun aWrongTagCanBeCorrectedAndTheScreenFollowsTheStore() {
     show()
 
-    composeRule.onAllNodesWithText("Tag as Audiobooks")[BOOKS].performClick()
+    composeRule.onNodeWithContentDescription("Books: Audiobooks").performClick()
 
     composeRule.waitUntil(TIMEOUT_MS) { tags.libraries.value[BOOKS].role == LibraryRole.AUDIOBOOKS }
-    composeRule.onAllNodesWithText("Tag as Audiobooks")[BOOKS].assertIsSelected()
-    composeRule.onAllNodesWithText("Tag as Music")[BOOKS].assertIsNotSelected()
+    composeRule.onNodeWithContentDescription("Books: Audiobooks").assertIsSelected()
+    composeRule.onNodeWithContentDescription("Books: Music").assertIsNotSelected()
     assertThat(tags.libraries.value[SONGS].role).isEqualTo(LibraryRole.MUSIC)
   }
 

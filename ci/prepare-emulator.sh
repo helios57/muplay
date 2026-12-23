@@ -177,6 +177,19 @@ density="$(adb shell wm density | awk -F': ' '/Physical density/ { print $2 }' |
   fail "device density is ${density:-unknown} dpi, expected $EMULATOR_DENSITY -- create the AVD
 with --device $EMULATOR_PROFILE. The tap-target sweeps convert px to dp with this number."
 
+# No "isn't responding" dialogs. The launcher and System UI hang now and then on a software-rendered
+# emulator, the dialog about it takes the focus, and every Back press of every journey after that
+# fails with Espresso's RootViewWithoutFocusException, which names the app's own window. With this
+# setting Android restarts the hung app instead. The system reads it only when its configuration
+# changes, which is what switching the night mode and back is for. It survives a reboot.
+if [ "$(adb shell settings get global hide_error_dialogs | tr -d '\r')" != "1" ]; then
+  adb shell settings put global hide_error_dialogs 1
+  night="$(adb shell cmd uimode night | awk '{ print $NF }' | tr -d '\r')"
+  if [ "$night" = "yes" ]; then other=no; else other=yes; fi
+  adb shell cmd uimode night "$other" > /dev/null
+  adb shell cmd uimode night "$night" > /dev/null
+fi
+
 adb reverse "tcp:$NAVIDROME_PORT" "tcp:$NAVIDROME_PORT"
 
 echo "emulator ready: android-$api_level $EMULATOR_TARGET $abi, gralloc=$gralloc," \

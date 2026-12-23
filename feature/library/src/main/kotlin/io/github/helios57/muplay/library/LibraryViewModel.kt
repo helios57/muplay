@@ -2,6 +2,8 @@ package io.github.helios57.muplay.library
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.helios57.muplay.database.AlbumSort
+import io.github.helios57.muplay.database.AlbumSortSettings
 import io.github.helios57.muplay.database.BrowseRepository
 import io.github.helios57.muplay.database.LibraryRepository
 import io.github.helios57.muplay.database.LibrarySelection
@@ -16,7 +18,6 @@ import io.github.helios57.muplay.media.OfflineDownloads
 import io.github.helios57.muplay.media.PlaybackLauncher
 import io.github.helios57.muplay.media.QueueEditor
 import io.github.helios57.muplay.model.Album
-import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.SearchResults
 import io.github.helios57.muplay.model.ShuffleResult
 import io.github.helios57.muplay.model.Song
@@ -32,7 +33,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -40,7 +40,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -57,9 +56,12 @@ import kotlinx.coroutines.launch
  * `:feature:setup`'s `SetupCredentialSink`/`SetupLibrarySink` split already established.
  */
 interface LibrarySource : QueueSink, LibraryFilterSource {
-  fun albums(libraryId: Int): Flow<List<Album>>
+  fun albums(libraryId: Int, sort: AlbumSort): Flow<List<Album>>
+
+  /** The order the listener chose for the albums, which is remembered. */
+  val sort: Flow<AlbumSort>
+  suspend fun setSort(sort: AlbumSort)
   suspend fun search(libraryId: Int, query: String, limit: Int): SearchResults
-  suspend fun albumsByArtist(libraryId: Int, artistId: String): List<Album>
   suspend fun shuffle(libraryId: Int, size: Int): ShuffleResult
   suspend fun syncIfStale(): SyncState
 
@@ -115,6 +117,7 @@ class LibraryViewModel(
     queueEditor: QueueEditor,
     playlistRepository: PlaylistRepository,
     offlineDownloads: OfflineDownloads,
+    albumSortSettings: AlbumSortSettings,
   ) : this(
     object :
       LibrarySource,
@@ -123,11 +126,12 @@ class LibraryViewModel(
       // -- see `LibraryFilterSource`. Delegated rather than overridden here so that all three
       // seams reach `LibrarySelection` through one implementation.
       LibraryFilterSource by LibrarySelectionFilter(libraryRepository, librarySelection) {
-      override fun albums(libraryId: Int): Flow<List<Album>> = browseRepository.albums(libraryId)
+      override fun albums(libraryId: Int, sort: AlbumSort): Flow<List<Album>> =
+        browseRepository.albums(libraryId, sort)
+      override val sort: Flow<AlbumSort> = albumSortSettings.sort
+      override suspend fun setSort(sort: AlbumSort) = albumSortSettings.set(sort)
       override suspend fun search(libraryId: Int, query: String, limit: Int): SearchResults =
         browseRepository.search(libraryId, query, limit)
-      override suspend fun albumsByArtist(libraryId: Int, artistId: String): List<Album> =
-        browseRepository.albumsByArtist(libraryId, artistId).first()
       override suspend fun shuffle(libraryId: Int, size: Int): ShuffleResult =
         shuffleRepository.shuffle(libraryId, size)
       override suspend fun syncIfStale(): SyncState = syncEngine.syncIfStale()
@@ -184,11 +188,15 @@ class LibraryViewModel(
       }
     }
 
-  private val albums: Flow<List<Album>> =
+  private val libraryId: Flow<Int?> =
     combine(source.libraries, source.selectedLibraryId) { libraries, selected ->
       libraries.firstOrNull { it.id == selected }?.id ?: libraries.firstOrNull()?.id
-    }.flatMapLatest { id ->
-      if (id == null) flowOf(emptyList()) else source.albums(id)
+    }
+
+  /** The albums and the order they are in, together: the menu must not name one ahead of the list. */
+  private val albums: Flow<Pair<AlbumSort, List<Album>>> =
+    combine(libraryId, source.sort, ::Pair).distinctUntilChanged().flatMapLatest { (id, sort) ->
+      if (id == null) flowOf(sort to emptyList()) else source.albums(id, sort).map { sort to it }
     }
 
   val uiState: StateFlow<LibraryUiState> =
@@ -198,12 +206,13 @@ class LibraryViewModel(
       query,
       albums,
       combine(answer, shuffleResult, syncingNotice, ::Triple),
-    ) { libraries, selected, currentQuery, currentAlbums, extras ->
+    ) { libraries, selected, currentQuery, (sort, currentAlbums), extras ->
       libraryContent(
         libraries = libraries,
         selectedLibraryId = selected,
         query = currentQuery,
         albums = currentAlbums,
+        sort = sort,
         search = extras.first,
         shuffle = extras.second,
         notice = extras.third,
@@ -269,23 +278,13 @@ class LibraryViewModel(
     searching = viewModelScope.launch {
       delay(SEARCH_DEBOUNCE_MILLIS)
       val id = currentLibraryId() ?: return@launch
-      answer.value = SearchAnswer(newQuery, source.search(id, newQuery, SEARCH_LIMIT), artist = null)
+      answer.value = SearchAnswer(newQuery, source.search(id, newQuery, SEARCH_LIMIT))
     }
   }
 
-  /** Shows a found artist's albums in place of the results they were found in. */
-  fun openArtist(artist: Artist) {
-    val from = answer.value ?: return
-    viewModelScope.launch {
-      val albums = source.albumsByArtist(artist.libraryId, artist.id)
-      // Only over the results the artist was tapped in: a newer answer is what is wanted by now.
-      answer.compareAndSet(from, from.copy(artist = ArtistAlbums(artist, albums)))
-    }
-  }
-
-  /** Back to the results the artist was found in. */
-  fun closeArtist() {
-    answer.update { it?.copy(artist = null) }
+  /** Lists the albums by [sort] from now on, in every library. */
+  fun sortBy(sort: AlbumSort) {
+    viewModelScope.launch { source.setSort(sort) }
   }
 
   /**
@@ -342,9 +341,8 @@ class LibraryViewModel(
         is SyncState.Failed -> LibraryNotice.Failed(SyncFailure.of(state.cause))
       }
       // Asked again, because the answer on the screen is from before. The first sync is when it
-      // matters: a search during it finds nothing and went on saying so afterwards. An artist that
-      // was opened from the answer stays open.
-      if (state is SyncState.Synced && answer.value?.artist == null) search(query.value)
+      // matters: a search during it finds nothing and went on saying so afterwards.
+      if (state is SyncState.Synced) search(query.value)
       // After the notice, so nobody waits for it, and its failure is not reported: this screen did
       // not promise playlists, and theirs asks again and says what went wrong. Also when the
       // library was up to date -- editing a playlist is not a scan and moves nothing the sync reads.

@@ -1,5 +1,6 @@
 package io.github.helios57.muplay.player
 
+import io.github.helios57.muplay.media.PlaybackState
 import io.github.helios57.muplay.media.QueueSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,6 +16,7 @@ internal class RecordingQueueControls : QueueControls {
 
   private val published = MutableStateFlow(QueueSnapshot.EMPTY)
   override val queue: StateFlow<QueueSnapshot> = published
+  override val playback = MutableStateFlow(PlaybackState.NOTHING_PLAYING)
 
   fun publish(snapshot: QueueSnapshot) {
     published.value = snapshot
@@ -34,5 +36,13 @@ internal class RecordingQueueControls : QueueControls {
 
   override suspend fun move(from: Int, to: Int) {
     calls += "move($from, $to)"
+  }
+
+  override suspend fun shuffleNext() {
+    calls += "shuffleNext"
+  }
+
+  override suspend fun clear() {
+    calls += "clear"
   }
 }

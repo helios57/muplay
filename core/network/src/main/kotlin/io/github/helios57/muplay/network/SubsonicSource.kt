@@ -177,13 +177,19 @@ interface SubsonicSource {
    * Two measured cautions, both against the CI Navidrome. Adding a song that is already a member
    * appends a **duplicate** rather than being ignored, so a caller that maintains a set has to
    * check membership itself. And removal is index-based, so removing by identity costs a
-   * [getPlaylist] first to find the position.
+   * [getPlaylist] first to find the position. Neither mistake is reported: an id the server does not
+   * know and a position the playlist does not have both answer `ok`, and nothing happens.
    */
   suspend fun updatePlaylist(
     playlistId: String,
     songIdsToAdd: List<String>,
     songIndexesToRemove: List<Int>,
   )
+
+  suspend fun renamePlaylist(playlistId: String, name: String)
+
+  /** Deletes the playlist for everybody who can see it. Its songs are not touched. */
+  suspend fun deletePlaylist(playlistId: String)
 
   suspend fun capabilities(): ServerCapabilities
 }

@@ -241,6 +241,23 @@ class PlaylistsContentTest {
 
   private val roadTrip = PlaylistWithSongs(playlist("road-trip"), emptyList())
 
+  /** As somebody who is not the owner sees it. Whose it is has a test of its own. */
+  private fun playlistContent(stored: PlaylistWithSongs?, refresh: PlaylistRefresh) =
+    playlistContent(stored, refresh, username = "somebody else")
+
+  @Test
+  fun `only its owner is offered to change a playlist, and nobody while the server is away`() {
+    val theirs = PlaylistRefresh.Done
+    fun canEdit(refresh: PlaylistRefresh, username: String?) =
+      (playlistContent(roadTrip, refresh, username) as PlaylistUiState.Content).canEdit
+
+    assertThat(canEdit(theirs, username = roadTrip.playlist.owner)).isTrue
+    assertThat(canEdit(theirs, username = "somebody else")).isFalse
+    val song = Song("s1", 1, "One", null, null, null, null, null, null, 60, "mp3", null)
+    val kept = PlaylistRefresh.Failed(SyncFailure.Unreachable, PlaylistWithSongs(roadTrip.playlist, listOf(song)))
+    assertThat(canEdit(kept, username = roadTrip.playlist.owner)).isFalse
+  }
+
   @Test
   fun `a stored playlist is shown whatever the server says`() {
     assertThat(playlistContent(roadTrip, PlaylistRefresh.Running))

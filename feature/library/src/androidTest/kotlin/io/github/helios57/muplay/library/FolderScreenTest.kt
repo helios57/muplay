@@ -3,6 +3,8 @@ package io.github.helios57.muplay.library
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -11,13 +13,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.helios57.muplay.designsystem.component.ADD_ALL_TO_PLAYLIST_LABEL
 import io.github.helios57.muplay.designsystem.component.ADD_ALL_TO_QUEUE_LABEL
+import io.github.helios57.muplay.designsystem.component.ADD_TO_PLAYLIST_LABEL
 import io.github.helios57.muplay.designsystem.component.ADD_TO_QUEUE_LABEL
+import io.github.helios57.muplay.designsystem.component.ALL_SONGS_MENU_LABEL
 import io.github.helios57.muplay.designsystem.component.FAST_SCROLL_BAR_TAG
 import io.github.helios57.muplay.designsystem.component.PLAY_ALL_NEXT_LABEL
 import io.github.helios57.muplay.designsystem.component.PLAY_NEXT_LABEL
-import io.github.helios57.muplay.designsystem.component.QUEUE_ALL_MENU_LABEL
-import io.github.helios57.muplay.designsystem.component.QUEUE_MENU_LABEL
+import io.github.helios57.muplay.designsystem.component.SONG_MENU_LABEL
 import io.github.helios57.muplay.model.FolderNode
 import io.github.helios57.muplay.model.LibraryRole
 import io.github.helios57.muplay.model.MusicLibrary
@@ -54,7 +58,7 @@ class FolderScreenTest {
   fun playNextOnATrackRowQueuesThatRowsOwnIndex() {
     show(folders = emptyList(), tracks = tracksOf(3))
 
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[1].performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[1].performClick()
     composeRule.onNodeWithText(PLAY_NEXT_LABEL).performClick()
 
     assertThat(actions).containsExactly("trackPlayNext(1)")
@@ -64,14 +68,14 @@ class FolderScreenTest {
   fun addToQueueOnATrackRowQueuesThatRowsOwnIndex() {
     show(folders = emptyList(), tracks = tracksOf(3))
 
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[2].performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[2].performClick()
     composeRule.onNodeWithText(ADD_TO_QUEUE_LABEL).performClick()
 
     assertThat(actions).containsExactly("trackAddToQueue(2)")
   }
 
   /**
-   * The row itself, which is the tap everybody tries first and the one `AddToQueueButton` sits
+   * The row itself, which is the tap everybody tries first and the one `SongMenuButton` sits
    * beside without being inside -- `Modifier.clickable` merges its descendants, so a queue button
    * nested in the clickable area would be tappable by a finger and invisible to every merged-tree
    * matcher.
@@ -100,7 +104,7 @@ class FolderScreenTest {
   fun queueingATrackRowDoesNotAlsoStartIt() {
     show(folders = emptyList(), tracks = tracksOf(3))
 
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[0].performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[0].performClick()
     composeRule.onNodeWithText(ADD_TO_QUEUE_LABEL).performClick()
 
     assertThat(actions).doesNotContain("track(0)")
@@ -114,7 +118,7 @@ class FolderScreenTest {
   fun theFolderMenuQueuesTheWholeFolderRatherThanARow() {
     show(folders = emptyList(), tracks = tracksOf(3), canShuffle = true)
 
-    composeRule.onNodeWithContentDescriptionOnce(QUEUE_ALL_MENU_LABEL).performClick()
+    composeRule.onNodeWithContentDescriptionOnce(ALL_SONGS_MENU_LABEL).performClick()
     composeRule.onNodeWithText(PLAY_ALL_NEXT_LABEL).performClick()
 
     assertThat(actions).containsExactly("folderPlayNext")
@@ -124,19 +128,50 @@ class FolderScreenTest {
   fun theFolderMenuCanAppendTheWholeFolderToTheQueue() {
     show(folders = emptyList(), tracks = tracksOf(3), canShuffle = true)
 
-    composeRule.onNodeWithContentDescriptionOnce(QUEUE_ALL_MENU_LABEL).performClick()
+    composeRule.onNodeWithContentDescriptionOnce(ALL_SONGS_MENU_LABEL).performClick()
     composeRule.onNodeWithText(ADD_ALL_TO_QUEUE_LABEL).performClick()
 
     assertThat(actions).containsExactly("folderAddToQueue")
   }
 
   @Test
+  fun aFolderIsPlayedAndShuffledByItsOwnButtons() {
+    show(folders = foldersOf(1), tracks = emptyList(), canShuffle = true)
+
+    composeRule.onNodeWithText(PLAY_ALL_LABEL).performClick()
+    composeRule.onNodeWithText(SHUFFLE_ALL_LABEL).performClick()
+
+    assertThat(actions).containsExactly("playAll", "shuffle")
+  }
+
+  /** A track, and everything beneath the folder: two menus on one screen, with one word apart. */
+  @Test
+  fun aTrackAndAWholeFolderCanBePutInAPlaylist() {
+    show(folders = emptyList(), tracks = tracksOf(3), canShuffle = true)
+
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[1].performClick()
+    composeRule.onNodeWithText(ADD_TO_PLAYLIST_LABEL).performClick()
+    composeRule.onNodeWithContentDescriptionOnce(ALL_SONGS_MENU_LABEL).performClick()
+    composeRule.onNodeWithText(ADD_ALL_TO_PLAYLIST_LABEL).performClick()
+
+    assertThat(actions).containsExactly("trackToPlaylist(song-1)", "folderToPlaylist")
+  }
+
+  @Test
+  fun theTrackThatIsPlayingIsMarkedAndNoOther() {
+    show(folders = emptyList(), tracks = tracksOf(3))
+
+    composeRule.onAllNodesWithContentDescription(PLAYING_NOW_LABEL).assertCountEquals(1)
+    composeRule.onNode(hasContentDescription(PLAYING_NOW_LABEL) and hasText(tracksOf(3)[0].title)).assertIsDisplayed()
+  }
+
+  @Test
   fun aFolderOfABookOffersItsFilesToPlayAndNotToQueue() {
     show(folders = emptyList(), tracks = tracksOf(2), canShuffle = true, canQueue = false)
 
-    composeRule.onNodeWithText(PLAY_FOLDER_LABEL).assertIsDisplayed()
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL).assertCountEquals(0)
-    composeRule.onAllNodesWithContentDescription(QUEUE_ALL_MENU_LABEL).assertCountEquals(0)
+    composeRule.onNodeWithText(PLAY_ALL_LABEL).assertIsDisplayed()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL).assertCountEquals(0)
+    composeRule.onAllNodesWithContentDescription(ALL_SONGS_MENU_LABEL).assertCountEquals(0)
   }
 
   /**
@@ -217,15 +252,22 @@ class FolderScreenTest {
         libraries = listOf(MusicLibrary(id = 1, name = "Music", role = LibraryRole.MUSIC)),
         selectedLibraryId = 1,
       ),
-      onLibrarySelected = { actions += "library($it)" },
-      onOpenFolder = { actions += "open($it)" },
-      onShuffle = { actions += "shuffle" },
-      onPlayAll = { actions += "playAll" },
-      onTrackClick = { actions += "track($it)" },
-      onTrackPlayNext = { actions += "trackPlayNext($it)" },
-      onTrackAddToQueue = { actions += "trackAddToQueue($it)" },
-      onFolderPlayNext = { actions += "folderPlayNext" },
-      onFolderAddToQueue = { actions += "folderAddToQueue" },
+      playingSongId = "song-0",
+      actions = FolderActions(
+        onLibrarySelected = { actions += "library($it)" },
+        onOpenFolder = { actions += "open($it)" },
+        onPlay = { actions += "playAll" },
+        onShuffle = { actions += "shuffle" },
+        onPlayAllNext = { actions += "folderPlayNext" },
+        onAddAllToQueue = { actions += "folderAddToQueue" },
+        onAddAllToPlaylist = { actions += "folderToPlaylist" },
+        tracks = SongActions(
+          onClick = { actions += "track($it)" },
+          onPlayNext = { actions += "trackPlayNext($it)" },
+          onAddToQueue = { actions += "trackAddToQueue($it)" },
+          onAddToPlaylist = { actions += "trackToPlaylist(${it.id})" },
+        ),
+      ),
     )
   }
 

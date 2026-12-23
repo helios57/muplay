@@ -7,10 +7,10 @@ import io.github.helios57.muplay.integrations.requests.RequestCandidate
 /**
  * What the requests screen shows.
  *
- * **[NotConfigured] renders nothing at all** -- not an empty list, not a "no requests yet" card, not
- * a "set up an integration" prompt. This plan's severability contract is explicit: a user who runs
- * neither service sees no degradation and no dead UI, and the one affordance that turns the feature
- * on is a settings row, not a screen.
+ * **[NotConfigured] renders nothing under the screen's header** -- not an empty list, not a "no
+ * requests yet" card, not a "set up an integration" prompt. This plan's severability contract is
+ * explicit: a user who runs neither service sees no degradation and no dead UI, and the one
+ * affordance that turns the feature on is a settings row, not a screen.
  *
  * That is why this is a sealed interface rather than a `Ready` with empty collections. A
  * `Ready(emptySet(), emptyList())` would render an empty screen, which is exactly the dead UI the

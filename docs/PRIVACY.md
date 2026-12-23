@@ -51,19 +51,20 @@ server requires them.
 MuPlay does not call any of them. Where you are in each book, and every bookmark you set in one, is
 written to your phone and nowhere else.
 
-**Three things do go to your server, and only because you asked for them by tapping.** When you
-thumb a track up or down, MuPlay saves that as a star rating on your server (`setRating`), and adds
-a thumbed-up track to a playlist called `promoted-<your username>`, creating it the first time
-(`createPlaylist`, `updatePlaylist`). That is the whole write list. A rating and a playlist belong to
-the account you signed in as, which is what makes your thumbs yours and not your household's — and
-it means your other Subsonic apps can see them too, which is the point of keeping them on the server
-rather than on this phone. None of the three sends a position, a timestamp, or what you are playing
-right now.
+**Two things do go to your server, and only because you asked for them by tapping: your thumbs and
+your playlists.** When you thumb a track up or down, MuPlay saves that as a star rating on your
+server (`setRating`), and adds a thumbed-up track to a playlist called `promoted-<your username>`,
+creating it the first time. When you make, change or delete a playlist in the app, that happens to
+the playlist on your server (`createPlaylist`, `updatePlaylist`, `deletePlaylist`). That is the whole
+write list. A rating and a playlist belong to the account you signed in as, which is what makes your
+thumbs yours and not your household's — and it means your other Subsonic apps can see them too,
+which is the point of keeping them on the server rather than on this phone. None of the four sends a
+position, a timestamp, or what you are playing right now.
 
 Those paragraphs are **checked by the build**, not just written down here:
 `core/network/src/test/kotlin/io/github/helios57/muplay/network/LocalOnlyProgressTest.kt` asserts the exact set of
 operations the Subsonic client declares and the exact set of endpoints it can reach, split into
-reads and writes, so a fourth write — or any way at all to send a listening position — fails `check`
+reads and writes, so a fifth write — or any way at all to send a listening position — fails `check`
 with a message naming this document.
 
 **To your local network, only while you are casting:** to play on a Sonos or DLNA speaker, MuPlay

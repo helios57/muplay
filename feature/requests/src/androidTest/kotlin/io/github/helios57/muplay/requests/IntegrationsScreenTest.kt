@@ -9,12 +9,14 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.helios57.muplay.designsystem.component.BACK_LABEL
 import io.github.helios57.muplay.integrations.IntegrationService
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
@@ -56,6 +58,7 @@ class IntegrationsScreenTest {
     composeRule.setContent {
       IntegrationsScreen(
         uiState = uiState,
+        onBack = { actions += "back" },
         onEdit = { edited += it },
         onCancel = { actions += "cancel" },
         onUrlChange = { urls += it },
@@ -90,6 +93,15 @@ class IntegrationsScreenTest {
   private fun serviceTag(service: IntegrationService) = "integrations:service:${service.name}"
   private fun setupTag(service: IntegrationService) = "integrations:setup:${service.name}"
   private fun forgetTag(service: IntegrationService) = "integrations:forget:${service.name}"
+
+  @Test
+  fun theHeaderLeadsBackToTheSettings() {
+    show(IntegrationsUiState(configured = emptySet()))
+
+    composeRule.onNodeWithContentDescription(BACK_LABEL).performClick()
+
+    assertThat(actions).containsExactly("back")
+  }
 
   // ---- the list ------------------------------------------------------------------------------
 

@@ -5,17 +5,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -24,20 +25,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.helios57.muplay.designsystem.component.Message
+import io.github.helios57.muplay.designsystem.component.ScreenHeader
 import io.github.helios57.muplay.designsystem.theme.MuPlayIcons
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 
@@ -52,18 +58,24 @@ import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
  *
  * Split into a stateful entry point and a **stateless** overload, the shape every screen in this
  * codebase uses and, here as in `PlayerScreen`, the thing that makes it testable at all: the
- * stateless one takes a [QueueUiState] and four lambdas, so a device test composes it against a
+ * stateless one takes a [QueueUiState] and its lambdas, so a device test composes it against a
  * state built by hand with no media session and no Hilt graph.
  */
 @Composable
-fun QueueScreen(modifier: Modifier = Modifier, viewModel: QueueViewModel = hiltViewModel()) {
+fun QueueScreen(
+  onBack: () -> Unit,
+  modifier: Modifier = Modifier,
+  viewModel: QueueViewModel = hiltViewModel(),
+) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   QueueScreen(
     uiState = uiState,
+    onBack = onBack,
     onPlay = viewModel::jumpTo,
     onRemove = viewModel::remove,
-    onMoveUp = viewModel::moveUp,
-    onMoveDown = viewModel::moveDown,
+    onMove = viewModel::move,
+    onShuffleNext = viewModel::shuffleNext,
+    onClear = viewModel::clear,
     modifier = modifier,
   )
 }
@@ -71,10 +83,12 @@ fun QueueScreen(modifier: Modifier = Modifier, viewModel: QueueViewModel = hiltV
 @Composable
 internal fun QueueScreen(
   uiState: QueueUiState,
+  onBack: () -> Unit,
   onPlay: (Int) -> Unit,
   onRemove: (Int) -> Unit,
-  onMoveUp: (Int) -> Unit,
-  onMoveDown: (Int) -> Unit,
+  onMove: (from: Int, to: Int) -> Unit,
+  onShuffleNext: () -> Unit,
+  onClear: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val listState = rememberLazyListState()
@@ -92,56 +106,114 @@ internal fun QueueScreen(
     }
   }
 
-  Column(
-    modifier = modifier
-      .fillMaxSize()
-      .padding(horizontal = MuPlaySpacing.gutter),
-  ) {
-    Text(
-      text = QUEUE_TITLE,
-      style = MaterialTheme.typography.headlineSmall,
-      modifier = Modifier
-        .padding(top = MuPlaySpacing.lg)
-        .semantics { heading() },
+  Column(modifier = modifier.fillMaxSize()) {
+    ScreenHeader(
+      title = QUEUE_TITLE,
+      onBack = onBack,
+      actions = {
+        if (uiState is QueueUiState.Content) QueueMenu(uiState, onShuffleNext, onClear)
+      },
     )
-    // "2 of 3" under the title. It is drawn from the same `currentPosition` the list scrolls to,
-    // and it is absent rather than blank on an empty queue: there is no position and no count worth
-    // reading when the next thing on the screen already says "Nothing is queued yet."
-    if (uiState is QueueUiState.Content) {
-      Text(
-        text = uiState.summary,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = MuPlaySpacing.xs),
-      )
-    }
-    Spacer(Modifier.height(MuPlaySpacing.lg))
     when (uiState) {
       // The app's one way of saying "nothing here"; see `PlayerScreen`'s own empty state.
       QueueUiState.Empty -> Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(horizontal = MuPlaySpacing.gutter),
         contentAlignment = Alignment.TopCenter,
       ) {
         Message(text = EMPTY_QUEUE_LABEL)
       }
 
-      is QueueUiState.Content -> LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.xs),
-      ) {
-        // Keyed by `row.key` and not by `mediaId`: the same track can legitimately be in a queue
-        // twice, and a `LazyColumn` throws on a duplicate key. See `QueueUiState`'s own test.
-        items(items = uiState.rows, key = { it.key }) { row ->
-          QueueRowItem(
-            row = row,
-            onPlay = { onPlay(row.index) },
-            onRemove = { onRemove(row.index) },
-            onMoveUp = { onMoveUp(row.index) },
-            onMoveDown = { onMoveDown(row.index) },
-          )
+      is QueueUiState.Content -> {
+        QueueSummary(uiState)
+        val keys = remember(uiState.rows) { uiState.rows.map(QueueRow::key) }
+        val drag = rememberRowDragState(listState, keys, onMove)
+        LazyColumn(
+          state = listState,
+          modifier = Modifier.fillMaxSize(),
+          contentPadding = PaddingValues(
+            start = MuPlaySpacing.gutter,
+            end = MuPlaySpacing.gutter,
+            bottom = MuPlaySpacing.lg,
+          ),
+          verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.xs),
+        ) {
+          // Keyed by `row.key` and not by `mediaId`: the same track can legitimately be in a queue
+          // twice, and a `LazyColumn` throws on a duplicate key. See `QueueUiState`'s own test.
+          items(items = uiState.rows.during(drag.drag), key = { it.key }) { row ->
+            val isLifted = drag.lifted == row.key
+            QueueRowItem(
+              row = row,
+              isLifted = isLifted,
+              onPlay = { onPlay(row.index) },
+              onRemove = { onRemove(row.index) },
+              onMove = { to -> onMove(row.index, to) },
+              handle = { DragHandle(drag, row.key, keys) },
+              modifier = if (isLifted) {
+                Modifier
+                  .zIndex(1f)
+                  .graphicsLayer { translationY = drag.shiftOf(row.key) }
+              } else {
+                Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+              },
+            )
+          }
         }
       }
+    }
+  }
+}
+
+/** "3 of 4", and how long that is. Two texts, so that neither is cut off by the other. */
+@Composable
+private fun QueueSummary(uiState: QueueUiState.Content) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = MuPlaySpacing.gutter)
+      .padding(bottom = MuPlaySpacing.md),
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    listOfNotNull(uiState.summary, uiState.timeLeft).forEach { text ->
+      Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+/** What is done to the whole queue. Behind a menu: a finger on its way back must not empty it. */
+@Composable
+private fun QueueMenu(uiState: QueueUiState.Content, onShuffleNext: () -> Unit, onClear: () -> Unit) {
+  var open by remember { mutableStateOf(false) }
+  Box {
+    IconButton(onClick = { open = true }) {
+      Icon(
+        imageVector = MuPlayIcons.More,
+        contentDescription = QUEUE_ACTIONS_LABEL,
+        modifier = Modifier.size(MuPlaySpacing.xl),
+      )
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      DropdownMenuItem(
+        text = { Text(SHUFFLE_NEXT_LABEL) },
+        enabled = uiState.canShuffleNext,
+        onClick = {
+          open = false
+          onShuffleNext()
+        },
+      )
+      DropdownMenuItem(
+        text = { Text(CLEAR_QUEUE_LABEL) },
+        enabled = uiState.canClear,
+        onClick = {
+          open = false
+          onClear()
+        },
+      )
     }
   }
 }
@@ -149,45 +221,58 @@ internal fun QueueScreen(
 /**
  * One queued track.
  *
- * The **row** plays it and the three trailing buttons edit it. Each button is a Material
- * `IconButton`, which is 48dp square, so the four targets tile the row edge to edge without any of
- * them having to be grown into a neighbour -- the collision `TapTargets`' sweep exists to catch.
- *
- * A disabled arrow at the ends of the list rather than a hidden one: a row whose controls move
- * about as it is dragged up the queue is a row you cannot aim at.
+ * The **row** plays it, the cross takes it out and the handle carries it. The three tile the row edge
+ * to edge at 48dp and more, so none has to be grown into a neighbour -- the collision `TapTargets`'
+ * sweep exists to catch.
  */
 @Composable
 private fun QueueRowItem(
   row: QueueRow,
+  isLifted: Boolean,
   onPlay: () -> Unit,
   onRemove: () -> Unit,
-  onMoveUp: () -> Unit,
-  onMoveDown: () -> Unit,
+  onMove: (to: Int) -> Unit,
+  handle: @Composable () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   Row(
-    modifier = Modifier
+    modifier = modifier
       .fillMaxWidth()
+      .then(if (isLifted) Modifier.shadow(MuPlaySpacing.lift, MaterialTheme.shapes.medium) else Modifier)
       .clip(MaterialTheme.shapes.medium)
       // The row that is playing is marked by a filled background rather than by coloured text: it
       // has to be findable in a list being scrolled fast, and a tint reads at arm's length where a
       // colour change on one line of type does not.
       .background(
-        if (row.isCurrent) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        when {
+          row.isCurrent -> MaterialTheme.colorScheme.secondaryContainer
+          isLifted -> MaterialTheme.colorScheme.surfaceContainerHigh
+          else -> Color.Transparent
+        },
       )
       .heightIn(min = MuPlaySpacing.minTouchTarget),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     // **The tap target is this column, not the whole row.** `Modifier.clickable` merges its
-    // descendants' semantics, and a merging node has no children in the merged tree -- so three
-    // buttons nested inside a clickable row would be tappable by a finger and invisible to
-    // TalkBack's swipe navigation and to every merged-tree matcher. Four sibling controls keep all
-    // four reachable. The same fix `AlbumScreen`'s `TrackRow` carries.
+    // descendants' semantics, and a merging node has no children in the merged tree -- so a
+    // button nested inside a clickable row would be tappable by a finger and invisible to
+    // TalkBack's swipe navigation and to every merged-tree matcher. The same fix `AlbumScreen`'s
+    // `TrackRow` carries.
     Column(
       modifier = Modifier
         .weight(1f)
         .clickable(onClick = onPlay)
-        // The filled background says it to the eye only.
-        .semantics { if (row.isCurrent) stateDescription = CURRENT_ROW_STATE }
+        .semantics {
+          // The filled background says it to the eye only.
+          if (row.isCurrent) stateDescription = CURRENT_ROW_STATE
+          // And the handle is for a finger that sees where it goes.
+          customActions = row.moves.map { move ->
+            CustomAccessibilityAction(move.label) {
+              onMove(move.to)
+              true
+            }
+          }
+        }
         .heightIn(min = MuPlaySpacing.minTouchTarget)
         .padding(start = MuPlaySpacing.md, top = MuPlaySpacing.sm, bottom = MuPlaySpacing.sm),
       verticalArrangement = Arrangement.Center,
@@ -208,21 +293,14 @@ private fun QueueRowItem(
         )
       }
     }
-    QueueRowAction(MuPlayIcons.ArrowUp, MOVE_UP_LABEL, row.canMoveUp, onMoveUp)
-    QueueRowAction(MuPlayIcons.ArrowDown, MOVE_DOWN_LABEL, row.canMoveDown, onMoveDown)
-    QueueRowAction(MuPlayIcons.Close, REMOVE_LABEL, enabled = true, onClick = onRemove)
-  }
-}
-
-@Composable
-private fun QueueRowAction(
-  icon: ImageVector,
-  label: String,
-  enabled: Boolean,
-  onClick: () -> Unit,
-) {
-  IconButton(onClick = onClick, enabled = enabled) {
-    Icon(imageVector = icon, contentDescription = label, modifier = Modifier.size(MuPlaySpacing.xl))
+    IconButton(onClick = onRemove) {
+      Icon(
+        imageVector = MuPlayIcons.Close,
+        contentDescription = REMOVE_LABEL,
+        modifier = Modifier.size(MuPlaySpacing.xl),
+      )
+    }
+    handle()
   }
 }
 
@@ -237,11 +315,21 @@ const val QUEUE_TITLE: String = "Play queue"
 
 const val EMPTY_QUEUE_LABEL: String = "Nothing is queued yet."
 
+/** The three ways a screen reader moves a row, as custom actions on it. */
 const val MOVE_UP_LABEL: String = "Move up"
 
 const val MOVE_DOWN_LABEL: String = "Move down"
 
+const val MOVE_TO_TOP_LABEL: String = "Move to top"
+
 const val REMOVE_LABEL: String = "Remove from queue"
+
+/** The header's menu, and what is in it. */
+const val QUEUE_ACTIONS_LABEL: String = "More for this queue"
+
+const val SHUFFLE_NEXT_LABEL: String = "Shuffle what comes next"
+
+const val CLEAR_QUEUE_LABEL: String = "Clear queue"
 
 /** What a screen reader says of the row that is playing. */
 internal const val CURRENT_ROW_STATE = "Playing now"

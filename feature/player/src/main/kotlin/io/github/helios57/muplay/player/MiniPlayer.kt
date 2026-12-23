@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -71,6 +76,8 @@ fun MiniPlayer(
     uiState = uiState,
     onOpenPlayer = onOpenPlayer,
     onPlayPause = viewModel::playPause,
+    onNext = viewModel::next,
+    onSkipBack = viewModel::skipBack,
     modifier = modifier,
   )
 }
@@ -80,6 +87,8 @@ internal fun MiniPlayer(
   uiState: PlayerUiState,
   onOpenPlayer: () -> Unit,
   onPlayPause: () -> Unit,
+  onNext: () -> Unit,
+  onSkipBack: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val content = uiState as? PlayerUiState.Content
@@ -117,7 +126,13 @@ internal fun MiniPlayer(
   ) {
     val shown = content ?: lastContent
     if (shown != null) {
-      MiniPlayerBar(content = shown, onOpenPlayer = onOpenPlayer, onPlayPause = onPlayPause)
+      MiniPlayerBar(
+        content = shown,
+        onOpenPlayer = onOpenPlayer,
+        onPlayPause = onPlayPause,
+        onNext = onNext,
+        onSkipBack = onSkipBack,
+      )
     }
   }
 }
@@ -145,6 +160,8 @@ private fun MiniPlayerBar(
   content: PlayerUiState.Content,
   onOpenPlayer: () -> Unit,
   onPlayPause: () -> Unit,
+  onNext: () -> Unit,
+  onSkipBack: () -> Unit,
 ) {
   val (primary, secondary) = miniPlayerLines(content.playback)
   val spoken = miniPlayerSpeech(content.playback)
@@ -240,6 +257,22 @@ private fun MiniPlayerBar(
             )
           }
         }
+        // Before play, which stays in the corner where the thumb finds it.
+        if (content.playback.isAudiobook) {
+          SkipBackButton(seconds = content.skipBackSeconds, onClick = onSkipBack)
+        } else {
+          IconButton(
+            onClick = onNext,
+            enabled = content.playback.hasNext,
+            modifier = Modifier.size(MuPlaySpacing.minTouchTarget),
+          ) {
+            Icon(
+              imageVector = MuPlayIcons.SkipNext,
+              contentDescription = NEXT_LABEL,
+              modifier = Modifier.size(GLYPH_DP.dp),
+            )
+          }
+        }
         // On a failed player this button **retries** -- `PlayerViewModel.playPause` re-prepares
         // rather than calling `play()` into a `STATE_IDLE` player that ignores it -- so its
         // accessible name says "Try again" and not "Play". A screen reader user who is told "Play"
@@ -247,6 +280,14 @@ private fun MiniPlayerBar(
         FilledTonalIconButton(
           onClick = onPlayPause,
           modifier = Modifier.size(MuPlaySpacing.minTouchTarget),
+          colors = if (content.playback.isAudiobook) {
+            IconButtonDefaults.filledTonalIconButtonColors(
+              containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+              contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+          } else {
+            IconButtonDefaults.filledTonalIconButtonColors()
+          },
         ) {
           Icon(
             imageVector = if (content.playback.isPlaying) MuPlayIcons.Pause else MuPlayIcons.Play,
@@ -277,6 +318,28 @@ private fun MiniPlayerBar(
         } else {
           MaterialTheme.colorScheme.primary
         },
+      )
+    }
+  }
+}
+
+/** The ring with the seconds in it, as the book's own player has it. */
+@Composable
+private fun SkipBackButton(seconds: Int, onClick: () -> Unit) {
+  IconButton(onClick = onClick, modifier = Modifier.size(MuPlaySpacing.minTouchTarget)) {
+    Box(contentAlignment = Alignment.Center) {
+      Icon(
+        imageVector = MuPlayIcons.RotateBack,
+        contentDescription = skipBackLabel(seconds),
+        modifier = Modifier.size(SKIP_GLYPH_DP.dp),
+      )
+      Text(
+        text = seconds.toString(),
+        // Part of the drawing, so not in sp: at font scale 1.6 the number ran into its ring.
+        style = MaterialTheme.typography.labelSmall.copy(
+          fontSize = with(LocalDensity.current) { SKIP_SECONDS_DP.dp.toSp() },
+        ),
+        modifier = Modifier.clearAndSetSemantics {},
       )
     }
   }
@@ -314,12 +377,17 @@ internal fun miniPlayerLines(playback: PlaybackState): Pair<String, String> {
 /** The bar's own accessible name, and the handle Task 10's journey taps to open the player. */
 internal const val MINI_PLAYER_LABEL = "Now playing"
 
+/** The words the book's own player has on its button. */
+internal fun skipBackLabel(seconds: Int): String = "Back $seconds seconds"
+
 /** Reads as "Now playing. Fixture Title by Fixture Artist." */
 private const val SONG_SEPARATOR = " by "
 private const val BOOK_SEPARATOR = ", "
 
 private const val THUMBNAIL_DP = 48
 private const val GLYPH_DP = 22
+private const val SKIP_GLYPH_DP = 36
+private const val SKIP_SECONDS_DP = 11
 
 /**
  * Material's own "enter the screen" and "exit the screen" durations, named rather than inlined so

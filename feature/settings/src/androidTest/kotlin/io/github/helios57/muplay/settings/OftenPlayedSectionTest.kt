@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -54,7 +55,21 @@ class OftenPlayedSectionTest {
     show()
 
     composeRule.onNodeWithText("12 songs on this phone, 84 MB").assertIsDisplayed()
+  }
+
+  /** One sentence is enough to decide by. The limit and the small print are there for who asks. */
+  @Test
+  fun theRestIsBehindAButtonThatOpensAndCloses() {
+    show()
+    composeRule.onNodeWithText(OFTEN_PLAYED_SUMMARY).assertIsDisplayed()
+    composeRule.onNodeWithText("up to 1.0 GB", substring = true).assertDoesNotExist()
+
+    composeRule.onNodeWithContentDescription(moreAboutDescription(OFTEN_PLAYED_TITLE)).performClick()
     composeRule.onNodeWithText("up to 1.0 GB", substring = true).assertIsDisplayed()
+
+    composeRule.onNodeWithContentDescription(moreAboutDescription(OFTEN_PLAYED_TITLE, open = true))
+      .performClick()
+    composeRule.onNodeWithText("up to 1.0 GB", substring = true).assertDoesNotExist()
   }
 
   @Test

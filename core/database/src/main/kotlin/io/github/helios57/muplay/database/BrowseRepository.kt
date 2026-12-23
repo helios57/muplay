@@ -9,6 +9,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
@@ -29,14 +32,35 @@ class BrowseRepository @Inject constructor(
   fun artists(libraryId: Int): Flow<List<Artist>> =
     browseDao.observeArtists(libraryId).map { rows -> rows.map(MirrorMapper::artist) }.flowOn(Dispatchers.Default)
 
-  fun albums(libraryId: Int): Flow<List<Album>> =
-    browseDao.observeAlbums(libraryId).map { rows -> rows.map(MirrorMapper::album) }.flowOn(Dispatchers.Default)
+  fun albums(libraryId: Int, sort: AlbumSort = AlbumSort.NAME): Flow<List<Album>> {
+    val byName = browseDao.observeAlbums(libraryId).map { rows -> rows.map(MirrorMapper::album) }
+    // Observed only for the order that uses it: the list would redraw after every song otherwise.
+    val lastPlayed = if (sort == AlbumSort.RECENTLY_PLAYED) lastPlayed(libraryId) else flowOf(emptyMap())
+    return combine(byName, lastPlayed) { albums, played -> sortedAlbums(albums, sort, played) }
+      .flowOn(Dispatchers.Default)
+  }
+
+  private fun lastPlayed(libraryId: Int): Flow<Map<String, Long>> =
+    browseDao.observeAlbumsPlayed(libraryId)
+      .map { rows -> rows.associate { it.albumId to it.lastPlayedAtEpochMs } }
+      .distinctUntilChanged()
 
   // `libraryId` is required, not folded into `artistId`: Navidrome artist ids are global, so the
   // same artist id can genuinely exist in two libraries (see `ArtistEntity`'s own doc) and only
   // the caller's own scope decides which library's album list this should return.
   fun albumsByArtist(libraryId: Int, artistId: String): Flow<List<Album>> =
     browseDao.observeAlbumsByArtist(libraryId, artistId).map { rows -> rows.map(MirrorMapper::album) }
+
+  /** The albums the artist only has a song on. In [albumsByArtist] are the ones they made. */
+  fun albumsFeaturing(libraryId: Int, artistId: String): Flow<List<Album>> =
+    browseDao.observeAlbumsFeaturing(libraryId, artistId).map { rows -> rows.map(MirrorMapper::album) }
+
+  /** The artist's own albums from start to end, and their songs on other people's albums. */
+  suspend fun songsByArtist(libraryId: Int, artistId: String): List<Song> =
+    browseDao.songsByArtist(libraryId, artistId).map(MirrorMapper::song)
+
+  suspend fun artistName(libraryId: Int, artistId: String): String? =
+    browseDao.artistName(libraryId, artistId)
 
   fun songs(albumId: String): Flow<List<Song>> =
     browseDao.observeSongs(albumId).map { rows -> rows.map(MirrorMapper::song) }

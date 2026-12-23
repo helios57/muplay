@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -124,7 +125,7 @@ class FirstRunJourneyTest {
    * [completingEveryTagPersistsBothRolesAndLandsOnTheLibraryScreen], [theFlowCannotBeFinishedUntilEveryLibraryIsTagged]
    * -- can and did run before a later test that needs a fresh, untagged start: observed directly,
    * the first version of this suite without this reset flaked exactly that way, with
-   * `Continue` already enabled before either role chip had been tapped.
+   * `Continue` already enabled before either answer had been tapped.
    *
    * Reached through [LibraryRepositoryEntryPoint] (declared in `:feature:setup`, not here) — see
    * that interface's own doc for why an `@EntryPoint` declared in this `androidTest` source set
@@ -138,6 +139,18 @@ class FirstRunJourneyTest {
       // Signed out as well. Signed in with nothing tagged is somebody whose server got a new
       // library, and the app then asks about the library alone: see `NewLibraryJourneyTest`.
       credentialStore().clear()
+    }
+
+    /**
+     * Put right again for whoever comes next. The journey that tags both libraries ends with them
+     * swapped, on purpose, and the class after it then opened the music album as an audiobook. That
+     * went unseen as long as some class in between happened to tag them again.
+     */
+    override fun after() = runBlocking {
+      val repository = libraryRepository()
+      val ids = repository.allIds()
+      if (MUSIC_LIBRARY_ID in ids) repository.setRole(MUSIC_LIBRARY_ID, LibraryRole.MUSIC)
+      if (AUDIOBOOKS_LIBRARY_ID in ids) repository.setRole(AUDIOBOOKS_LIBRARY_ID, LibraryRole.AUDIOBOOKS)
     }
   }
 
@@ -173,13 +186,9 @@ class FirstRunJourneyTest {
     // The contract on server state: both seeded libraries, by name. `ci/configure-libraries.sh`
     // renames Navidrome's pinned library 1 to "Music" and creates "Audiobooks" as library 2.
     //
-    // A bare `onNodeWithText` is safe here specifically because the role chips are labelled
-    // "Tag as Music"/"Tag as Audiobooks" (see SetupScreen's Tagging branch), not the bare
-    // "Music"/"Audiobooks" an earlier draft used -- that draft made this exact assertion pass on
-    // any server with two libraries called anything at all, because `onAllNodesWithText("Music")`
-    // picking an index by *position* cannot tell a chip from a name if both carry the same text.
-    // A selector that can only match the name is what makes this genuinely a contract on server
-    // state again.
+    // A bare `onNodeWithText` is safe here only because the words on the two buttons under each
+    // name are not texts of their own (see `LibraryTagCard`). If they were, this would pass on any
+    // server with two libraries called anything at all.
     composeRule.onNodeWithText("Music").assertIsDisplayed()
     composeRule.onNodeWithText("Audiobooks").assertIsDisplayed()
   }
@@ -203,10 +212,10 @@ class FirstRunJourneyTest {
    * name-matching answer the first round asserts, but not the opposite answer the second round
    * asserts. Confirmed directly: with only matching-name tagging, both the `@Inject` ctor's
    * `libraryRepository.setRole(musicFolderId, LibraryRole.MUSIC)` (role hardcoded) and the two
-   * `FilterChip` role literals in `SetupScreen` swapped left every test in both tiers green.
+   * role literals of the buttons in `SetupScreen` swapped left every test in both tiers green.
    *
-   * Each tap also asserts [assertIsSelected] on the chip just clicked: the two `FilterChip`
-   * `selected =` predicates are the user's only feedback on which role is recorded, and were
+   * Each tap also asserts [assertIsSelected] on the button just clicked: the two `selected =`
+   * predicates are the user's only feedback on which role is recorded, and were
    * previously unobserved by any test -- a mutant that swapped them would light up the *other*
    * chip than the one tapped, inviting a user to "correct" it by hand and genuinely mis-tag the
    * library, while every persisted-role assertion here kept passing.
@@ -246,16 +255,16 @@ class FirstRunJourneyTest {
 
     // First round: each library tagged to match its own name -- the first of two disjoint
     // observations of each id's role.
-    composeRule.onAllNodesWithText(TAG_AS_MUSIC_LABEL)[MUSIC_ROW_CHIP].performClick().assertIsSelected()
-    composeRule.onAllNodesWithText(TAG_AS_AUDIOBOOKS_LABEL)[AUDIOBOOKS_ROW_CHIP].performClick().assertIsSelected()
+    composeRule.onNodeWithContentDescription(MUSIC_IS_MUSIC).performClick().assertIsSelected()
+    composeRule.onNodeWithContentDescription(AUDIOBOOKS_IS_AUDIOBOOKS).performClick().assertIsSelected()
     val afterNameMatchingTaps = readPersistedLibraries()
     assertEquals(LibraryRole.MUSIC, afterNameMatchingTaps.single { it.id == MUSIC_LIBRARY_ID }.role)
     assertEquals(LibraryRole.AUDIOBOOKS, afterNameMatchingTaps.single { it.id == AUDIOBOOKS_LIBRARY_ID }.role)
 
     // Second, final round: each library re-tagged the opposite way -- the second, disjoint
     // observation of the same two ids, and the state this test's other assertions build on.
-    composeRule.onAllNodesWithText(TAG_AS_AUDIOBOOKS_LABEL)[MUSIC_ROW_CHIP].performClick().assertIsSelected()
-    composeRule.onAllNodesWithText(TAG_AS_MUSIC_LABEL)[AUDIOBOOKS_ROW_CHIP].performClick().assertIsSelected()
+    composeRule.onNodeWithContentDescription(MUSIC_IS_AUDIOBOOKS).performClick().assertIsSelected()
+    composeRule.onNodeWithContentDescription(AUDIOBOOKS_IS_MUSIC).performClick().assertIsSelected()
 
     // The read-back that actually proves it: reached through the real LibraryRepository, the
     // same singleton the app's own SetupViewModel and its @Inject-constructed SetupLibrarySink
@@ -300,10 +309,10 @@ class FirstRunJourneyTest {
     // step from becoming skippable, and an untagged library is invisible to browse and shuffle.
     composeRule.onNodeWithText(CONTINUE_LABEL).assertIsNotEnabled()
 
-    composeRule.onAllNodesWithText(TAG_AS_MUSIC_LABEL)[MUSIC_ROW_CHIP].performClick()
+    composeRule.onNodeWithContentDescription(MUSIC_IS_MUSIC).performClick()
     composeRule.onNodeWithText(CONTINUE_LABEL).assertIsNotEnabled()
 
-    composeRule.onAllNodesWithText(TAG_AS_AUDIOBOOKS_LABEL)[AUDIOBOOKS_ROW_CHIP].performClick()
+    composeRule.onNodeWithContentDescription(AUDIOBOOKS_IS_AUDIOBOOKS).performClick()
     composeRule.onNodeWithText(CONTINUE_LABEL).assertIsEnabled()
   }
 
@@ -385,30 +394,14 @@ class FirstRunJourneyTest {
     const val SHUFFLE_LIBRARY_LABEL = "Shuffle this library"
 
     /**
-     * The two role chips' own labels -- distinct from the bare library-name text on purpose (see
-     * SetupScreen's own doc on this): a first draft of this suite labelled the chips "Music"/
-     * "Audiobooks" too, which made every `onNodeWithText("Music")` ambiguous the moment a chip and
-     * a library name could carry the identical string, and (worse, found on review) made the
-     * server-state assertion in [firstRunConnectsToNavidromeAndListsBothSeededLibraries] pass on
-     * any server with two libraries called anything at all.
+     * The two answers under each library, by the names they have for a screen reader: the library,
+     * then what it would hold. Not test tags, on purpose: this journey is a black-box walk through
+     * what a user gets, and a tag would let it pass on a screen nobody could use.
      */
-    const val TAG_AS_MUSIC_LABEL = "Tag as Music"
-    const val TAG_AS_AUDIOBOOKS_LABEL = "Tag as Audiobooks"
-
-    /**
-     * Every library row renders **both** role chips, so each label above still matches two nodes
-     * (one per row) -- `onAllNodesWithText(TAG_AS_MUSIC_LABEL)` matches the Music row's own chip
-     * and the Audiobooks row's chip, in that document order, and likewise for
-     * `TAG_AS_AUDIOBOOKS_LABEL`. `MUSIC_ROW_CHIP`/`AUDIOBOOKS_ROW_CHIP` name that row position, not
-     * a role, so the same pair of constants indexes into either label's node list depending on
-     * which library a given test means to tag.
-     *
-     * Indices rather than test tags, deliberately: this journey is a black-box walk through what
-     * a user sees, and adding tags to the production UI purely so a test can find things makes
-     * the test pass on a screen the user could not use.
-     */
-    const val MUSIC_ROW_CHIP = 0
-    const val AUDIOBOOKS_ROW_CHIP = 1
+    const val MUSIC_IS_MUSIC = "Music: Music"
+    const val MUSIC_IS_AUDIOBOOKS = "Music: Audiobooks"
+    const val AUDIOBOOKS_IS_MUSIC = "Audiobooks: Music"
+    const val AUDIOBOOKS_IS_AUDIOBOOKS = "Audiobooks: Audiobooks"
 
     /**
      * The seeded libraries' real Subsonic ids, per `ci/configure-libraries.sh`: Navidrome's

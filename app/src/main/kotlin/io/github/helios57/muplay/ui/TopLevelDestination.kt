@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation3.runtime.NavKey
 import io.github.helios57.muplay.designsystem.theme.MuPlayIcons
 import io.github.helios57.muplay.ui.navigation.AlbumRoute
+import io.github.helios57.muplay.ui.navigation.ArtistRoute
 import io.github.helios57.muplay.ui.navigation.BookRoute
 import io.github.helios57.muplay.ui.navigation.BookshelfRoute
 import io.github.helios57.muplay.ui.navigation.FolderRoute
@@ -14,11 +15,11 @@ import io.github.helios57.muplay.ui.navigation.WaveEditorRoute
 import io.github.helios57.muplay.ui.navigation.WavesRoute
 
 /**
- * The four places the app is *about*, as a navigation bar.
+ * The places the app is *about*, as a navigation bar.
  *
  * Before this, everything hung off one library screen: the shelf behind a card in the middle of the
  * album list, settings and refresh behind a row of text buttons below it, and no home at all for
- * anything new. Four named destinations is the smallest structure that makes the app's shape
+ * anything new. A few named destinations is the smallest structure that makes the app's shape
  * legible without a menu -- and it is what gives folders and playlists somewhere to live that is
  * not "further down the library screen".
  */
@@ -38,7 +39,7 @@ enum class TopLevelDestination(
 
   /** Whether [key] is this section -- its own key, or a detail screen belonging to it. */
   internal fun owns(key: NavKey): Boolean = when (this) {
-    Albums -> key == LibraryRoute || key is AlbumRoute
+    Albums -> key == LibraryRoute || key is AlbumRoute || key is ArtistRoute
     Folders -> key is FolderRoute
     Playlists -> key == PlaylistsRoute || key is PlaylistRoute
     Books -> key == BookshelfRoute || key is BookRoute
@@ -73,7 +74,7 @@ fun stackFor(tab: TopLevelDestination): List<NavKey> =
 /**
  * Whether the top bar should draw a back arrow for [onScreen].
  *
- * True for a folder inside the library and nothing else. The bar renders only for the four section
+ * True for a folder inside the library and nothing else. The bar renders only for the section
  * roots and for a folder (see `MuPlayApp`'s `topBar`), and a section root's parent is the navigation
  * bar -- an arrow there would offer to leave a section by the same tap that entered it. A nested
  * folder is the one screen the bar draws that has somewhere above it, and the one screen in this app

@@ -145,6 +145,21 @@ class BrowseEndpointsTest {
   }
 
   @Test
+  fun `an album has a year and a date added only when the server sends one`() = runTest {
+    enqueue(
+      """{"subsonic-response":{"status":"ok","version":"1.16.1","albumList2":{"album":[
+         {"id":"a","name":"A","songCount":1,"duration":1,"year":1997,"created":"1970-01-01T00:00:01Z"},
+         {"id":"b","name":"B","songCount":1,"duration":1,"year":0,"created":"last week"},
+         {"id":"c","name":"C","songCount":1,"duration":1}]}}}""",
+    )
+
+    val albums = client.getAlbumList2(1, AlbumListType.ALPHABETICAL_BY_NAME, 500, 0)
+
+    assertThat(albums.map { it.year }).containsExactly(1997, null, null)
+    assertThat(albums.map { it.addedAtEpochMs }).containsExactly(1_000L, null, null)
+  }
+
+  @Test
   fun `getAlbumList2 maps every album field for the second library too`() = runTest {
     // The second disjoint observation of six of `Album`'s seven mapped fields. Until this test
     // `get-album-list2-audiobooks.json` was committed, validated against the oracle, and decoded

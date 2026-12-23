@@ -32,6 +32,8 @@ data class Playlist(
   val owner: String?,
   val coverArtId: String?,
   val changed: String? = null,
+  /** The server says it will refuse a change: a smart playlist, or somebody else's. */
+  val readOnly: Boolean = false,
 )
 
 /**

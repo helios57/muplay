@@ -1,14 +1,10 @@
 package io.github.helios57.muplay.book
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,11 +16,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,10 +41,10 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.helios57.muplay.designsystem.component.Message
+import io.github.helios57.muplay.designsystem.component.ScreenHeader
 import io.github.helios57.muplay.designsystem.theme.BookVoice
 import io.github.helios57.muplay.designsystem.theme.MuPlayIcons
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
-import io.github.helios57.muplay.designsystem.theme.MuPlayTimecode
 import io.github.helios57.muplay.media.BookChapter
 import io.github.helios57.muplay.model.Bookmark
 
@@ -56,9 +53,9 @@ import io.github.helios57.muplay.model.Bookmark
  *
  * The header is a cover beside a title, an author and -- for a book that has been started -- a bar
  * and "how much is left" in the audiobook colour, so the answer to "where am I" is visible before
- * anything is read. Below it the two actions are a filled `Resume` and an outlined
- * `Start from the beginning`, each with a glyph: the words are unchanged and are still what a
- * journey finds, and the icon is what makes the pair distinguishable at a glance.
+ * anything is read. Below it is one button, whose word depends on where the listener is; the rest of
+ * what can be done to the book is in the menu, where there is room to say what each does to the
+ * listener's place. See [bookActions].
  *
  * The speed control is the same `- Speed 1.4x +` stepper the player uses, sharing `SLOWER_LABEL`
  * and `FASTER_LABEL` as the two buttons' `contentDescription`s. Two screens that set the same
@@ -78,6 +75,7 @@ import io.github.helios57.muplay.model.Bookmark
 @Composable
 fun BookScreen(
   bookId: String,
+  onBack: () -> Unit,
   onOpenPlayer: () -> Unit,
   modifier: Modifier = Modifier,
   viewModel: BookViewModel = hiltViewModel(),
@@ -86,6 +84,7 @@ fun BookScreen(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   BookContent(
     state = state,
+    onBack = onBack,
     // Start playing, then open the player, for the reason `BookshelfScreen` gives.
     onResume = {
       viewModel.resume()
@@ -118,6 +117,7 @@ fun BookScreen(
 @Composable
 internal fun BookContent(
   state: BookUiState,
+  onBack: () -> Unit,
   onResume: () -> Unit,
   onRestart: () -> Unit,
   onSetFinished: (Boolean) -> Unit,
@@ -143,6 +143,8 @@ internal fun BookContent(
       )
     }
     var confirmingNotStarted by rememberSaveable { mutableStateOf(false) }
+    val losesPlace = state is BookUiState.Content && state.actions().losesPlace
+    val startOver = { if (losesPlace) confirmingStartOver = true else onRestart() }
     if (confirmingNotStarted) {
       ForgetPlaceDialog(
         title = NOT_STARTED_CONFIRM_TITLE,
@@ -151,195 +153,240 @@ internal fun BookContent(
         onClose = { confirmingNotStarted = false },
       )
     }
-    when (state) {
-      BookUiState.Loading -> Centred(modifier) { Message(text = LOADING_BOOK_LABEL, loading = true) }
-      BookUiState.NotFound -> Centred(modifier) { Message(text = BOOK_NOT_FOUND_LABEL) }
-      is BookUiState.Content -> LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-          horizontal = MuPlaySpacing.gutter,
-          vertical = MuPlaySpacing.lg,
-        ),
-      ) {
-        item {
-          Column(
-            modifier = Modifier.padding(bottom = MuPlaySpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
-          ) {
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.lg),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              BookCover(
-                coverArtId = state.book.coverArtId,
-                sizePx = COVER_DETAIL_PX,
-                // Null, as on the shelf: the title is right beside it as text.
-                contentDescription = null,
-                urlProvider = coverArtUrl,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.size(COVER_DETAIL_DP.dp),
-              )
-              Column(verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.xs)) {
-                Text(
-                  text = state.book.title,
-                  style = MaterialTheme.typography.titleLarge,
-                  maxLines = TITLE_LINES,
-                  overflow = TextOverflow.Ellipsis,
-                  // The screen's subject. TalkBack's heading navigation is how somebody using a
-                  // screen reader skips the header and gets to the chapters.
-                  modifier = Modifier.semantics { heading() },
-                )
-                Text(
-                  text = state.book.author,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                  text = remainingLabel(state.remainingListeningMs, state.book.isFinished),
-                  style = MaterialTheme.typography.labelMedium,
-                  color = MaterialTheme.colorScheme.tertiary,
-                )
-              }
-            }
-
-            // The same "where am I" the shelf draws, and conditional on the same flag for the same
-            // reason: a bar at zero on a book nobody has opened says nothing and looks broken.
-            if (state.book.hasStarted) {
-              LinearProgressIndicator(
-                progress = { state.book.progressFraction.toFloat() },
-                color = MaterialTheme.colorScheme.tertiary,
-                // `outlineVariant`, not `surfaceVariant`: see BookPlayerScreen's progress bar for the numbers.
-                trackColor = MaterialTheme.colorScheme.outlineVariant,
-                modifier = Modifier.fillMaxWidth().height(PROGRESS_HEIGHT_DP.dp),
-              )
-            }
-          }
-        }
-
-        item {
-          val actions = bookActions(state.book.hasStarted, state.book.isFinished)
-          Column(modifier = Modifier.fillMaxWidth().padding(bottom = MuPlaySpacing.lg)) {
-            // As tall as the taller label needs, both of them: "Start from the beginning" wraps to
-            // two lines where "Resume" is one, and the two pills stood side by side at two heights.
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-              modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-            ) {
-              Button(
-                // `Listen again` is a start-over that needs no confirmation: the place it forgets
-                // is "the end", which nobody wants back.
-                onClick = if (actions.primary == BookPrimary.ListenAgain) onRestart else onResume,
-                colors = ButtonDefaults.buttonColors(
-                  containerColor = MaterialTheme.colorScheme.tertiary,
-                  contentColor = MaterialTheme.colorScheme.onTertiary,
-                ),
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-              ) {
-                Icon(
-                  if (actions.primary == BookPrimary.ListenAgain) MuPlayIcons.RotateBack else MuPlayIcons.Play,
-                  contentDescription = null,
-                  modifier = Modifier.size(INLINE_GLYPH_DP.dp),
-                )
-                Text(actions.primary.label, modifier = Modifier.padding(start = MuPlaySpacing.sm))
-              }
-              if (actions.offersStartOver) {
-                OutlinedButton(
-                  onClick = {
-                    if (actions.confirmsStartOver) confirmingStartOver = true else onRestart()
-                  },
-                  modifier = Modifier.weight(1f).fillMaxHeight(),
-                ) {
-                  Icon(
-                    MuPlayIcons.RotateBack,
-                    contentDescription = null,
-                    modifier = Modifier.size(INLINE_GLYPH_DP.dp),
-                  )
-                  Text(
-                    text = START_OVER_LABEL,
-                    maxLines = START_OVER_LINES,
-                    modifier = Modifier.padding(start = MuPlaySpacing.sm),
-                  )
+    Column(modifier = modifier.fillMaxSize()) {
+      ScreenHeader(
+        // The book's title stands below, beside its cover.
+        title = null,
+        onBack = onBack,
+        actions = {
+          if (state is BookUiState.Content) {
+            BookMenu(
+              items = state.actions().menu,
+              onItem = { item ->
+                when (item) {
+                  BookMenuItem.StartOver -> startOver()
+                  BookMenuItem.MarkFinished -> onSetFinished(true)
+                  BookMenuItem.NotFinishedYet -> onSetFinished(false)
+                  BookMenuItem.MarkNotStarted ->
+                    if (losesPlace) confirmingNotStarted = true else onMarkNotStarted()
                 }
-              }
-            }
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-              modifier = Modifier.align(Alignment.End),
-            ) {
-              if (actions.offersNotStarted) {
-                TextButton(onClick = { confirmingNotStarted = true }) {
-                  Text(MARK_NOT_STARTED_LABEL)
-                }
-              }
-              TextButton(
-                onClick = { onSetFinished(actions.finishToggle == FinishToggle.MarkFinished) },
-              ) {
-                Text(actions.finishToggle.label)
-              }
-            }
-          }
-        }
-
-        item {
-          // The speed control on **this** screen writes the book's row rather than the player: a
-          // listener can set a book's speed before ever starting it, and `BookPlayerViewModel` is
-          // the other direction. They meet at the same row.
-          SpeedStepper(
-            speed = state.settings.speed,
-            onSpeed = onSpeed,
-            modifier = Modifier.fillMaxWidth().padding(bottom = MuPlaySpacing.sm),
-          )
-        }
-
-        item {
-          SkipSilenceRow(
-            checked = state.settings.skipSilence,
-            onCheckedChange = onSkipSilence,
-          )
-        }
-
-        // Only once there is one. They are made in the player, where the place is.
-        if (state.bookmarks.isNotEmpty() || state.offersBookmarkUndo) {
-          item { ListHeading(BOOKMARKS_LABEL) }
-          if (state.offersBookmarkUndo) item { BookmarkUndoRow(onUndoDeleteBookmark) }
-          bookmarkItems(
-            rows = state.bookmarks,
-            onOpen = onPlayBookmark,
-            onDelete = onDeleteBookmark,
-          )
-        }
-
-        item { ListHeading(CHAPTERS_HEADING) }
-
-        // Three arms, and every one of them leaves the four blocks above on screen. Extraction is an
-        // HTTP round trip per file, so it is slow when it works and it fails for every ordinary
-        // reason a self-hosted server fails -- and **neither is a reason to take the book down**:
-        // `Resume`, the progress bar and both settings need no chapters at all.
-        //
-        // `Reading` says "reading chapters" rather than "loading" because the rest of the screen has
-        // already drawn by then, and "loading" over a fully drawn book reads as a stuck screen.
-        // `Unavailable` is the first caller of `Message`'s `onRetry` in this app: the read is a
-        // transport failure, so the same read a minute later usually works, and the button is how a
-        // listener says so without leaving the screen and coming back.
-        when (val chapters = state.chapters) {
-          BookUiState.Chapters.Reading -> item {
-            Message(text = CHAPTERS_LOADING_LABEL, loading = true)
-          }
-
-          BookUiState.Chapters.Unavailable -> item {
-            Message(
-              text = CHAPTERS_UNAVAILABLE_LABEL,
-              onRetry = onRetryChapters,
-              retryLabel = RETRY_CHAPTERS_LABEL,
+              },
             )
           }
+        },
+      )
+      when (state) {
+        BookUiState.Loading -> Centred { Message(text = LOADING_BOOK_LABEL, loading = true) }
+        BookUiState.NotFound -> Centred { Message(text = BOOK_NOT_FOUND_LABEL) }
+        is BookUiState.Content -> BookDetails(
+          state = state,
+          primary = state.actions().primary,
+          onPrimary = {
+            when (state.actions().primary) {
+              BookPrimary.Play, BookPrimary.Resume -> onResume()
+              BookPrimary.ListenAgain -> startOver()
+            }
+          },
+          onPlayChapter = onPlayChapter,
+          onPlayBookmark = onPlayBookmark,
+          onDeleteBookmark = onDeleteBookmark,
+          onUndoDeleteBookmark = onUndoDeleteBookmark,
+          onSpeed = onSpeed,
+          onSkipSilence = onSkipSilence,
+          onRetryChapters = onRetryChapters,
+          coverArtUrl = coverArtUrl,
+        )
+      }
+    }
+  }
+}
 
-          is BookUiState.Chapters.Ready -> items(chapters.chapters, key = { it.index }) { chapter ->
-            ChapterRow(chapter = chapter, onClick = { onPlayChapter(chapter) })
+/** The menu's side of [bookActions]: a name, and under it what choosing it does to the place. */
+@Composable
+private fun BookMenu(items: List<BookMenuItem>, onItem: (BookMenuItem) -> Unit) {
+  var open by rememberSaveable { mutableStateOf(false) }
+  Box {
+    IconButton(onClick = { open = true }) {
+      Icon(MuPlayIcons.More, contentDescription = BOOK_MENU_LABEL)
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      items.forEach { item ->
+        DropdownMenuItem(
+          text = {
+            Column(modifier = Modifier.padding(vertical = MuPlaySpacing.sm)) {
+              Text(item.label)
+              Text(
+                text = item.effect,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          },
+          onClick = {
+            open = false
+            onItem(item)
+          },
+        )
+      }
+    }
+  }
+}
+
+/** Everything under the header. */
+@Composable
+private fun BookDetails(
+  state: BookUiState.Content,
+  primary: BookPrimary,
+  onPrimary: () -> Unit,
+  onPlayChapter: (BookChapter) -> Unit,
+  onPlayBookmark: (Bookmark) -> Unit,
+  onDeleteBookmark: (Bookmark) -> Unit,
+  onUndoDeleteBookmark: () -> Unit,
+  onSpeed: (Float) -> Unit,
+  onSkipSilence: (Boolean) -> Unit,
+  onRetryChapters: () -> Unit,
+  coverArtUrl: suspend (String, Int) -> String,
+) {
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(
+      start = MuPlaySpacing.gutter,
+      end = MuPlaySpacing.gutter,
+      top = MuPlaySpacing.sm,
+      bottom = MuPlaySpacing.lg,
+    ),
+  ) {
+    item {
+      Column(
+        modifier = Modifier.padding(bottom = MuPlaySpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
+      ) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.lg),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          BookCover(
+            coverArtId = state.book.coverArtId,
+            sizePx = COVER_DETAIL_PX,
+            // Null, as on the shelf: the title is right beside it as text.
+            contentDescription = null,
+            urlProvider = coverArtUrl,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.size(COVER_DETAIL_DP.dp),
+          )
+          Column(verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.xs)) {
+            Text(
+              text = state.book.title,
+              style = MaterialTheme.typography.titleLarge,
+              maxLines = TITLE_LINES,
+              overflow = TextOverflow.Ellipsis,
+              // The screen's subject. TalkBack's heading navigation is how somebody using a
+              // screen reader skips the header and gets to the chapters.
+              modifier = Modifier.semantics { heading() },
+            )
+            Text(
+              text = state.book.author,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = remainingLabel(state.remainingListeningMs, state.book.isFinished),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.tertiary,
+            )
           }
         }
+
+        // The same "where am I" the shelf draws, and conditional on the same flag for the same
+        // reason: a bar at zero on a book nobody has opened says nothing and looks broken.
+        if (state.book.hasStarted) {
+          LinearProgressIndicator(
+            progress = { state.book.progressFraction.toFloat() },
+            color = MaterialTheme.colorScheme.tertiary,
+            // `outlineVariant`, not `surfaceVariant`: see BookPlayerScreen's progress bar for the numbers.
+            trackColor = MaterialTheme.colorScheme.outlineVariant,
+            modifier = Modifier.fillMaxWidth().height(PROGRESS_HEIGHT_DP.dp),
+          )
+        }
+      }
+    }
+
+    item {
+      Button(
+        onClick = onPrimary,
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(bottom = MuPlaySpacing.lg)
+          .heightIn(min = MuPlaySpacing.minTouchTarget),
+      ) {
+        Icon(
+          if (primary == BookPrimary.ListenAgain) MuPlayIcons.RotateBack else MuPlayIcons.Play,
+          contentDescription = null,
+          modifier = Modifier.size(INLINE_GLYPH_DP.dp),
+        )
+        Text(primary.label, modifier = Modifier.padding(start = MuPlaySpacing.sm))
+      }
+    }
+
+    item {
+      // The speed control on **this** screen writes the book's row rather than the player: a
+      // listener can set a book's speed before ever starting it, and `BookPlayerViewModel` is
+      // the other direction. They meet at the same row.
+      SpeedStepper(
+        speed = state.settings.speed,
+        onSpeed = onSpeed,
+        modifier = Modifier.fillMaxWidth().padding(bottom = MuPlaySpacing.sm),
+      )
+    }
+
+    item {
+      SkipSilenceRow(
+        checked = state.settings.skipSilence,
+        onCheckedChange = onSkipSilence,
+      )
+    }
+
+    // Only once there is one. They are made in the player, where the place is.
+    if (state.bookmarks.isNotEmpty() || state.offersBookmarkUndo) {
+      item { ListHeading(BOOKMARKS_LABEL) }
+      if (state.offersBookmarkUndo) item { BookmarkUndoRow(onUndoDeleteBookmark) }
+      bookmarkItems(
+        rows = state.bookmarks,
+        onOpen = onPlayBookmark,
+        onDelete = onDeleteBookmark,
+      )
+    }
+
+    item { ListHeading(CHAPTERS_HEADING) }
+
+    // Three arms, and every one of them leaves the four blocks above on screen. Extraction is an
+    // HTTP round trip per file, so it is slow when it works and it fails for every ordinary
+    // reason a self-hosted server fails -- and **neither is a reason to take the book down**:
+    // `Resume`, the progress bar and both settings need no chapters at all.
+    //
+    // `Reading` says "reading chapters" rather than "loading" because the rest of the screen has
+    // already drawn by then, and "loading" over a fully drawn book reads as a stuck screen.
+    // `Unavailable` is the first caller of `Message`'s `onRetry` in this app: the read is a
+    // transport failure, so the same read a minute later usually works, and the button is how a
+    // listener says so without leaving the screen and coming back.
+    when (val chapters = state.chapters) {
+      BookUiState.Chapters.Reading -> item {
+        Message(text = CHAPTERS_LOADING_LABEL, loading = true)
+      }
+
+      BookUiState.Chapters.Unavailable -> item {
+        Message(
+          text = CHAPTERS_UNAVAILABLE_LABEL,
+          onRetry = onRetryChapters,
+          retryLabel = RETRY_CHAPTERS_LABEL,
+        )
+      }
+
+      is BookUiState.Chapters.Ready -> items(chapters.chapters, key = { it.index }) { chapter ->
+        // None of them is "the current one" here. The player says that.
+        ChapterRow(chapter = chapter, isCurrent = false, onClick = { onPlayChapter(chapter) })
       }
     }
   }
@@ -408,40 +455,6 @@ internal fun SkipSilenceRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit
 }
 
 /**
- * One chapter and its own length, at least [MuPlaySpacing.minTouchTarget] tall.
- *
- * It measured about 44dp before this pass -- `bodyMedium`'s 20dp line box plus 12dp of padding
- * either side -- which is under the 48dp Android's accessibility guidance and Material's
- * `minimumInteractiveComponentSize` both name. `heightIn` sits outside `clickable`, so the row's
- * ripple and hit rectangle are the tall ones rather than the text's own box.
- */
-@Composable
-private fun ChapterRow(chapter: BookChapter, onClick: () -> Unit) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .heightIn(min = MuPlaySpacing.minTouchTarget)
-      .clickable(onClick = onClick)
-      .padding(vertical = MuPlaySpacing.xs),
-    horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Text(
-      text = chapterRowLabel(chapter),
-      style = MaterialTheme.typography.bodyMedium,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.weight(1f),
-    )
-    Text(
-      text = formatClock(chapter.durationMs),
-      style = MaterialTheme.typography.labelSmall.merge(MuPlayTimecode),
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-  }
-}
-
-/**
  * Loading, and "that book is gone", in the middle of an otherwise empty screen.
  *
  * The sentence itself is `:core:designsystem`'s [Message] now -- one component for every "nothing
@@ -451,8 +464,8 @@ private fun ChapterRow(chapter: BookChapter, onClick: () -> Unit) {
  * the middle of a full screen says so.
  */
 @Composable
-private fun Centred(modifier: Modifier, content: @Composable () -> Unit) {
-  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+private fun Centred(content: @Composable () -> Unit) {
+  Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
 }
 
 /** What the book screen asks the server for. Bigger than the shelf's, smaller than the player's. */
@@ -461,6 +474,3 @@ private const val COVER_DETAIL_DP = 104
 private const val TITLE_LINES = 2
 private const val PROGRESS_HEIGHT_DP = 6
 private const val INLINE_GLYPH_DP = 18
-
-/** "Start from the beginning" is four words in half a row; it is allowed to wrap. */
-private const val START_OVER_LINES = 2

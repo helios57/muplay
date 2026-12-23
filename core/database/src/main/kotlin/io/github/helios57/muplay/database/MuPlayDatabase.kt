@@ -89,7 +89,7 @@ import io.github.helios57.muplay.database.entity.SyncWatermarkEntity
     SongPlayEntity::class,
     BookmarkEntity::class,
   ],
-  version = 13,
+  version = 14,
   exportSchema = true,
 )
 abstract class MuPlayDatabase : RoomDatabase() {

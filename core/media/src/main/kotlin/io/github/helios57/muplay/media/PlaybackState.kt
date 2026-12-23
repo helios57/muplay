@@ -58,7 +58,7 @@ data class PlaybackState(
   /**
    * Why playback stopped, or `null` when nothing has gone wrong.
    *
-   * **Defaulted, as only this field and [repeat] are.** Every production publisher
+   * **Defaulted, as this field and those below it are.** Every production publisher
    * (`PlaybackConnection.publish`) passes it; the default exists for the dozens of hand-built
    * fixtures across `:feature:player`, `:feature:book` and `:core:media`, for which "no error" is
    * the uninteresting case and spelling it out at each one would bury the field that the fixture
@@ -70,6 +70,13 @@ data class PlaybackState(
   val failure: PlaybackFailure? = null,
   /** `null` where nothing can be repeated: see [Repeat.of]. Defaulted for the same fixtures. */
   val repeat: Repeat? = null,
+  /**
+   * Where the artist and the album of this track are to be found, or `null` where the item does not
+   * say. An artist is looked at within one library, so the two go together.
+   */
+  val libraryId: Int? = null,
+  val artistId: String? = null,
+  val albumId: String? = null,
 ) {
 
   /**
@@ -98,7 +105,8 @@ data class PlaybackState(
       "title=$title, artist=$artist, albumTitle=$albumTitle, " +
       "artworkUri=${if (artworkUri == null) "null" else "<redacted>"}, " +
       "positionMs=$positionMs, durationMs=$durationMs, hasNext=$hasNext, " +
-      "hasPrevious=$hasPrevious, mediaType=$mediaType, speed=$speed, failure=$failure, repeat=$repeat)"
+      "hasPrevious=$hasPrevious, mediaType=$mediaType, speed=$speed, failure=$failure, repeat=$repeat, " +
+      "libraryId=$libraryId, artistId=$artistId, albumId=$albumId)"
 
 
   /**

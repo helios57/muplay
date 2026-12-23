@@ -108,5 +108,5 @@ internal fun FolderEmptyReason.toMessage(): String = when (this) {
 internal fun trackCountLabel(count: Int): String = if (count == 1) "1 track" else "$count tracks"
 
 internal const val AWAITING_SYNC_LABEL =
-  "Folders appear once the library has been read. Pull Refresh on the Albums tab."
+  "Folders appear once the library has been read. Refresh it on the Albums tab."
 internal const val EMPTY_FOLDER_LABEL = "Nothing in this folder."

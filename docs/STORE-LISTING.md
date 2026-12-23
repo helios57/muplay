@@ -42,13 +42,12 @@ navidrome.org.
 MUSIC AND AUDIOBOOKS, KEPT APART
 
 Tell MuPlay once which of your server's libraries hold music and which hold audiobooks. After that,
-Shuffle means "shuffle this library" — shuffling music can never pull an audiobook into it. Tracks from another library are dropped before they reach the queue, and MuPlay
-says so.
+Shuffle means "shuffle this library" — shuffling music can never pull an audiobook into it.
 
 BROWSING THAT DOES NOT WAIT FOR THE NETWORK
 
-Your library is mirrored onto the phone, so browsing and searching are immediate. Refresh pulls
-in what changed on the server.
+Your library is mirrored onto the phone, so browsing and searching are immediate. Sort albums by
+name, artist, or what was added or played last. An artist's page has everything of theirs.
 
 THUMBS THAT STEER THE SHUFFLE
 
@@ -63,8 +62,8 @@ MADE FOR LISTENING WITH THE SCREEN OFF
 - Albums play through without gaps
 - Volume levelling from your files' ReplayGain tags
 - The seek bar works even on formats your server re-encodes on the fly
-- A sleep timer that fades down and pauses, by the clock or at the chapter's end; shake the
-  phone for five more minutes
+- A sleep timer that fades down and pauses, by the clock or at the end of the chapter or song;
+  shake the phone for five more minutes
 
 AUDIOBOOKS ARE A DIFFERENT INSTRUMENT
 
@@ -83,17 +82,17 @@ ON YOUR SPEAKERS
 Send music or a book to a Sonos speaker or any DLNA/UPnP renderer. By default the audio is relayed
 through your phone, so the speaker never gets your server's password. Books play at normal speed.
 
-PLAYLISTS FOR WHEN THERE IS NO SIGNAL
+PLAYLISTS, ALSO WHEN THERE IS NO SIGNAL
 
-Keep a playlist on the phone and it plays with no connection at all. Songs you play often are kept
-by themselves. Signing out removes both.
+Make and change playlists on the phone; they live on your server. Keep a playlist on the phone
+and it plays with no connection at all. Songs you play often are kept by themselves. Signing out removes both.
 
 WAVES: BINAURAL BEATS, MADE ON THE PHONE
 
 Two slightly different tones, one per ear, generated on the phone, under your music or alone.
 Steady tones (meditate, focus, concentrate, creative, sleep, deep sleep) and programs that move
-between them, like a power nap that goes down slowly and comes back up. Edit any profile on the
-phone, or put it back as shipped. Headphones needed. Binaural beats may help you relax; their
+between them, like a power nap that goes down slowly and comes back up. Edit any of them.
+Headphones needed. Binaural beats may help you relax; their
 effects on sleep and focus are not proven.
 
 ASK FOR WHAT IS NOT THERE YET
@@ -257,6 +256,9 @@ symbol. It is deliberately a weak check of a strong discipline: it cannot tell y
 | Each library is tagged Music or Audiobooks | `core/model/src/main/kotlin/io/github/helios57/muplay/model/LibraryRole.kt` | `AUDIOBOOKS` |
 | Shuffle is scoped to one library, and out-of-scope tracks are dropped and reported | `core/database/src/main/kotlin/io/github/helios57/muplay/database/ShuffleRepository.kt` | `class ShuffleRepository` |
 | Browsing and searching read a local mirror, not the network | `core/database/src/main/kotlin/io/github/helios57/muplay/database/dao/BrowseDao.kt` | `LIKE` |
+| Albums sort by name, artist, date added or last played | `core/database/src/main/kotlin/io/github/helios57/muplay/database/AlbumSort.kt` | `RECENTLY_PLAYED` |
+| An artist has a page with everything of theirs | `feature/library/src/main/kotlin/io/github/helios57/muplay/library/ArtistScreen.kt` | `fun ArtistScreen` |
+| Playlists are made, filled, renamed and deleted on the phone, and live on the server | `core/database/src/main/kotlin/io/github/helios57/muplay/database/PlaylistRepository.kt` | `renamePlaylist` |
 | Album art | `feature/library/src/main/kotlin/io/github/helios57/muplay/library/CoverArt.kt` | `CoverArtImage` |
 | Refresh pulls server-side changes on demand | `feature/library/src/main/kotlin/io/github/helios57/muplay/library/LibraryScreen.kt` | `Refresh library` |
 | Media notification and lock-screen controls | `core/media/src/main/kotlin/io/github/helios57/muplay/media/PlaybackNotification.kt` | `NOTIFICATION_ID` |

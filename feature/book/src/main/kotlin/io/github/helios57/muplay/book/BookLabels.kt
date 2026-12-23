@@ -2,6 +2,7 @@ package io.github.helios57.muplay.book
 
 import io.github.helios57.muplay.media.BookChapter
 import io.github.helios57.muplay.model.ShelfSort
+import io.github.helios57.muplay.model.SleepTimerState
 import java.util.Locale
 
 /**
@@ -70,7 +71,7 @@ internal const val PLAY_BOOK_LABEL = "Play"
 internal const val LISTEN_AGAIN_LABEL = "Listen again"
 internal const val FINISHED_LABEL = "Finished"
 internal const val MARK_FINISHED_LABEL = "Mark as finished"
-internal const val MARK_UNFINISHED_LABEL = "Mark as not finished"
+internal const val NOT_FINISHED_YET_LABEL = "Not finished yet"
 internal const val MARK_NOT_STARTED_LABEL = "Mark as not started"
 internal const val NOT_STARTED_CONFIRM_TITLE = "Mark this book as not started?"
 internal const val NOT_STARTED_CONFIRM = "Forget my place"
@@ -78,6 +79,9 @@ internal const val START_OVER_CONFIRM_TITLE = "Start this book again?"
 internal const val START_OVER_CONFIRM_TEXT = "Your place in this book will be forgotten."
 internal const val START_OVER_CONFIRM = "Start again"
 internal const val CANCEL_LABEL = "Cancel"
+
+/** The three dots in the book screen's header. */
+internal const val BOOK_MENU_LABEL = "More for this book"
 internal const val CHAPTERS_HEADING = "Chapters"
 
 /**
@@ -115,6 +119,9 @@ internal const val BOOK_SCRUBBER_LABEL = "Position in the book"
 
 internal const val BOOKMARKS_LABEL = "Bookmarks"
 internal const val ADD_BOOKMARK_LABEL = "Add bookmark"
+
+/** What the player's button for it says; [ADD_BOOKMARK_LABEL] is what it is called. */
+internal const val ADD_BOOKMARK_TEXT = "Bookmark"
 internal const val BOOKMARK_NOTE_LABEL = "Note (optional)"
 internal const val SAVE_BOOKMARK_LABEL = "Save"
 internal const val BOOKMARK_DELETED_LABEL = "Bookmark deleted"
@@ -135,6 +142,7 @@ internal fun bookmarksButtonLabel(count: Int): String = "$BOOKMARKS_LABEL ($coun
 
 // ---- The player ----
 
+internal const val CLOSE_PLAYER_LABEL = "Close player"
 internal const val NOTHING_PLAYING_LABEL = "Nothing playing"
 internal const val PLAY_LABEL = "Play"
 internal const val PAUSE_LABEL = "Pause"
@@ -154,6 +162,12 @@ internal const val PREVIOUS_CHAPTER_LABEL = "Previous chapter"
 internal const val NEXT_CHAPTER_LABEL = "Next chapter"
 internal const val CHAPTER_SCRUBBER_LABEL = "Position in the chapter"
 internal const val SKIP_LENGTHS_LABEL = "Skip buttons"
+
+/** What the button that opens them says. */
+internal const val SKIP_LENGTHS_TEXT = "Skip"
+
+/** Puts away the player's small dialogs, whose choices have taken effect already. */
+internal const val DONE_LABEL = "Done"
 internal const val SHOW_CURRENT_CHAPTER_LABEL = "Show current chapter"
 internal const val SPEED_LABEL = "Speed"
 
@@ -165,7 +179,20 @@ internal const val SLOWER_LABEL = "Slower"
 internal const val FASTER_LABEL = "Faster"
 internal const val SLEEP_TIMER_LABEL = "Sleep timer"
 internal const val END_OF_CHAPTER_LABEL = "End of chapter"
-internal const val CANCEL_TIMER_LABEL = "Cancel sleep timer"
+internal const val CANCEL_TIMER_LABEL = "Turn off sleep timer"
+internal const val CANCEL_TIMER_TEXT = "Turn off"
+
+/** What the sleep timer's button says: while a timer runs, the button is the countdown. */
+internal fun sleepTimerText(timer: SleepTimerState): String = when (timer) {
+  SleepTimerState.Off -> "Sleep"
+  is SleepTimerState.Running -> formatClock(timer.remainingMs)
+}
+
+/** What that button is called. "14:32" on its own could be anything. */
+internal fun sleepTimerDescription(timer: SleepTimerState): String = when (timer) {
+  SleepTimerState.Off -> SLEEP_TIMER_LABEL
+  is SleepTimerState.Running -> "$SLEEP_TIMER_LABEL, ${formatClock(timer.remainingMs)} left"
+}
 
 /** What the running timer's extend button says, and what it is called. */
 internal const val EXTEND_TIMER_LABEL = "+5 min"
@@ -204,8 +231,10 @@ internal fun chapterRemainingLabel(remainingMs: Long): String =
  * and never parsed. A locale-sensitive decimal separator here is a suite that is green on the CI
  * emulator and red on a developer's machine, for a reason nothing in the failure names.
  */
-internal fun formatSpeed(speed: Float): String =
-  "$SPEED_LABEL ${String.format(Locale.ROOT, "%.1f", speed)}x"
+internal fun formatSpeed(speed: Float): String = "$SPEED_LABEL ${speedText(speed)}"
+
+/** The number alone, on the player's speed button. With the word the tools need a second row. */
+internal fun speedText(speed: Float): String = "${String.format(Locale.ROOT, "%.1f", speed)}x"
 
 /**
  * "3. A Turn" -- one-based, because [BookChapter.index] is zero-based and "Chapter 0" is not a

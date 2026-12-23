@@ -10,7 +10,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 /**
- * The three commands the thumbs write: `setRating`, `createPlaylist`, `updatePlaylist`.
+ * The four commands that write: `setRating`, `createPlaylist`, `updatePlaylist`, `deletePlaylist`.
  *
  * These are the first **writes** this client makes. Everything before them reads, so a mistake was
  * a wrong screen; a mistake here edits the listener's server. That is why every test below asserts
@@ -104,6 +104,28 @@ class RatingEndpointsTest {
 
     val url = server.takeRequest().url
     assertThat(url.queryParameterValues("songIndexToRemove")).isEmpty()
+  }
+
+  @Test
+  fun `renaming sends the new name and touches no song`() = runTest {
+    enqueue(fixture(OK_FIXTURE))
+
+    client.renamePlaylist(playlistId = "pl-1", name = "Köln & Rhein")
+
+    val url = assertAuthenticatedRequestTo("/rest/updatePlaylist")
+    assertThat(url.queryParameter("playlistId")).isEqualTo("pl-1")
+    assertThat(url.queryParameter("name")).isEqualTo("Köln & Rhein")
+    assertThat(url.queryParameterNames).doesNotContain("songIdToAdd", "songIndexToRemove")
+  }
+
+  @Test
+  fun `deleting names the playlist and nothing else`() = runTest {
+    enqueue(fixture(OK_FIXTURE))
+
+    client.deletePlaylist("pl-1")
+
+    val url = assertAuthenticatedRequestTo("/rest/deletePlaylist")
+    assertThat(url.queryParameter("id")).isEqualTo("pl-1")
   }
 
   @Test

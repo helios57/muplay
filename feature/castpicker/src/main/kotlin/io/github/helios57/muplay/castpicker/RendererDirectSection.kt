@@ -2,68 +2,59 @@ package io.github.helios57.muplay.castpicker
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import io.github.helios57.muplay.database.CastSettings
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
+import io.github.helios57.muplay.settings.MoreAbout
 import io.github.helios57.muplay.settings.SettingsSection
+import io.github.helios57.muplay.settings.SwitchRow
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-/** The switch's own label. Short by design; the sentence that makes it a choice is below it. */
-const val RENDERER_DIRECT_TITLE: String = "Let speakers stream from Navidrome directly"
+/** The switch's own label. */
+const val RENDERER_DIRECT_TITLE: String = "Let speakers play straight from your server"
+
+/** The one sentence under it, and it is the recommendation. */
+const val RENDERER_DIRECT_SUMMARY: String = "Leave this off unless a speaker cannot reach this phone."
 
 /**
- * **The one string in this app whose job is to make a security decision informed.**
- *
- * A toggle whose consequence is *"hand a speaker a URL carrying a non-expiring auth token"* and
- * which says only "Allow direct streaming" is a toggle nobody can consent to. All three
- * consequences are named here because all three are things the user, and only the user, can weigh:
+ * What it costs, always on the screen: a warning behind a button is a warning nobody has read.
+ * [RENDERER_DIRECT_EXPLANATION] says why.
+ */
+const val RENDERER_DIRECT_WARNING: String =
+  "When this is on, the speaker is given your login, and others in your home network can see it."
+
+/**
+ * The three consequences, for whoever wants to know. Each is asserted by keyword in
+ * `RendererDirectCopyTest`, because "someone shortened it" breaks nothing else.
  *
  * 1. **The token.** A Subsonic stream URL carries `u`, `t` and `s` -- `md5(password + salt)` and
- *    the salt -- which is a password equivalent that does not expire, and speakers write the
- *    addresses they are handed into their own logs.
- * 2. **TLS.** The speaker, not this phone, has to trust the server's certificate. Spec section 6
- *    claims the proxy *defers* this question rather than eliminating it; this is where it comes
- *    back.
- * 3. **The connection.** The bytes travel over the speaker's link, which may be metered, and
- *    nothing this phone is set to applies to it.
+ *    the salt -- which is as good as the password and does not expire. Speakers are sent it over
+ *    plain HTTP and write it into their own logs.
+ * 2. **TLS.** The speaker, not this phone, has to trust the server's certificate.
+ * 3. **The connection.** The bytes travel over the speaker's link, and nothing this phone is set
+ *    to applies to it.
  *
- * `RendererDirectCopyTest` asserts each of those by keyword, which is an unusual thing to test and
- * a deliberate one: "someone shortened it" is a real way for this to stop being a choice, and it
- * is a change that breaks nothing else.
- *
- * Note also what is **not** here: no example URL, and no token. This repository does not write a
- * credential-bearing stream URL down -- not in production strings, not in a fixture, not in a test
- * -- and `RendererDirectCopyTest` asserts that this string contains no URL at all.
+ * No example URL, here or anywhere: this repository does not write a credential-bearing stream URL
+ * down, and the same test asserts that.
  */
 const val RENDERER_DIRECT_EXPLANATION: String =
-  "Normally MuPlay streams to a speaker through this phone, and the speaker never sees your " +
-    "server. Turn this on and MuPlay hands the speaker your Navidrome address instead, which " +
-    "changes three things.\n\n" +
-    "That address carries your Subsonic auth token. It does not expire, it is as good as your " +
-    "password, and speakers write the addresses they are given into their own logs.\n\n" +
-    "The speaker has to trust your server's TLS certificate by itself. This phone cannot vouch " +
-    "for it, and a speaker that does not recognise the certificate will simply refuse to play.\n\n" +
-    "The music travels over the speaker's own connection rather than this phone's, which may be " +
-    "metered.\n\n" +
-    "Leave this off unless a speaker cannot reach this phone. When that happens MuPlay tells you " +
-    "so by name rather than quietly streaming from the internet instead."
+  "Normally the music goes through this phone, and the speaker never sees your server. With this " +
+    "on, the speaker gets an address on your server and fetches the music itself.\n\n" +
+    "That address carries an access token made from your password. It does not expire, it is as " +
+    "good as the password, and speakers write the addresses they are given into their own logs.\n\n" +
+    "The speaker has to trust your server's TLS certificate by itself. If it does not, it plays " +
+    "nothing.\n\n" +
+    "The music uses the speaker's own connection, which may be metered."
 
 /**
  * The renderer-direct switch, contributed into `:feature:settings`'s section slot.
@@ -116,20 +107,6 @@ class RendererDirectSection @Inject constructor(
 /**
  * The stateless half, so the switch can be composed on a device with no DataStore and no Hilt graph
  * -- the same split `:feature:player`'s screens use.
- *
- * The whole row is `toggleable` rather than the [Switch] alone, and the `Switch` takes
- * `onCheckedChange = null` so it does not become a second, competing target. Material's own
- * guidance, and it matters here beyond ergonomics: the title and the switch are then **one**
- * semantics node, so a test that finds the title can assert what the control actually reads --
- * which is the assertion that a label wired to the wrong preference would fail.
- *
- * That one node is also the whole tap target, and **`Switch`'s own 48dp minimum does not extend to
- * it**: measured on a device, this row is 32dp tall the moment its vertical padding is removed, so
- * a `Switch` that meets the guidance sits inside a row that does not. The height is therefore
- * stated -- [MuPlaySpacing.minTouchTarget], outside `toggleable` so the ripple and the hit
- * rectangle are the tall one -- rather than left to arrive as the sum of a padding and a control's
- * intrinsic size, which is what it was before and would have gone under again on any typography
- * change. [RendererDirectSectionTest.theWholeRowIsBigEnoughToTapAndNotJustTheSwitch] measures it.
  */
 @Composable
 internal fun RendererDirectSwitch(
@@ -141,30 +118,15 @@ internal fun RendererDirectSwitch(
     modifier = modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = MuPlaySpacing.minTouchTarget)
-        .toggleable(value = allowed, onValueChange = onAllowedChange, role = Role.Switch)
-        .padding(vertical = MuPlaySpacing.xs),
-      horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.lg),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(
-        text = RENDERER_DIRECT_TITLE,
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.weight(1f),
-      )
-      Switch(checked = allowed, onCheckedChange = null)
-    }
-
-    // `onSurfaceVariant`, not `error`: this is not a warning about something that has gone wrong,
-    // it is the description of a choice. Painting it red would make the ordinary reading of the
-    // screen "something is broken here" and train the user to skip it.
-    Text(
-      text = RENDERER_DIRECT_EXPLANATION,
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    SwitchRow(
+      title = RENDERER_DIRECT_TITLE,
+      summary = RENDERER_DIRECT_SUMMARY,
+      checked = allowed,
+      onCheckedChange = onAllowedChange,
     )
+    // In the plain text colour, above the quieter sentence before it, and not in `error`: nothing
+    // has gone wrong, and a screen that is always red somewhere teaches people not to look.
+    Text(text = RENDERER_DIRECT_WARNING, style = MaterialTheme.typography.bodyMedium)
+    MoreAbout(about = RENDERER_DIRECT_TITLE, text = RENDERER_DIRECT_EXPLANATION)
   }
 }

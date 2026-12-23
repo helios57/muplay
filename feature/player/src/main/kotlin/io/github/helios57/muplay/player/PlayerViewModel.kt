@@ -2,14 +2,20 @@ package io.github.helios57.muplay.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.helios57.muplay.database.ListeningSettings
 import io.github.helios57.muplay.media.PlaybackConnection
 import io.github.helios57.muplay.media.PlaybackState
+import io.github.helios57.muplay.media.QueueSnapshot
 import io.github.helios57.muplay.media.Repeat
 import io.github.helios57.muplay.media.isPlayingOrLoading
+import io.github.helios57.muplay.model.SkipLengths
+import io.github.helios57.muplay.model.SleepTimerRequest
+import io.github.helios57.muplay.model.SleepTimerState
 import io.github.helios57.muplay.model.SongRating
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +48,12 @@ interface PlaybackControls {
   /** The live playback snapshot, as `PlaybackConnection` publishes it. */
   val state: StateFlow<PlaybackState>
 
+  /** What is queued around it. */
+  val queue: StateFlow<QueueSnapshot>
+
+  /** How far the skip buttons go in a book, as the listener set it. */
+  val skipLengths: Flow<SkipLengths>
+
   /** Connects to the session if it is not connected yet. Idempotent. */
   suspend fun connect()
 
@@ -61,6 +73,12 @@ interface PlaybackControls {
   suspend fun previous()
 
   suspend fun seekTo(positionMs: Long)
+
+  /** Where the **player** is right now; see [isPlaying]. */
+  suspend fun positionMs(): Long
+
+  /** To [positionMs] in the item at [index] of the queue. */
+  suspend fun seekTo(index: Int, positionMs: Long)
 
   /**
    * Re-prepares the player after a failure, and starts it again.
@@ -98,14 +116,25 @@ interface PlaybackControls {
 class PlayerViewModel(
   private val controls: PlaybackControls,
   private val ratings: Ratings,
+  private val sleepTimer: SleepTimer,
 ) : ViewModel() {
 
   @Inject
-  constructor(connection: PlaybackConnection, ratings: Ratings.Impl) : this(
+  constructor(
+    connection: PlaybackConnection,
+    ratings: Ratings.Impl,
+    sleepTimer: SleepTimer.Impl,
+    settings: ListeningSettings,
+  ) : this(
     ratings = ratings,
+    sleepTimer = sleepTimer,
     controls =
     object : PlaybackControls {
       override val state: StateFlow<PlaybackState> = connection.state
+
+      override val queue: StateFlow<QueueSnapshot> = connection.queue
+
+      override val skipLengths: Flow<SkipLengths> = settings.skipLengths
 
       override suspend fun connect() {
         connection.controller()
@@ -122,6 +151,11 @@ class PlayerViewModel(
       override suspend fun previous() = connection.controller().seekToPreviousMediaItem()
 
       override suspend fun seekTo(positionMs: Long) = connection.controller().seekTo(positionMs)
+
+      override suspend fun positionMs(): Long = connection.controller().currentPosition
+
+      override suspend fun seekTo(index: Int, positionMs: Long) =
+        connection.controller().seekTo(index, positionMs)
 
       // `prepare()` then `play()`, and the first of the two is belt-and-braces rather than the
       // load-bearing half -- measured, because an earlier version of this comment guessed the
@@ -182,9 +216,28 @@ class PlayerViewModel(
         initialValue = SongRating.Neutral,
       )
 
+  /** What stands on the screen beside the playback itself. In one, because `combine` takes five. */
+  private data class Beside(
+    val rating: SongRating,
+    val ratingFailedFor: String?,
+    val sleepTimer: SleepTimerState,
+    val skipLengths: SkipLengths,
+  )
+
   val uiState: StateFlow<PlayerUiState> =
-    combine(controls.state, scrubPositionMs, rating, ratingFailedFor) { playback, scrub, thumb, failedFor ->
-      playerUiState(playback, scrub, thumb, ratingFailed = failedFor != null && failedFor == playback.mediaId)
+    combine(
+      controls.state,
+      scrubPositionMs,
+      combine(rating, ratingFailedFor, sleepTimer.state, controls.skipLengths, ::Beside),
+    ) { playback, scrub, beside ->
+      playerUiState(
+        playback,
+        scrub,
+        beside.rating,
+        ratingFailed = beside.ratingFailedFor != null && beside.ratingFailedFor == playback.mediaId,
+        sleepTimer = beside.sleepTimer,
+        skipBackSeconds = beside.skipLengths.backSeconds,
+      )
     }
       .stateIn(
         scope = viewModelScope,
@@ -226,6 +279,24 @@ class PlayerViewModel(
 
   fun previous() {
     viewModelScope.launch { controls.previous() }
+  }
+
+  /** The skip back of a book, by the listener's own length. */
+  fun skipBack() {
+    viewModelScope.launch {
+      val (index, positionMs) =
+        controls.queue.value.back(from = controls.positionMs(), by = controls.skipLengths.first().backMs)
+      controls.seekTo(index, positionMs)
+    }
+  }
+
+  /** A choice from the sleep timer's menu. Not launched: the timer wants the main thread, and has it. */
+  internal fun onSleepTimer(choice: SleepTimerChoice) = when (choice) {
+    is SleepTimerChoice.After -> sleepTimer.start(SleepTimerRequest.Duration(choice.millis))
+    SleepTimerChoice.EndOfSong ->
+      endOfSong(controls.state.value, controls.queue.value)?.let(sleepTimer::start) ?: Unit
+    SleepTimerChoice.More -> sleepTimer.extend()
+    SleepTimerChoice.Off -> sleepTimer.cancel()
   }
 
   /** Off, the queue, this track, off. Nothing where the player cannot repeat. */
@@ -286,5 +357,20 @@ class PlayerViewModel(
 
   private companion object {
     const val STOP_TIMEOUT_MILLIS = 5_000L
+  }
+}
+
+/**
+ * Where [by] before [from] is: which item, and where in it.
+ *
+ * A book is often one file to a chapter, so a skip back just after a chapter began ends in the one
+ * before. `BookTimeline.offset` does the same for the book's own player, which knows the book.
+ */
+internal fun QueueSnapshot.back(from: Long, by: Long): Pair<Int, Long> {
+  val before = items.getOrNull(currentIndex - 1)?.durationMs ?: 0L
+  return if (from >= by || before <= 0L) {
+    currentIndex to (from - by).coerceAtLeast(0L)
+  } else {
+    currentIndex - 1 to (before + from - by).coerceAtLeast(0L)
   }
 }

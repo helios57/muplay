@@ -2,6 +2,7 @@ package io.github.helios57.muplay.library
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.helios57.muplay.database.CredentialStore
 import io.github.helios57.muplay.database.LibraryRepository
 import io.github.helios57.muplay.database.LibrarySelection
 import io.github.helios57.muplay.database.PlaylistRepository
@@ -69,6 +70,9 @@ interface PlaylistSource : QueueSink, LibraryFilterSource {
   suspend fun keptCopy(playlistId: String): PlaylistWithSongs?
 
   fun resumeDownloads()
+
+  /** Who is signed in. */
+  suspend fun username(): String?
 }
 
 /**
@@ -92,6 +96,7 @@ class PlaylistsViewModel(
     playbackLauncher: PlaybackLauncher,
     queueEditor: QueueEditor,
     offlineDownloads: OfflineDownloads,
+    credentialStore: CredentialStore,
   ) : this(
     PlaylistRepositorySource(
       playlistRepository,
@@ -100,6 +105,7 @@ class PlaylistsViewModel(
       playbackLauncher,
       queueEditor,
       offlineDownloads,
+      credentialStore,
     ),
   )
 
@@ -162,7 +168,7 @@ class PlaylistsViewModel(
  * [block]'s result or what it threw. Not `runCatching`, which would also catch being cancelled --
  * and a refresh dropped for a newer one would then report itself as failed.
  */
-private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
+internal suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
   Result.success(block())
 } catch (e: CancellationException) {
   throw e
@@ -185,6 +191,7 @@ class PlaylistViewModel(
     playbackLauncher: PlaybackLauncher,
     queueEditor: QueueEditor,
     offlineDownloads: OfflineDownloads,
+    credentialStore: CredentialStore,
   ) : this(
     PlaylistRepositorySource(
       playlistRepository,
@@ -193,6 +200,7 @@ class PlaylistViewModel(
       playbackLauncher,
       queueEditor,
       offlineDownloads,
+      credentialStore,
     ),
   )
 
@@ -220,7 +228,12 @@ class PlaylistViewModel(
     // Not the playlist before this one, for as long as it takes to read this one.
     emit(PlaylistUiState.Loading)
     val library = source.selectedLibraryId.first() ?: NO_LIBRARY
-    emitAll(combine(source.stored(opened.playlistId, library), opened.refreshed, ::playlistContent))
+    val username = source.username()
+    emitAll(
+      combine(source.stored(opened.playlistId, library), opened.refreshed) { stored, refreshed ->
+        playlistContent(stored, refreshed, username)
+      },
+    )
   }
 
   /**
@@ -335,6 +348,7 @@ private class PlaylistRepositorySource(
   private val playbackLauncher: PlaybackLauncher,
   queueEditor: QueueEditor,
   private val offlineDownloads: OfflineDownloads,
+  private val credentialStore: CredentialStore,
 ) : PlaylistSource,
   QueueSink by QueueEditorSink(queueEditor),
   LibraryFilterSource by LibrarySelectionFilter(libraryRepository, librarySelection) {
@@ -366,4 +380,6 @@ private class PlaylistRepositorySource(
     offlineDownloads.keptCopy(playlistId)
 
   override fun resumeDownloads() = offlineDownloads.resume()
+
+  override suspend fun username(): String? = credentialStore.load()?.username
 }

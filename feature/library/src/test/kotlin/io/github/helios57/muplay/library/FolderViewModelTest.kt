@@ -341,6 +341,25 @@ class FolderViewModelTest {
   }
 
   @Test
+  fun `everything beneath a folder is handed over for a playlist, and nothing for an empty one`() = runTest {
+    val source = FakeFolderSource()
+    source.songsUnderAnswer = listOf(song("z", "F/sub/99.mp3"), song("a", "F/01.mp3"))
+    val vm = warm(source)
+    val handedOver = mutableListOf<List<String>>()
+    vm.open("F")
+    advanceUntilIdle()
+    vm.withAllSongs { songs -> handedOver += songs.map { it.id } }
+    advanceUntilIdle()
+
+    source.songsUnderAnswer = emptyList()
+    vm.withAllSongs { songs -> handedOver += songs.map { it.id } }
+    advanceUntilIdle()
+
+    assertThat(handedOver).containsExactly(listOf("z", "a"))
+    assertThat(source.playCalls).isEmpty()
+  }
+
+  @Test
   fun `queueing a folder with nothing beneath it touches nothing`() = runTest {
     val source = FakeFolderSource()
     source.songsUnderAnswer = emptyList()

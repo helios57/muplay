@@ -150,6 +150,11 @@ object MediaItems {
   /** Where a song brought back from the saved queue goes on. See [resumingAt]. */
   const val KEY_RESUME_AT_MS = "io.github.helios57.muplay.resumeAtMs"
 
+  /** Where a player screen finds this song's album and artist. Ids, which open nothing by themselves. */
+  const val KEY_LIBRARY_ID = "io.github.helios57.muplay.libraryId"
+  const val KEY_ARTIST_ID = "io.github.helios57.muplay.artistId"
+  const val KEY_ALBUM_ID = "io.github.helios57.muplay.albumId"
+
   /**
    * @param artworkId the server's cover-art id for this song (`Song.coverArtId`), or `null`. **Not
    *   a URL**: see this object's own note for what putting one here disclosed and to whom.
@@ -223,10 +228,10 @@ object MediaItems {
       .build()
 
   /**
-   * The two extras, or an **empty** `Bundle` for an untagged file.
+   * What `MediaMetadata` has no field for. A key is absent where the song said nothing.
    *
-   * Empty rather than null so that `MediaMetadata.extras` is always present and the two readers
-   * ask one question (`containsKey`) rather than two. The policy decision -- track gain preferred,
+   * Never null, so that `MediaMetadata.extras` is always present and its readers ask one question
+   * (`containsKey`) rather than two. The policy decision -- track gain preferred,
    * album gain as the fallback -- is made here, once, so that everything downstream of the queue
    * handles one number instead of re-deriving the choice per consumer.
    */
@@ -235,7 +240,18 @@ object MediaItems {
     song.replayGain?.peakAmplitude?.let { putFloat(KEY_REPLAY_GAIN_PEAK, it) }
     putString(KEY_STREAM_FORMAT, format.wireValue)
     if (format is StreamFormat.Mp3) putInt(KEY_STREAM_MAX_BITRATE_KBPS, format.maxBitRateKbps)
+    putInt(KEY_LIBRARY_ID, song.libraryId)
+    song.artistId?.let { putString(KEY_ARTIST_ID, it) }
+    song.albumId?.let { putString(KEY_ALBUM_ID, it) }
   }
+
+  /** The library the song is in, or `null` for an item that does not say. */
+  fun libraryIdOf(metadata: MediaMetadata): Int? =
+    metadata.extras?.takeIf { it.containsKey(KEY_LIBRARY_ID) }?.getInt(KEY_LIBRARY_ID)
+
+  fun artistIdOf(metadata: MediaMetadata): String? = metadata.extras?.getString(KEY_ARTIST_ID)
+
+  fun albumIdOf(metadata: MediaMetadata): String? = metadata.extras?.getString(KEY_ALBUM_ID)
 
   /**
    * The [StreamFormat] [item]'s URI was built with, or `null` for an item this object did not build.

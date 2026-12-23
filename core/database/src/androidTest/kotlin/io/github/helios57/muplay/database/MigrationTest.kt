@@ -705,4 +705,40 @@ class MigrationTest {
       assertThat(c.getString(1)).isEqualTo("the letter")
     }
   }
+
+  @Test
+  fun theMoveToFourteenAsksForTheYearsAndDatesAndLosesNothing() {
+    seedVersionTen(TEST_DB)
+    helper.runMigrationsAndValidate(TEST_DB, 11, true, MIGRATION_10_11).use { db ->
+      db.execSQL(
+        "INSERT INTO playlists (id, position, name, songCount, durationSeconds, songsRead) " +
+          "VALUES ('p1', 0, 'Late Night', 2, 9, 1)",
+      )
+    }
+
+    val db = helper.runMigrationsAndValidate(
+      TEST_DB, 14, true, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
+    )
+
+    db.query("SELECT lastScan FROM sync_watermark").use { c ->
+      assertThat(c.count).describedAs("a watermark survived, so nothing would ask for them").isZero
+    }
+    db.query("SELECT year, addedAtEpochMs FROM albums").use { c ->
+      assertThat(c.count).isGreaterThan(0)
+      c.moveToFirst()
+      assertThat(c.isNull(0)).isTrue
+      assertThat(c.isNull(1)).isTrue
+    }
+    db.query("SELECT name, readOnly FROM playlists").use { c ->
+      assertThat(c.count).isEqualTo(1)
+      c.moveToFirst()
+      assertThat(c.getString(0)).isEqualTo("Late Night")
+      assertThat(c.getInt(1)).isEqualTo(0)
+    }
+    db.query("SELECT positionMs FROM media_progress WHERE mediaId = 'chapter-14'").use { c ->
+      assertThat(c.count).isEqualTo(1)
+      c.moveToFirst()
+      assertThat(c.getLong(0)).isEqualTo(3_600_000L)
+    }
+  }
 }

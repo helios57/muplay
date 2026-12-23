@@ -193,6 +193,30 @@ class MediaItemsTest {
     assertThat(pair { it.mediaMetadata.albumTitle?.toString() }).containsExactly("Test Album", "Test Book")
   }
 
+  /** What a player screen opens when the artist or the album under the title is tapped. */
+  @Test
+  fun theLibraryTheArtistAndTheAlbumAreTheSongs() {
+    assertThat(pair { MediaItems.libraryIdOf(it.mediaMetadata) }).containsExactly(1, 2)
+    assertThat(pair { MediaItems.artistIdOf(it.mediaMetadata) }).containsExactly("artist-1", "artist-2")
+    assertThat(pair { MediaItems.albumIdOf(it.mediaMetadata) }).containsExactly("album-1", "album-2")
+  }
+
+  @Test
+  fun anItemThatDoesNotSayWhereItBelongsReadsBackAsNothing() {
+    val nameless = MediaItems.of(
+      first.copy(artistId = null, albumId = null), "https://host/s", null, isAudiobook = false, format = StreamFormat.Raw,
+    ).mediaMetadata
+    assertThat(MediaItems.artistIdOf(nameless)).isNull()
+    assertThat(MediaItems.albumIdOf(nameless)).isNull()
+
+    val foreign = MediaItem.Builder().setMediaId("x").build().mediaMetadata
+    val emptyExtras = MediaMetadata.Builder().setExtras(Bundle()).build()
+    // Null, and not library 0: a number would be a library to look in.
+    assertThat(listOf(foreign, emptyExtras).map(MediaItems::libraryIdOf)).containsOnlyNulls()
+    assertThat(MediaItems.artistIdOf(foreign)).isNull()
+    assertThat(MediaItems.albumIdOf(foreign)).isNull()
+  }
+
   @Test
   fun theTrackNumberIsTheSongTrackNumber() {
     assertThat(pair { it.mediaMetadata.trackNumber }).containsExactly(1, 14)

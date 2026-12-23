@@ -1,5 +1,6 @@
 package io.github.helios57.muplay.library
 
+import io.github.helios57.muplay.database.AlbumSort
 import io.github.helios57.muplay.model.Album
 import io.github.helios57.muplay.model.Artist
 import io.github.helios57.muplay.model.LibraryRole
@@ -26,8 +27,9 @@ sealed interface LibraryUiState {
   /**
    * @property selectedLibraryId always names a library present in [libraries] — see
    *   [libraryContent], which repairs a stale selection rather than rendering an empty screen.
-   * @property albums the whole selected library, or the albums a search found, or those of the
-   *   artist opened from one. One list, so the screen has no branch of its own to get wrong.
+   * @property albums the whole selected library, or the albums a search found. One list, so the
+   *   screen has no branch of its own to get wrong.
+   * @property sort what the whole library is listed by. A search has an order of its own.
    * @property found what a search found besides [albums], or `null` when the whole library is
    *   shown -- which includes the moment between typing the first letter and its answer, so that
    *   the shelf is replaced by the results and not by a blank.
@@ -50,6 +52,7 @@ sealed interface LibraryUiState {
     val selectedLibraryId: Int,
     val query: String,
     val albums: List<Album>,
+    val sort: AlbumSort,
     val found: FoundRows?,
     val shuffled: List<Song>,
     val discardedOutOfScope: Int,
@@ -58,21 +61,11 @@ sealed interface LibraryUiState {
   ) : LibraryUiState
 }
 
-/**
- * The rows of a search other than its albums.
- *
- * @property artist the artist whose albums are being shown instead of the results, or `null`.
- */
-data class FoundRows(val songs: List<Song>, val artists: List<Artist>, val artist: Artist?)
+/** The rows of a search other than its albums. */
+data class FoundRows(val songs: List<Song>, val artists: List<Artist>)
 
-/** The last search that was answered: what for, what came back, and the artist opened from it. */
-data class SearchAnswer(
-  val query: String,
-  val results: SearchResults,
-  val artist: ArtistAlbums?,
-)
-
-data class ArtistAlbums(val artist: Artist, val albums: List<Album>)
+/** The last search that was answered: what for, and what came back. */
+data class SearchAnswer(val query: String, val results: SearchResults)
 
 /**
  * Whether tapping [albumId] should open the book screen rather than the album screen: true for an
@@ -116,6 +109,7 @@ internal fun libraryContent(
   selectedLibraryId: Int?,
   query: String,
   albums: List<Album>,
+  sort: AlbumSort,
   search: SearchAnswer?,
   shuffle: ShuffleResult?,
   notice: LibraryNotice,
@@ -126,12 +120,7 @@ internal fun libraryContent(
   // pointed at an id nothing matches, which would render as a permanently empty list.
   val selected = libraries.firstOrNull { it.id == selectedLibraryId }?.id ?: libraries.first().id
   val answer = search?.takeIf { query.isNotBlank() }
-  val opened = answer?.artist
-  val shown = when {
-    answer == null -> albums
-    opened == null -> answer.results.albums
-    else -> opened.albums
-  }
+  val shown = if (answer == null) albums else answer.results.albums
 
   // `albums`, not `shown`: whether a *mirror* exists is a question about what was synced, and a
   // search that matches nothing must not be allowed to answer "there is no library behind this".
@@ -142,18 +131,14 @@ internal fun libraryContent(
     selectedLibraryId = selected,
     query = query,
     albums = shown,
-    found = answer?.let { found(it.results, opened?.artist) },
+    sort = sort,
+    found = answer?.let { FoundRows(it.results.songs, it.results.artists) },
     shuffled = shuffle?.songs.orEmpty(),
     discardedOutOfScope = shuffle?.discardedOutOfScope ?: 0,
     syncMessage = notice.toMessage(hasMirror),
     emptyReason = emptyReasonFor(shown, answer, notice),
   )
 }
-
-/** An opened artist stands alone: the songs and the other artists are behind the back control. */
-private fun found(results: SearchResults, artist: Artist?): FoundRows =
-  if (artist == null) FoundRows(results.songs, results.artists, null)
-  else FoundRows(emptyList(), emptyList(), artist)
 
 /**
  * Which of the four empties this is, or `null` when there is something to list.
@@ -175,6 +160,24 @@ private fun emptyReasonFor(
   notice is LibraryNotice.Syncing -> LibraryEmptyReason.Syncing(notice.progress)
   notice is LibraryNotice.Failed -> LibraryEmptyReason.SyncFailed(notice.failure)
   else -> LibraryEmptyReason.Empty
+}
+
+/**
+ * The names the letters down the side of the list stand for: what it is sorted by. By date there
+ * are none, even over a few albums that happen to be in alphabetical order.
+ */
+internal fun LibraryUiState.Content.shelfNames(): List<String> = when (sort) {
+  AlbumSort.NAME -> albums.map { it.name }
+  AlbumSort.ARTIST -> albums.map { it.artistName.orEmpty() }
+  AlbumSort.RECENTLY_ADDED, AlbumSort.RECENTLY_PLAYED -> emptyList()
+}
+
+/** What the menu calls an order, and what the button that opens it says is chosen. */
+internal fun AlbumSort.label(): String = when (this) {
+  AlbumSort.NAME -> "Album name"
+  AlbumSort.ARTIST -> "Artist"
+  AlbumSort.RECENTLY_ADDED -> "Recently added"
+  AlbumSort.RECENTLY_PLAYED -> "Recently played"
 }
 
 /** "1 album", "12 albums". */

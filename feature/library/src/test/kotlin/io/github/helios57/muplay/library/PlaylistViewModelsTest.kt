@@ -150,6 +150,8 @@ class PlaylistViewModelsTest {
     var keptCopyAnswer: PlaylistWithSongs? = null
     override suspend fun keptCopy(playlistId: String) = keptCopyAnswer
 
+    override suspend fun username(): String? = "admin"
+
     var resumeCalls = 0
     override fun resumeDownloads() {
       resumeCalls++
@@ -368,7 +370,7 @@ class PlaylistViewModelsTest {
     assertThat(source.storedCalls).containsExactly("p1" to 7)
     assertThat(source.playlistCalls).containsExactly("p1")
     assertThat(vm.uiState.value)
-      .isEqualTo(PlaylistUiState.Content(roadTrip, listOf(song("a"), song("b"))))
+      .isEqualTo(PlaylistUiState.Content(roadTrip, listOf(song("a"), song("b")), canEdit = true))
   }
 
   @Test
@@ -509,7 +511,7 @@ class PlaylistViewModelsTest {
     advanceUntilIdle()
 
     assertThat(source.playlistCalls).containsExactly("p1", "p1")
-    assertThat(shown).containsExactly(PlaylistUiState.Content(roadTrip, listOf(song("a"))))
+    assertThat(shown).containsExactly(PlaylistUiState.Content(roadTrip, listOf(song("a")), canEdit = true))
   }
 
   @Test
@@ -531,7 +533,7 @@ class PlaylistViewModelsTest {
     late.completeExceptionally(IOException("timed out at last"))
     advanceUntilIdle()
 
-    assertThat(vm.uiState.value).isEqualTo(PlaylistUiState.Content(bedtime, listOf(song("b"))))
+    assertThat(vm.uiState.value).isEqualTo(PlaylistUiState.Content(bedtime, listOf(song("b")), canEdit = true))
   }
 
   @Test

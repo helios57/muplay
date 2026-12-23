@@ -43,4 +43,10 @@ data class AlbumEntity(
   val sortName: String,
   /** Name and artist as a search compares them. See [SongEntity.searchText]. */
   val searchText: String = SearchText.of(name, artistName),
+  val year: Int? = null,
+  /** When the server first saw the album. Null until the first reconcile after version 13. */
+  val addedAtEpochMs: Long? = null,
 )
+
+/** When something on an album was last played on this phone. */
+data class AlbumPlayedRow(val albumId: String, val lastPlayedAtEpochMs: Long)

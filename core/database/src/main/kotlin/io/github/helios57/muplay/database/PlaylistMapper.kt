@@ -30,6 +30,7 @@ internal object PlaylistMapper {
     durationSeconds = playlist.durationSeconds,
     owner = playlist.owner,
     coverArtId = playlist.coverArtId,
+    readOnly = playlist.readOnly,
   )
 
   fun playlist(entity: PlaylistEntity): Playlist = Playlist(
@@ -39,6 +40,7 @@ internal object PlaylistMapper {
     durationSeconds = entity.durationSeconds,
     owner = entity.owner,
     coverArtId = entity.coverArtId,
+    readOnly = entity.readOnly,
   )
 
   fun songs(playlistId: String, songs: List<Song>): List<PlaylistSongEntity> =

@@ -205,6 +205,134 @@ class PlaylistRepositoryTest {
     assertThat(repository.observe("gone", 1).first()).isNull()
   }
 
+  // ---- Editing ----------------------------------------------------------------------------------
+
+  @Test
+  fun aNewPlaylistIsOnTheScreenWithItsSongsAtOnce() = runTest {
+    server("old" to listOf("music-1"))
+    repository.refresh()
+
+    val made = repository.create("For the car", listOf("music-2", "music-1"))
+
+    assertThat(source.callLog).contains("createPlaylist(For the car, [music-2, music-1])")
+    assertThat(repository.observe().first().playlists.map { it.name }).containsExactly("old", "For the car")
+    assertThat(songIds(repository, made.id)).containsExactly("music-2", "music-1")
+  }
+
+  @Test
+  fun moreSongsThanOneAddressHoldsGoInPartsAndInOrder() = runTest {
+    val many = (1..250).map { "song-$it" }
+
+    val made = repository.create("Everything", many)
+    val added = repository.add(made.id, (241..360).map { "song-$it" })
+
+    assertThat(songIds(repository, made.id)).isEqualTo((1..360).map { "song-$it" })
+    assertThat(added).isEqualTo(110)
+    val longest = source.callLog.maxOf { call -> Regex("song-\\d+").findAll(call).count() }
+    assertThat(longest).isEqualTo(100)
+  }
+
+  @Test
+  fun aSongThatIsInThePlaylistAlreadyIsNotAddedASecondTime() = runTest {
+    server("p" to listOf("music-1"))
+    repository.refresh()
+
+    assertThat(repository.add("p", listOf("music-1", "music-2", "music-2"))).isEqualTo(1)
+    assertThat(songIds(repository, "p")).containsExactly("music-1", "music-2")
+
+    source.callLog.clear()
+    assertThat(repository.add("p", listOf("music-2"))).isEqualTo(0)
+    assertThat(source.callLog.filter { it.startsWith("updatePlaylist") }).isEmpty()
+  }
+
+  @Test
+  fun theCopyOfASongThatWasTappedIsTheOneThatGoes() = runTest {
+    server("p" to listOf("music-1", "music-2", "music-1"))
+    repository.refresh()
+
+    repository.removeSong("p", position = 2, songId = "music-1")
+
+    assertThat(songIds(repository, "p")).containsExactly("music-1", "music-2")
+  }
+
+  @Test
+  fun aSongAnotherClientHasMovedIsFoundAndNoOtherIsRemovedInItsPlace() = runTest {
+    server("p" to listOf("music-1", "music-2", "book-1"))
+    repository.refresh()
+    source.playlists["p"] = PlaylistWithSongs(playlist("p"), listOf("book-1", "music-1", "music-2").map(::stub))
+
+    repository.removeSong("p", position = 0, songId = "music-1")
+    assertThat(songIds(repository, "p")).containsExactly("book-1", "music-2")
+
+    // Gone on the server meanwhile: nothing left to take out, and nothing else is.
+    repository.removeSong("p", position = 0, songId = "music-1")
+    assertThat(songIds(repository, "p")).containsExactly("book-1", "music-2")
+  }
+
+  @Test
+  fun aRenamedPlaylistHasItsNewNameAndItsSongs() = runTest {
+    server("p" to listOf("music-1"))
+    repository.refresh()
+
+    repository.rename("p", "Mornings")
+
+    assertThat(repository.observe().first().playlists.map { it.name }).containsExactly("Mornings")
+    assertThat(songIds(repository, "p")).containsExactly("music-1")
+  }
+
+  @Test
+  fun aDeletedPlaylistIsGoneOnBothSidesAndDeletingItTwiceIsNoFailure() = runTest {
+    server("p" to listOf("music-1"), "stays" to listOf("music-2"))
+    repository.refresh()
+
+    repository.delete("p")
+    repository.delete("p")
+
+    assertThat(source.playlists.keys).containsExactly("stays")
+    assertThat(repository.observe().first().playlists.map { it.id }).containsExactly("stays")
+    assertThat(repository.observe("p", 1).first()).isNull()
+  }
+
+  @Test
+  fun anEditTheServerRefusesThrowsAndChangesNothingHere() = runTest {
+    server("p" to listOf("music-1"))
+    repository.refresh()
+    source.failWith = SubsonicErrorException(50, "User is not authorized")
+
+    val edits = listOf<suspend () -> Unit>(
+      { repository.create("New", listOf("music-1")) },
+      { repository.add("p", listOf("music-2")) },
+      { repository.removeSong("p", 0, "music-1") },
+      { repository.rename("p", "Other") },
+      { repository.delete("p") },
+    )
+    edits.forEach { edit -> assertThat(runCatching { edit() }.isFailure).isTrue }
+
+    assertThat(repository.observe().first().playlists.map { it.name }).containsExactly("p")
+    assertThat(songIds(repository, "p")).containsExactly("music-1")
+  }
+
+  @Test
+  fun anEditThatWasSavedIsNoFailureWhenItCannotBeReadBack() = runTest {
+    server("p" to listOf("music-1"))
+    repository.refresh()
+    source.beforeCall = { if (it.startsWith("getPlaylist(")) throw IOException("dropped") }
+
+    repository.rename("p", "Mornings")
+
+    assertThat(source.playlists.getValue("p").playlist.name).isEqualTo("Mornings")
+  }
+
+  @Test
+  fun aPlaylistTheServerWillNotLetAnybodyChangeIsStoredAsThat() = runTest {
+    source.playlists["smart"] = PlaylistWithSongs(playlist("smart").copy(readOnly = true), emptyList())
+    source.playlists["mine"] = PlaylistWithSongs(playlist("mine"), emptyList())
+    repository.refresh()
+
+    assertThat(repository.observe().first().playlists.filter { it.readOnly }.map { it.id })
+      .containsExactly("smart")
+  }
+
   // ---- Signing out ------------------------------------------------------------------------------
 
   @Test

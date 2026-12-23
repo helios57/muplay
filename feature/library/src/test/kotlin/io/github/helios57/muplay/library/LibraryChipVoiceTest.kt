@@ -8,8 +8,8 @@ import org.junit.jupiter.api.Test
  * **A library keeps the colour setup taught the user for it.**
  *
  * `Color.kt` reserves `primary` for music and `tertiary` for audiobooks, and `SetupScreen` teaches
- * that pairing as directly as a screen can: its two chips are labelled "Tag as Music"
- * (`primaryContainer`) and "Tag as Audiobooks" (`tertiaryContainer`). The library selector then
+ * that pairing as directly as a screen can: its two chips are labelled "Music"
+ * (`primaryContainer`) and "Audiobooks" (`tertiaryContainer`). The library selector then
  * drew the same libraries as stock `FilterChip`s in neither colour, three rows above a `Books` card
  * that *is* `tertiaryContainer` -- so the continuity was closed for the door out of the music half
  * and left open for the thing the door leads to.

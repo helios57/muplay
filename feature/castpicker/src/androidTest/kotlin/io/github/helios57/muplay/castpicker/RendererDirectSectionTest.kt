@@ -1,20 +1,22 @@
 package io.github.helios57.muplay.castpicker
 
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
-import androidx.datastore.preferences.core.Preferences
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.helios57.muplay.database.CastSettings
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.settings.SettingsScreen
+import io.github.helios57.muplay.settings.moreAboutDescription
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,8 +73,28 @@ class RendererDirectSectionTest {
     composeRule.setContent { section.Content(onNavigate = {}) }
 
     composeRule.onNodeWithText(RENDERER_DIRECT_TITLE).assertIsOff()
-    // The copy is not merely a constant that exists -- it is on the screen, beside the control.
-    // `RendererDirectCopyTest` asserts what it says; this asserts that a user sees it.
+    // `RendererDirectCopyTest` asserts what it says; this asserts that a user sees it, without
+    // opening anything.
+    composeRule.onNodeWithText(RENDERER_DIRECT_WARNING).assertIsDisplayed()
+  }
+
+  @Test
+  fun theWarningStaysWhileItIsOn(): Unit = runBlocking {
+    settings.setAllowRendererDirect(true)
+
+    composeRule.setContent { section.Content(onNavigate = {}) }
+
+    composeRule.waitUntil(TIMEOUT_MS) { runCatching { onSwitch().assertIsOn() }.isSuccess }
+    composeRule.onNodeWithText(RENDERER_DIRECT_WARNING).assertIsDisplayed()
+  }
+
+  @Test
+  fun theWholeExplanationIsOnePressAway() {
+    composeRule.setContent { section.Content(onNavigate = {}) }
+    composeRule.onNodeWithText(RENDERER_DIRECT_EXPLANATION).assertDoesNotExist()
+
+    composeRule.onNodeWithContentDescription(moreAboutDescription(RENDERER_DIRECT_TITLE)).performClick()
+
     composeRule.onNodeWithText(RENDERER_DIRECT_EXPLANATION).assertIsDisplayed()
   }
 
@@ -119,20 +141,15 @@ class RendererDirectSectionTest {
     // The join between the two modules, composed for real: `SettingsScreen` has never heard of
     // `RendererDirectSection` -- it takes a list of `SettingsSection` -- and the switch appears on
     // it anyway. That is the severability contract as a rendered screen rather than as a promise.
-    composeRule.setContent { SettingsScreen(sections = listOf(section), onNavigate = {}) }
+    composeRule.setContent { SettingsScreen(sections = listOf(section), onBack = {}, onNavigate = {}) }
 
     composeRule.onNodeWithText(RENDERER_DIRECT_TITLE).assertIsOff()
-    composeRule.onNodeWithText(RENDERER_DIRECT_EXPLANATION).assertIsDisplayed()
+    composeRule.onNodeWithText(RENDERER_DIRECT_WARNING).assertIsDisplayed()
   }
 
   @Test
   fun theWholeRowIsBigEnoughToTapAndNotJustTheSwitch() {
-    // The row is `toggleable`, so the row *is* the target -- and a `Switch`'s own 48dp minimum
-    // interactive size does not propagate to the layout that wraps it. Measured on this emulator
-    // while writing this: delete the `heightIn` and the row measures 40.38dp, delete its vertical
-    // padding as well and it measures 32dp. Both are under the 48dp Android's accessibility
-    // guidance names, and neither is visible by reading -- the row looks generously padded either
-    // way, because the explanation paragraph underneath it fills the space.
+    // A `Switch`'s own 48dp do not reach the row around it.
     composeRule.setContent { section.Content(onNavigate = {}) }
 
     composeRule.onNodeWithText(RENDERER_DIRECT_TITLE)
@@ -154,7 +171,7 @@ class RendererDirectSectionTest {
   fun theSwitchDoesNotCrowdAnythingElseOnTheSettingsScreen() {
     // On the screen it actually ships on, not composed alone: `SettingsScreen` puts sections in a
     // column, so a short row here would collide with whatever is rendered next to it.
-    composeRule.setContent { SettingsScreen(sections = listOf(section), onNavigate = {}) }
+    composeRule.setContent { SettingsScreen(sections = listOf(section), onBack = {}, onNavigate = {}) }
 
     composeRule.assertEveryTapTargetIsBigEnough()
   }

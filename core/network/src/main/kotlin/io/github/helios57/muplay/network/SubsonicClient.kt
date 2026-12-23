@@ -333,6 +333,8 @@ class SubsonicClient(
     coverArtId = coverArt,
     songCount = songCount,
     durationSeconds = duration,
+    year = year?.takeIf { it > 0 },
+    addedAtEpochMs = created?.let(ServerTime::epochMs),
   )
 
   private fun ArtistBody.toArtist(musicFolderId: Int) = Artist(
@@ -371,6 +373,21 @@ class SubsonicClient(
     }
   }
 
+  // `updatePlaylist` changes the songs and the name, and only what it is sent.
+  override suspend fun renamePlaylist(playlistId: String, name: String) {
+    call {
+      api.updatePlaylist(
+        authParams() + mapOf("playlistId" to playlistId, "name" to name),
+        songIdsToAdd = emptyList(),
+        songIndexesToRemove = emptyList(),
+      )
+    }
+  }
+
+  override suspend fun deletePlaylist(playlistId: String) {
+    call { api.deletePlaylist(authParams() + mapOf("id" to playlistId)) }
+  }
+
   private fun ChildBody.toSong(musicFolderId: Int) = Song(
     id = id,
     libraryId = musicFolderId,
@@ -397,6 +414,7 @@ class SubsonicClient(
     owner = owner,
     coverArtId = coverArt,
     changed = changed,
+    readOnly = readonly,
   )
 
   /**

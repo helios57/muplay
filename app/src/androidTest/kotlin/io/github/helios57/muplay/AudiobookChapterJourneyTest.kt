@@ -122,7 +122,7 @@ class AudiobookChapterJourneyTest {
     // Back to the book's own screen and into the third chapter.
     Espresso.pressBack()
     composeRule.waitUntil("the book screen again", TIMEOUT_MILLIS) {
-      composeRule.onAllNodesWithText(START_OVER_LABEL).fetchSemanticsNodes().isNotEmpty()
+      composeRule.onAllNodesWithText(RESUME_LABEL).fetchSemanticsNodes().isNotEmpty()
     }
     scrollTo(TARGET_CHAPTER_ROW)
     composeRule.onNodeWithText(TARGET_CHAPTER_ROW).performClick()
@@ -176,7 +176,7 @@ class AudiobookChapterJourneyTest {
       composeRule.onAllNodesWithContentDescription(NEXT_CHAPTER_LABEL).fetchSemanticsNodes().isNotEmpty()
     }
     composeRule.onNodeWithContentDescription(PREVIOUS_CHAPTER_LABEL).assertIsDisplayed()
-    composeRule.onNodeWithText(SLEEP_TIMER_LABEL).assertIsDisplayed()
+    composeRule.onNodeWithContentDescription(SLEEP_TIMER_LABEL).assertIsDisplayed()
 
     awaitOnMain("the book to start decoding") { controller.currentPosition > STARTED_MS }
     composeRule.pausePlayback()
@@ -318,7 +318,7 @@ class AudiobookChapterJourneyTest {
     val TARGET_CHAPTER_ROW: String = CHAPTER_ROWS[2]
 
     // The literal strings the real screens render. Duplicated from `BookLabels.kt` on purpose.
-    const val START_OVER_LABEL = "Start from the beginning"
+    const val RESUME_LABEL = "Resume"
     const val NEXT_CHAPTER_LABEL = "Next chapter"
     const val PREVIOUS_CHAPTER_LABEL = "Previous chapter"
     const val SLEEP_TIMER_LABEL = "Sleep timer"

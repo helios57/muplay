@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
@@ -214,8 +215,8 @@ class BrowseJourneyTest {
       "the watermark was not made stale, so this test could not tell a refresh from a no-op"
     }
 
-    composeRule.onNodeWithText(REFRESH_LABEL).assertIsDisplayed()
-    composeRule.onNodeWithText(REFRESH_LABEL).performClick()
+    composeRule.onNodeWithContentDescription(REFRESH_LABEL).assertIsDisplayed()
+    composeRule.onNodeWithContentDescription(REFRESH_LABEL).performClick()
 
     // A reconcile ran, all the way through to its own last step: `SyncEngine` stores the watermark
     // only after every library's replacement transaction has committed.

@@ -1,0 +1,278 @@
+package io.github.helios57.muplay.library
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.helios57.muplay.designsystem.component.ADD_TO_PLAYLIST_LABEL
+import io.github.helios57.muplay.designsystem.theme.MuPlayIcons
+import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
+import io.github.helios57.muplay.model.Playlist
+
+/**
+ * Whatever [PlaylistEditViewModel] is asking at the moment, over whatever screen is up. Nothing at
+ * all while it asks nothing.
+ */
+@Composable
+fun PlaylistEditDialogs(viewModel: PlaylistEditViewModel) {
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  when (val question = uiState.question) {
+    null -> Unit
+    is PlaylistQuestion.Which -> {
+      val playlists by viewModel.playlists.collectAsStateWithLifecycle(initialValue = emptyList())
+      WhichPlaylistSheet(
+        adding = songsBeingAdded(question.songs),
+        playlists = playlists,
+        uiState = uiState,
+        onChosen = viewModel::addTo,
+        onNew = { viewModel.askNewName(question.songs) },
+        onDismiss = viewModel::dismiss,
+      )
+    }
+    is PlaylistQuestion.NewName -> NameDialog(
+      title = NEW_PLAYLIST_LABEL,
+      name = "",
+      confirm = CREATE_LABEL,
+      uiState = uiState,
+      onConfirm = viewModel::create,
+      onDismiss = viewModel::dismiss,
+    )
+    is PlaylistQuestion.OtherName -> NameDialog(
+      title = RENAME_PLAYLIST_LABEL,
+      name = question.playlist.name,
+      confirm = SAVE_NAME_LABEL,
+      uiState = uiState,
+      onConfirm = viewModel::rename,
+      onDismiss = viewModel::dismiss,
+    )
+    is PlaylistQuestion.Delete -> DeleteDialog(
+      playlist = question.playlist,
+      uiState = uiState,
+      onConfirm = viewModel::delete,
+      onDismiss = viewModel::dismiss,
+    )
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WhichPlaylistSheet(
+  adding: String,
+  playlists: List<Playlist>,
+  uiState: PlaylistEditUiState,
+  onChosen: (Playlist) -> Unit,
+  onNew: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    WhichPlaylist(adding, playlists, uiState, onChosen, onNew)
+  }
+}
+
+/** What the sheet holds, by itself so that a test can draw it. */
+@Composable
+internal fun WhichPlaylist(
+  adding: String,
+  playlists: List<Playlist>,
+  uiState: PlaylistEditUiState,
+  onChosen: (Playlist) -> Unit,
+  onNew: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(modifier = modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.padding(horizontal = MuPlaySpacing.xl)) {
+      Text(
+        text = ADD_TO_PLAYLIST_LABEL,
+        style = MaterialTheme.typography.headlineSmall,
+        modifier = Modifier.semantics { heading() },
+      )
+      Text(
+        text = adding,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      SavingOrFailed(uiState)
+    }
+    LazyColumn(contentPadding = PaddingValues(horizontal = MuPlaySpacing.xl, vertical = MuPlaySpacing.md)) {
+      item(key = "new") { NewPlaylistRow(onClick = onNew) }
+      items(playlists, key = { "playlist:" + it.id }) { playlist ->
+        IconRow(
+          icon = MuPlayIcons.Playlist,
+          title = playlist.name,
+          detail = trackCountLabel(playlist.songCount),
+          onClick = { onChosen(playlist) },
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun NameDialog(
+  title: String,
+  name: String,
+  confirm: String,
+  uiState: PlaylistEditUiState,
+  onConfirm: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var typed by rememberSaveable { mutableStateOf(name) }
+  val canSave = typed.isNotBlank() && !uiState.saving
+  val focus = remember { FocusRequester() }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(title) },
+    text = {
+      Column {
+        OutlinedTextField(
+          value = typed,
+          onValueChange = { typed = it },
+          label = { Text(PLAYLIST_NAME_LABEL) },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Sentences,
+            imeAction = ImeAction.Done,
+          ),
+          keyboardActions = KeyboardActions(onDone = { if (canSave) onConfirm(typed) }),
+          modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        )
+        SavingOrFailed(uiState)
+        // In here, beside the field: outside, this could run before the dialog has drawn it.
+        LaunchedEffect(Unit) { focus.requestFocus() }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = { onConfirm(typed) }, enabled = canSave) { Text(confirm) }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(CANCEL_LABEL) } },
+  )
+}
+
+@Composable
+private fun DeleteDialog(
+  playlist: Playlist,
+  uiState: PlaylistEditUiState,
+  onConfirm: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(deleteQuestion(playlist.name)) },
+    text = {
+      Column {
+        Text(DELETE_PLAYLIST_EXPLANATION)
+        SavingOrFailed(uiState)
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onConfirm, enabled = !uiState.saving) {
+        Text(DELETE_LABEL, color = MaterialTheme.colorScheme.error)
+      }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(CANCEL_LABEL) } },
+  )
+}
+
+@Composable
+private fun SavingOrFailed(uiState: PlaylistEditUiState) {
+  if (uiState.saving) {
+    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = MuPlaySpacing.md))
+  }
+  uiState.failure?.let {
+    Text(
+      text = it,
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.error,
+      modifier = Modifier.padding(top = MuPlaySpacing.md),
+    )
+  }
+}
+
+@Composable
+internal fun NewPlaylistRow(onClick: () -> Unit) {
+  IconRow(icon = MuPlayIcons.Plus, title = NEW_PLAYLIST_LABEL, detail = null, onClick = onClick)
+}
+
+/** A folder, a playlist: an icon, a name over [detail], and all of it opens. */
+@Composable
+internal fun IconRow(icon: ImageVector, title: String, detail: String?, onClick: () -> Unit) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable(onClick = onClick)
+      // The row itself is held at 48dp. Two shorter ones in a list each take touches up to that
+      // height anyway, and then from each other.
+      .heightIn(min = MuPlaySpacing.minTouchTarget)
+      .padding(vertical = MuPlaySpacing.xs),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
+  ) {
+    Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(MuPlaySpacing.xl))
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.bodyLarge,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      if (detail != null) {
+        Text(
+          text = detail,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+  }
+}
+
+internal const val NEW_PLAYLIST_LABEL = "New playlist"
+internal const val RENAME_PLAYLIST_LABEL = "Rename playlist"
+internal const val DELETE_PLAYLIST_LABEL = "Delete playlist"
+internal const val REMOVE_FROM_PLAYLIST_LABEL = "Remove from this playlist"
+internal const val PLAYLIST_NAME_LABEL = "Name"
+internal const val CREATE_LABEL = "Create"
+internal const val SAVE_NAME_LABEL = "Save"
+internal const val DELETE_LABEL = "Delete"
+internal const val CANCEL_LABEL = "Cancel"
+internal const val DELETE_PLAYLIST_EXPLANATION =
+  "It is deleted on the server too. The songs in it stay where they are."
+internal fun deleteQuestion(playlist: String): String = "Delete $playlist?"

@@ -201,6 +201,11 @@ class FolderViewModel(
     songsUnderThen { songs -> source.playNext(songs) }
   }
 
+  /** Hands everything beneath this folder to [use], in path order: to be put in a playlist. */
+  fun withAllSongs(use: (List<Song>) -> Unit) {
+    songsUnderThen { songs -> use(songs) }
+  }
+
   /** `orEmpty` rather than a second `?.`, exactly as [playTrack] above does and for the same
    *  measured reason: `FolderUiState.tracks` is non-null, so `?.tracks?.getOrNull(..)` emits a null
    *  check nothing can take, and this class read 18/20 against a 1.00 floor until it went. */

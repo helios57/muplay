@@ -80,4 +80,7 @@ interface SubsonicApi {
     @Query("songIdToAdd") songIdsToAdd: List<String>,
     @Query("songIndexToRemove") songIndexesToRemove: List<Int>,
   ): SubsonicEnvelope
+
+  @GET("rest/deletePlaylist")
+  suspend fun deletePlaylist(@QueryMap params: Map<String, String>): SubsonicEnvelope
 }

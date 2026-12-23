@@ -184,8 +184,8 @@ class StoreScreenshotsTest {
     capture(output, "02-choose-what-each-library-is-for")
 
     // ---- 3. Browse the first library --------------------------------------------------------
-    composeRule.onAllNodesWithText(TAG_AS_MUSIC_LABEL)[MUSIC_ROW_CHIP].performClick().assertIsSelected()
-    composeRule.onAllNodesWithText(TAG_AS_AUDIOBOOKS_LABEL)[AUDIOBOOKS_ROW_CHIP].performClick().assertIsSelected()
+    composeRule.onNodeWithContentDescription(MUSIC_IS_MUSIC).performClick().assertIsSelected()
+    composeRule.onNodeWithContentDescription(AUDIOBOOKS_IS_AUDIOBOOKS).performClick().assertIsSelected()
     composeRule.onNodeWithText(CONTINUE_LABEL).performClick()
 
     await(SYNC_TIMEOUT_MILLIS, "the library screen's $SHUFFLE_LABEL button") {
@@ -516,9 +516,8 @@ class StoreScreenshotsTest {
    * The shuffled rows: the clickable text on the browse screen that is neither a control nor an
    * album the list was already showing.
    *
-   * `LibraryScreen` renders each shuffled song as a bare clickable `Text`, so "clickable, and not
-   * furniture" identifies exactly those rows without depending on their order on screen or on any
-   * fixture title.
+   * A row is one node whose first text is the song's title, so "clickable, and not furniture"
+   * identifies exactly those rows without depending on their order on screen or on any fixture title.
    */
   private fun shuffledTitles(alreadyListed: List<String>): List<String> {
     val furniture =
@@ -527,7 +526,7 @@ class StoreScreenshotsTest {
     return composeRule.onAllNodes(hasClickAction())
       .fetchSemanticsNodes()
       .filterNot(::isNavTab)
-      .flatMap { node -> node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { it.text } }
+      .mapNotNull { node -> node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.firstOrNull()?.text }
       .filterNot { it in furniture || it in alreadyListed }
   }
 
@@ -566,8 +565,8 @@ class StoreScreenshotsTest {
     const val CONNECT_LABEL = "Connect"
     const val CONNECTED_PREFIX = "Connected to "
     const val TAGGING_HEADING = "What is each library for?"
-    const val TAG_AS_MUSIC_LABEL = "Tag as Music"
-    const val TAG_AS_AUDIOBOOKS_LABEL = "Tag as Audiobooks"
+    const val MUSIC_IS_MUSIC = "Music: Music"
+    const val AUDIOBOOKS_IS_AUDIOBOOKS = "Audiobooks: Audiobooks"
     const val CONTINUE_LABEL = "Continue"
     const val SEARCH_LABEL = "Search this library"
     const val SHUFFLE_LABEL = "Shuffle this library"
@@ -589,9 +588,6 @@ class StoreScreenshotsTest {
     /** Common to all three of `LibraryViewModel`'s sync messages, and to nothing else it renders. */
     const val SYNC_MESSAGE_MARKER = "server"
 
-    /** Row positions in the tagging list, not roles -- see `FirstRunJourneyTest`'s own note. */
-    const val MUSIC_ROW_CHIP = 0
-    const val AUDIOBOOKS_ROW_CHIP = 1
     const val FIRST_MATCH = 0
 
     const val MIN_SIDE_PX = 320

@@ -3,14 +3,21 @@ package io.github.helios57.muplay.media
 /**
  * One row of the queue, as the UI needs it.
  *
- * Three strings and nothing else -- deliberately not a `Song` and deliberately not a `MediaItem`.
+ * What a row says and nothing else -- deliberately not a `Song` and deliberately not a `MediaItem`.
  * A `MediaItem` carries the stream URI, and in this app a stream URI carries `u`, `t` and `s`,
  * which are password equivalents; [PlaybackState]'s own header states the rule this follows, that
  * the surest way never to leak a stream URL is not to carry it to a layer whose job is to display
  * things. A `Song` would be the mirror's row, which the player's timeline is not: what is queued
  * is whatever was queued, including items a later sync has removed from the mirror entirely.
  */
-data class QueueItem(val mediaId: String, val title: String, val artist: String?)
+data class QueueItem(
+  val mediaId: String,
+  val title: String,
+  val artist: String?,
+  /** What the server says the length is, or 0 where it did not. */
+  val durationMs: Long = 0L,
+  val isBook: Boolean = false,
+)
 
 /**
  * What is queued and where playback is in it.
@@ -59,6 +66,20 @@ data class QueueSnapshot(val items: List<QueueItem>, val currentIndex: Int) {
    * crash, but it would republish the whole timeline for no change.
    */
   fun canMove(from: Int, to: Int): Boolean = canMoveWithin(from, to, items.size)
+
+  /** Two songs at least, or there is no other order. Never a book, which has an order of its own. */
+  val canShuffleNext: Boolean
+    get() = items.drop(currentIndex + 1).let { next -> next.size > 1 && next.none(QueueItem::isBook) }
+
+  /**
+   * How long the queue still plays from [positionMs] into the current item, or `null` where a length
+   * is not known: a sum that leaves a track out is a wrong number, not a rough one.
+   */
+  fun leftMs(positionMs: Long): Long? {
+    val lengths = items.drop(currentIndex).map(QueueItem::durationMs)
+    if (lengths.isEmpty() || lengths.any { it <= 0L }) return null
+    return (lengths.first() - positionMs).coerceAtLeast(0L) + lengths.drop(1).sum()
+  }
 
   companion object {
     /** Nothing queued -- what [PlaybackConnection] publishes before and after a connection. */

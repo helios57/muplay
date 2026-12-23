@@ -64,6 +64,18 @@ class PlaylistMapperTest {
   }
 
   @Test
+  fun `what the server does not let you change is still marked after a restart`() {
+    // The page offers rename and delete from this mark alone, and it is read back from the phone.
+    val rows = PlaylistMapper.listing(
+      listOf(playlist("smart", "t1").copy(readOnly = true), playlist("mine", "t1")),
+    )
+
+    assertThat(rows.map { PlaylistMapper.playlist(it).readOnly }).containsExactly(true, false)
+    assertThat(PlaylistMapper.withSongsRead(playlist("smart", "t1").copy(readOnly = true), "t1").readOnly)
+      .isTrue()
+  }
+
+  @Test
   fun `songs come back in the playlist's order however the rows arrive, twice when they are in it twice`() {
     val entries = PlaylistMapper.songs("p", listOf(song("b"), song("a"), song("b")))
 

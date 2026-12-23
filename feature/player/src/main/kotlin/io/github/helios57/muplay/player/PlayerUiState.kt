@@ -1,6 +1,7 @@
 package io.github.helios57.muplay.player
 
 import io.github.helios57.muplay.media.PlaybackState
+import io.github.helios57.muplay.model.SleepTimerState
 import io.github.helios57.muplay.model.SongRating
 
 /**
@@ -40,8 +41,15 @@ sealed interface PlayerUiState {
      * as a tap that missed. Cleared by the next successful tap and by a track change.
      */
     val ratingFailed: Boolean,
+    val sleepTimer: SleepTimerState,
+    /** How far the mini player's skip back goes in a book: the listener's own setting. */
+    val skipBackSeconds: Int,
   ) : PlayerUiState
 }
+
+/** The library and the artist to open for what is playing, or `null` while one of them is unknown. */
+internal val PlaybackState.artistAddress: Pair<Int, String>?
+  get() = libraryId?.let { library -> artistId?.let { artist -> library to artist } }
 
 /** Pure mapping — see `PlayerUiStateTest` for why this is a function and not a `ViewModel` method. */
 internal fun playerUiState(
@@ -49,6 +57,8 @@ internal fun playerUiState(
   scrubPositionMs: Long?,
   rating: SongRating,
   ratingFailed: Boolean,
+  sleepTimer: SleepTimerState,
+  skipBackSeconds: Int,
 ): PlayerUiState =
   if (playback.mediaId == null) {
     PlayerUiState.NothingPlaying
@@ -59,6 +69,8 @@ internal fun playerUiState(
       isScrubbing = scrubPositionMs != null,
       rating = rating,
       ratingFailed = ratingFailed,
+      sleepTimer = sleepTimer,
+      skipBackSeconds = skipBackSeconds,
     )
   }
 

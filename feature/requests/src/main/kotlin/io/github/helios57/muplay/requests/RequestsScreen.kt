@@ -2,10 +2,10 @@ package io.github.helios57.muplay.requests
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.helios57.muplay.designsystem.component.ScreenHeader
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.integrations.IntegrationService
 import io.github.helios57.muplay.integrations.MediaRequest
@@ -32,7 +33,7 @@ import io.github.helios57.muplay.integrations.requests.RequestCandidate
 /**
  * Search either configured service, and see what has been asked for.
  *
- * **Renders nothing at all when nothing is configured**, and `:app` does not register this
+ * **Renders nothing but its header when nothing is configured**, and `:app` does not register this
  * destination in that state either -- see [RequestsUiState] and [RequestsRoute] for why both, rather
  * than either alone.
  *
@@ -44,6 +45,7 @@ import io.github.helios57.muplay.integrations.requests.RequestCandidate
  */
 @Composable
 fun RequestsScreen(
+  onBack: () -> Unit,
   onOpenAlbum: (String) -> Unit,
   modifier: Modifier = Modifier,
   viewModel: RequestsViewModel = hiltViewModel(),
@@ -59,6 +61,7 @@ fun RequestsScreen(
 
   RequestsScreen(
     uiState = uiState,
+    onBack = onBack,
     onQueryChange = viewModel::search,
     onRequest = viewModel::request,
     onForget = viewModel::forget,
@@ -71,23 +74,46 @@ fun RequestsScreen(
 @Composable
 internal fun RequestsScreen(
   uiState: RequestsUiState,
+  onBack: () -> Unit,
   onQueryChange: (String) -> Unit,
   onRequest: (RequestCandidate) -> Unit,
   onForget: (String) -> Unit,
   onOpenAlbum: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  // `NotConfigured` renders NOTHING -- not an empty state and not a prompt. See `RequestsUiState`.
-  val ready = uiState as? RequestsUiState.Ready ?: return
+  Column(modifier = modifier.fillMaxSize()) {
+    ScreenHeader(title = REQUESTS_TITLE, onBack = onBack)
+    // `NotConfigured` renders nothing under the header -- not an empty state and not a prompt. See
+    // `RequestsUiState`.
+    if (uiState is RequestsUiState.Ready) {
+      RequestsList(
+        ready = uiState,
+        onQueryChange = onQueryChange,
+        onRequest = onRequest,
+        onForget = onForget,
+        onOpenAlbum = onOpenAlbum,
+      )
+    }
+  }
+}
 
+@Composable
+private fun RequestsList(
+  ready: RequestsUiState.Ready,
+  onQueryChange: (String) -> Unit,
+  onRequest: (RequestCandidate) -> Unit,
+  onForget: (String) -> Unit,
+  onOpenAlbum: (String) -> Unit,
+) {
   LazyColumn(
-    // The same edge margin every other screen in this app has. It was a uniform 16dp, which put
-    // this screen's text 4dp left of the settings screen the user arrives from -- a shift you feel
-    // rather than see, and the reason `gutter` is a named decision instead of a number.
-    modifier = modifier
-      .fillMaxSize()
-      .testTag("requests:root")
-      .padding(horizontal = MuPlaySpacing.gutter, vertical = MuPlaySpacing.lg),
+    modifier = Modifier.fillMaxSize().testTag("requests:root"),
+    // The same edge margin every other screen in this app has.
+    contentPadding = PaddingValues(
+      start = MuPlaySpacing.gutter,
+      end = MuPlaySpacing.gutter,
+      top = MuPlaySpacing.sm,
+      bottom = MuPlaySpacing.lg,
+    ),
     verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
   ) {
     item {

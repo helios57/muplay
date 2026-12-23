@@ -265,12 +265,13 @@ class BookSummariesTest {
     val summary = BookSummaries.summarise(
       album("b", "B"),
       files,
-      // The place in part one is kept underneath, for "Mark as not finished" to find again.
+      // The place in part one is kept underneath, for "Not finished yet" to find again.
       mapOf(progress("a", 2_000, at = 4), progress("b", 0, finished = true, at = 5)),
     )
 
     assertThat(summary.positionMs).isEqualTo(10_000)
     assertThat(summary.remainingMs).isZero
+    assertThat(summary.keepsPlace).isTrue
   }
 
   @Test

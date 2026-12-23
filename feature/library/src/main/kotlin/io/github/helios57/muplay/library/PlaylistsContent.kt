@@ -107,6 +107,8 @@ sealed interface PlaylistUiState {
     val fromKept: Boolean = false,
     /** Why this is the playlist as it was last time, or null when the server just agreed. */
     val outOfDate: SyncFailure? = null,
+    /** It can be renamed, deleted, and have songs taken out. See [canEdit]. */
+    val canEdit: Boolean = false,
   ) : PlaylistUiState
   data class Failed(val failure: SyncFailure) : PlaylistUiState
 }
@@ -199,15 +201,27 @@ private fun nothingStored(failed: PlaylistsRefresh.Failed, saved: List<OfflinePl
  *
  * With one exception. A playlist kept on this phone whose server cannot be reached shows its
  * *downloaded* songs, because the others would not play. Once there are any, that is: an empty
- * list in place of the stored one says the playlist is empty.
+ * list in place of the stored one says the playlist is empty. Nothing can be changed on that one:
+ * there is no server to change it on, and its places are not the playlist's.
+ *
+ * @param username who is signed in, which decides whether the playlist is theirs to change.
  */
-fun playlistContent(stored: PlaylistWithSongs?, refresh: PlaylistRefresh): PlaylistUiState {
+fun playlistContent(
+  stored: PlaylistWithSongs?,
+  refresh: PlaylistRefresh,
+  username: String?,
+): PlaylistUiState {
   val failed = refresh as? PlaylistRefresh.Failed
   return when {
     failed?.kept != null && failed.kept.songs.isNotEmpty() ->
       PlaylistUiState.Content(failed.kept.playlist, failed.kept.songs, fromKept = true)
     stored != null ->
-      PlaylistUiState.Content(stored.playlist, stored.songs, outOfDate = failed?.failure)
+      PlaylistUiState.Content(
+        playlist = stored.playlist,
+        songs = stored.songs,
+        outOfDate = failed?.failure,
+        canEdit = stored.playlist.canEdit(username),
+      )
     failed != null && !failed.retrying -> PlaylistUiState.Failed(failed.failure)
     else -> PlaylistUiState.Loading
   }

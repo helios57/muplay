@@ -3,14 +3,19 @@ package io.github.helios57.muplay
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -150,11 +155,73 @@ class WavesJourneyTest {
     runBlocking { withTimeout(STOP_TIMEOUT_MILLIS) { playback.status.first { it == BinauralStatus.Idle } } }
   }
 
+  /**
+   * The editor lives in a view model that outlives it, so what it shows the *second* time is what
+   * this is about. A saved profile opened again once showed the draft from before the save.
+   */
+  @Test
+  fun aProfileIsEditedOpenedAgainDuplicatedAndTheCopyDeleted() {
+    val profiles = waves.profileLibrary()
+    val putBack = suspend {
+      profiles.reset("concentrate")
+      profiles.document.value.custom.filter { it.name.startsWith(EDITED) }.forEach { profiles.delete(it.id) }
+    }
+    runBlocking { profiles.acknowledgeSafety(); putBack() }
+    try {
+      composeRule.reachLibraryScreen()
+      composeRule.onNodeWithText("Waves").performClick()
+      openEditorOf("Concentrate")
+      composeRule.onAllNodes(hasSetTextAction())[0].performTextReplacement(EDITED)
+      tapInEditor("Save")
+
+      openEditorOf(EDITED)
+      tapInEditor("Reset to default", tap = false)
+      tapInEditor("Duplicate")
+
+      // The copy has taken the editor's place, and it is the only one of the two that can be deleted.
+      composeRule.waitUntil(UI_TIMEOUT_MILLIS) { profiles.document.value.custom.any { it.name.startsWith(EDITED) } }
+      composeRule.waitUntil(UI_TIMEOUT_MILLIS) {
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToIndex(0)
+        composeRule.onAllNodes(hasSetTextAction())[0].fetchSemanticsNode()
+          .config[SemanticsProperties.EditableText].text != EDITED
+      }
+      tapInEditor("Delete")
+
+      // Back on the list and not on the editor of the first one.
+      composeRule.waitUntil(UI_TIMEOUT_MILLIS) { editorIsGone() }
+      assertThat(profiles.document.value.custom.map { it.name }).noneMatch { it.startsWith(EDITED) }
+    } finally {
+      runBlocking { putBack() }
+    }
+  }
+
+  /** Found by its row and not by a heading: the list comes back where it was left. */
+  private fun openEditorOf(name: String) {
+    composeRule.waitUntil(UI_TIMEOUT_MILLIS) {
+      editorIsGone() && runCatching {
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Edit $name"))
+      }.isSuccess
+    }
+    composeRule.onNodeWithContentDescription("Edit $name").performClick()
+    composeRule.waitUntil(UI_TIMEOUT_MILLIS) {
+      !editorIsGone() && composeRule.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
+    }
+  }
+
+  private fun editorIsGone() = composeRule.onAllNodesWithText("Edit profile").fetchSemanticsNodes().isEmpty()
+
+  private fun tapInEditor(label: String, tap: Boolean = true) {
+    composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(label))
+    composeRule.onNodeWithText(label).assertExists().let { if (tap) it.performClick() }
+  }
+
   private fun binauralNotificationPosted(): Boolean =
     context.getSystemService(NotificationManager::class.java).activeNotifications
       .any { it.notification.channelId == "binaural" }
 
   private companion object {
+    const val EDITED = "Journey tone"
+
     /** Four seconds of tone with one-second fades: long enough to observe, short enough to wait out. */
     val SHORT = BinauralProfile(
       id = "journey-short", name = "Journey short",

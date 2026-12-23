@@ -52,6 +52,12 @@ object MuPlaySpacing {
 
   /** A short numeric text field (a frequency, a number of minutes) beside its label. */
   val numberField = 120.dp
+
+  /** The least a cover may shrink to and still be a cover; a player with less room for it scrolls. */
+  val smallestArtwork = 120.dp
+
+  /** The shadow under a row that is being dragged. */
+  val lift = 6.dp
 }
 
 /**

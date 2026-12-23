@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -58,7 +59,7 @@ class NewLibraryJourneyTest {
     assertThat(composeRule.onAllNodesWithText("Server URL").fetchSemanticsNodes()).isEmpty()
     composeRule.onNodeWithText("Continue").assertIsNotEnabled()
 
-    composeRule.onAllNodesWithText("Tag as Audiobooks")[1].performClick()
+    composeRule.onNodeWithContentDescription("Audiobooks: Audiobooks").performClick()
     composeRule.waitUntil(TIMEOUT_MILLIS) {
       runBlocking { libraryRepository().idsWithRole(LibraryRole.AUDIOBOOKS) } == listOf(AUDIOBOOKS)
     }

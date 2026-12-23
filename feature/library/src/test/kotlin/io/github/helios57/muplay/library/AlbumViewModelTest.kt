@@ -513,4 +513,26 @@ class AlbumViewModelTest {
     albumsById["a"] = album("a", "First", 1)
     setSongs("a", listOf(song("s1", "One", "a", 1), song("s2", "Two", "a", 1), song("s3", "Three", "a", 1)))
   }
+
+  @Test
+  fun `a shuffle plays the whole album from its start, in another order`() = runTest(dispatcher) {
+    val fake = FakeAlbumSource()
+    val songs = (1..60).map { song("s$it", "Track $it", "a1", 1) }
+    fake.albumsById["a1"] = album("a1", "Correct Album", 1)
+    fake.setSongs("a1", songs)
+    val vm = warm(fake)
+    vm.shuffle()
+    vm.load("a1")
+    advanceUntilIdle()
+    // Before there was an album there was nothing to shuffle.
+    assertThat(fake.playCalls).isEmpty()
+
+    vm.shuffle()
+    advanceUntilIdle()
+
+    val (ids, start) = fake.playCalls.single()
+    assertThat(start).isZero
+    assertThat(ids).containsExactlyInAnyOrderElementsOf(songs.map { it.id })
+    assertThat(ids).isNotEqualTo(songs.map { it.id })
+  }
 }

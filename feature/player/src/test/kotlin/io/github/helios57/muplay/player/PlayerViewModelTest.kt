@@ -3,8 +3,14 @@ package io.github.helios57.muplay.player
 import androidx.media3.common.MediaMetadata
 import io.github.helios57.muplay.media.PlaybackFailure
 import io.github.helios57.muplay.media.PlaybackState
+import io.github.helios57.muplay.media.QueueItem
+import io.github.helios57.muplay.media.QueueSnapshot
 import io.github.helios57.muplay.media.Repeat
+import io.github.helios57.muplay.model.SkipLengths
+import io.github.helios57.muplay.model.SleepTimerRequest
+import io.github.helios57.muplay.model.SleepTimerState
 import io.github.helios57.muplay.model.SongRating
+import io.github.helios57.muplay.model.StopMark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +76,8 @@ class PlayerViewModelTest {
 
     private val published = MutableStateFlow(PlaybackState.NOTHING_PLAYING)
     override val state: StateFlow<PlaybackState> = published
+    override val queue = MutableStateFlow(QueueSnapshot.EMPTY)
+    override val skipLengths = MutableStateFlow(SkipLengths())
 
     fun publish(playback: PlaybackState) {
       published.value = playback
@@ -107,6 +115,14 @@ class PlayerViewModelTest {
       calls += "previous"
     }
 
+    var playerPositionMs = 0L
+
+    override suspend fun positionMs(): Long = playerPositionMs
+
+    override suspend fun seekTo(index: Int, positionMs: Long) {
+      calls += "seekTo($index, $positionMs)"
+    }
+
     override suspend fun seekTo(positionMs: Long) {
       calls += "seekTo($positionMs)"
     }
@@ -140,8 +156,9 @@ class PlayerViewModelTest {
   private fun TestScope.warm(
     controls: FakePlaybackControls,
     ratings: FakeRatings = FakeRatings(),
+    sleepTimer: FakeSleepTimer = FakeSleepTimer(),
   ): PlayerViewModel {
-    val viewModel = PlayerViewModel(controls, ratings)
+    val viewModel = PlayerViewModel(controls, ratings, sleepTimer)
     backgroundScope.launch { viewModel.uiState.collect {} }
     return viewModel
   }
@@ -177,6 +194,23 @@ class PlayerViewModelTest {
 
     private fun flowFor(songId: String) =
       ratings.getOrPut(songId) { MutableStateFlow(SongRating.Neutral) }
+  }
+
+  private class FakeSleepTimer : SleepTimer {
+    override val state = MutableStateFlow<SleepTimerState>(SleepTimerState.Off)
+    val calls = mutableListOf<Any>()
+
+    override fun start(request: SleepTimerRequest) {
+      calls += request
+    }
+
+    override fun extend() {
+      calls += "extend"
+    }
+
+    override fun cancel() {
+      calls += "cancel"
+    }
   }
 
   private fun PlayerViewModel.content(): PlayerUiState.Content =
@@ -751,4 +785,107 @@ class PlayerViewModelTest {
     assertThat(viewModel.content().rating).isEqualTo(SongRating.Promoted)
   }
 
+  // ---- the sleep timer --------------------------------------------------------------------------
+
+  @Test
+  fun `the screen shows the sleep timer as it runs down`() = runTest(dispatcher) {
+    val controls = FakePlaybackControls()
+    val timer = FakeSleepTimer()
+    val viewModel = warm(controls, sleepTimer = timer)
+    controls.publish(playing)
+    advanceUntilIdle()
+    assertThat(viewModel.content().sleepTimer).isEqualTo(SleepTimerState.Off)
+
+    val running = SleepTimerState.Running(remainingMs = 60_000L, untilEndOfChapter = false, isFading = false)
+    timer.state.value = running
+    advanceUntilIdle()
+    assertThat(viewModel.content().sleepTimer).isEqualTo(running)
+  }
+
+  @Test
+  fun `each choice of the menu does its own thing to the timer`() = runTest(dispatcher) {
+    val controls = FakePlaybackControls()
+    val timer = FakeSleepTimer()
+    val viewModel = warm(controls, sleepTimer = timer)
+    controls.publish(playing)
+    controls.queue.value = QueueSnapshot(
+      listOf(QueueItem("song-1", "A", null, 5_000L), QueueItem("song-2", "B", null, 9_000L)),
+      currentIndex = 0,
+    )
+    advanceUntilIdle()
+
+    viewModel.onSleepTimer(SleepTimerChoice.After(600_000L))
+    viewModel.onSleepTimer(SleepTimerChoice.EndOfSong)
+    viewModel.onSleepTimer(SleepTimerChoice.More)
+    viewModel.onSleepTimer(SleepTimerChoice.Off)
+
+    assertThat(timer.calls).containsExactly(
+      SleepTimerRequest.Duration(600_000L),
+      SleepTimerRequest.UntilPosition(
+        "song-1", 4_500L, listOf(StopMark("song-1", 4_500L), StopMark("song-2", 8_500L)),
+      ),
+      "extend",
+      "cancel",
+    )
+  }
+
+  @Test
+  fun `the end of a song nobody knows the length of starts nothing`() = runTest(dispatcher) {
+    val controls = FakePlaybackControls()
+    val timer = FakeSleepTimer()
+    val viewModel = warm(controls, sleepTimer = timer)
+    controls.publish(playing.copy(durationMs = 0L))
+    advanceUntilIdle()
+
+    viewModel.onSleepTimer(SleepTimerChoice.EndOfSong)
+
+    assertThat(timer.calls).isEmpty()
+  }
+
+  // ---- back in a book ---------------------------------------------------------------------------
+
+  private val book = QueueSnapshot(
+    listOf(
+      QueueItem("part-1", "Part 1", null, 60_000L, isBook = true),
+      QueueItem("part-2", "Part 2", null, 60_000L, isBook = true),
+    ),
+    currentIndex = 1,
+  )
+
+  @Test
+  fun `the skip back is as long as the listener set it`() = runTest(dispatcher) {
+    val controls = FakePlaybackControls()
+    val viewModel = warm(controls)
+    controls.publish(playing)
+    controls.queue.value = book
+    advanceUntilIdle()
+    assertThat(viewModel.content().skipBackSeconds).isEqualTo(30)
+
+    controls.skipLengths.value = SkipLengths(backSeconds = 10)
+    advanceUntilIdle()
+    assertThat(viewModel.content().skipBackSeconds).isEqualTo(10)
+
+    // From where the player is, and not from the last picture of it.
+    controls.playerPositionMs = 45_000L
+    controls.calls.clear()
+    viewModel.skipBack()
+    advanceUntilIdle()
+    assertThat(controls.calls).containsExactly("seekTo(1, 35000)")
+  }
+
+  @Test
+  fun `a skip back near the start of a part ends in the part before it`() {
+    assertThat(book.back(from = 30_000L, by = 30_000L)).isEqualTo(1 to 0L)
+    assertThat(book.back(from = 10_000L, by = 30_000L)).isEqualTo(0 to 40_000L)
+    // A part shorter than the skip is not skipped as a whole.
+    val short = book.copy(items = book.items.map { it.copy(durationMs = 5_000L) })
+    assertThat(short.back(from = 1_000L, by = 30_000L)).isEqualTo(0 to 0L)
+  }
+
+  @Test
+  fun `a skip back stops at the start where nothing is known of what came before`() {
+    assertThat(book.copy(currentIndex = 0).back(from = 10_000L, by = 30_000L)).isEqualTo(0 to 0L)
+    val unknown = book.copy(items = book.items.map { it.copy(durationMs = 0L) })
+    assertThat(unknown.back(from = 10_000L, by = 30_000L)).isEqualTo(1 to 0L)
+  }
 }

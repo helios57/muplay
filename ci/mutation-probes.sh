@@ -169,6 +169,13 @@ LIBRARY_STATE = "feature/library/src/main/kotlin/io/github/helios57/muplay/libra
 LIBRARY_NOTICE = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/LibraryNotice.kt"
 PLAYLISTS_CONTENT = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/PlaylistsContent.kt"
 PLAYLIST_VMS = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/PlaylistViewModels.kt"
+PLAYLIST_EDIT_VM = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/PlaylistEditViewModel.kt"
+PLAYLIST_EDITING = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/PlaylistEditing.kt"
+ALBUM_TRACKS = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/AlbumTracks.kt"
+ARTIST_STATE = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/ArtistUiState.kt"
+ARTIST_VM = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/ArtistViewModel.kt"
+DURATIONS = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/Durations.kt"
+ALBUM_SORT = "core/database/src/main/kotlin/io/github/helios57/muplay/database/AlbumSort.kt"
 STREAM_FORMAT = "core/model/src/main/kotlin/io/github/helios57/muplay/model/StreamFormat.kt"
 RETRY_POLICY = "core/media/src/main/kotlin/io/github/helios57/muplay/media/StreamRetryPolicy.kt"
 MEDIA_MODULE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/di/MediaModule.kt"
@@ -293,6 +300,12 @@ QUEUE_STORE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/QueueS
 SAVED_QUEUE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/SavedQueue.kt"
 COVER_FILES = "core/media/src/main/kotlin/io/github/helios57/muplay/media/CoverFiles.kt"
 MINI_PLAYER = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/MiniPlayer.kt"
+QUEUE_ORDER = "core/media/src/main/kotlin/io/github/helios57/muplay/media/QueueOrder.kt"
+QUEUE_SNAPSHOT = "core/media/src/main/kotlin/io/github/helios57/muplay/media/QueueSnapshot.kt"
+QUEUE_UI_STATE = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/QueueUiState.kt"
+QUEUE_DRAG = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/QueueDrag.kt"
+QUEUE_FEEDBACK = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/QueueFeedback.kt"
+SLEEP_TIMER = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/SleepTimer.kt"
 HANDOVER_POLICY = "core/media/src/main/kotlin/io/github/helios57/muplay/media/cast/OneShotResumePolicy.kt"
 SERVED_MEDIA = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/didl/ServedMedia.kt"
 # The one probe below that mutates TEST source, named here rather than quietly reached through
@@ -318,6 +331,14 @@ CAST_VIEW_MODEL = "feature/castpicker/src/main/kotlin/io/github/helios57/muplay/
 CAST_SETTINGS = "core/database/src/main/kotlin/io/github/helios57/muplay/database/CastSettings.kt"
 RENDERER_DIRECT_SECTION = "feature/castpicker/src/main/kotlin/io/github/helios57/muplay/castpicker/RendererDirectSection.kt"
 SETTINGS_SECTION = "feature/settings/src/main/kotlin/io/github/helios57/muplay/settings/SettingsSection.kt"
+SECTION_COPY = "feature/settings/src/main/kotlin/io/github/helios57/muplay/settings/SectionCopy.kt"
+LIBRARY_USE = "feature/setup/src/main/kotlin/io/github/helios57/muplay/setup/LibraryUse.kt"
+
+# The book page and the audiobook player.
+BOOK_FINISH = "core/database/src/main/kotlin/io/github/helios57/muplay/database/BookFinish.kt"
+BOOK_ACTIONS = "feature/book/src/main/kotlin/io/github/helios57/muplay/book/BookActions.kt"
+BOOK_LABELS = "feature/book/src/main/kotlin/io/github/helios57/muplay/book/BookLabels.kt"
+PLAYER_LAYOUT = "feature/book/src/main/kotlin/io/github/helios57/muplay/book/PlayerLayout.kt"
 
 # (id, file, exact text to replace, replacement, test that must fail, total expected failures)
 #
@@ -519,8 +540,8 @@ PROBES = [
      "    albumCount = entity.albumCount,", "    albumCount = 5,",
      "a second artist entity, every field disjoint from the first, maps field by field", 1),
     ("mapper/album-durationSeconds-rev", MIRROR,
-     "    songCount = entity.songCount,\n    durationSeconds = entity.durationSeconds,\n  )",
-     "    songCount = entity.songCount,\n    durationSeconds = 15,\n  )",
+     "    durationSeconds = entity.durationSeconds,\n    year = entity.year,",
+     "    durationSeconds = 15,\n    year = entity.year,",
      "a second album, every field disjoint from the first, still round-trips", 1),
 
     # ---- Searching titles: how text is made comparable, on its way in and on its way out ---------
@@ -652,10 +673,10 @@ PROBES = [
     ("library/albums-ignores-selection", LIBRARY_VM,
      "      libraries.firstOrNull { it.id == selected }?.id ?: libraries.firstOrNull()?.id",
      "      libraries.firstOrNull()?.id",
-     "selecting a library shows that library's own albums, not the previous selection's", 4),
+     "selecting a library shows that library's own albums, not the previous selection's", 5),
     ("library/search-libraryId-hardcoded", LIBRARY_VM,
-     "SearchAnswer(newQuery, source.search(id, newQuery, SEARCH_LIMIT), artist = null)",
-     "SearchAnswer(newQuery, source.search(1, newQuery, SEARCH_LIMIT), artist = null)",
+     "SearchAnswer(newQuery, source.search(id, newQuery, SEARCH_LIMIT))",
+     "SearchAnswer(newQuery, source.search(1, newQuery, SEARCH_LIMIT))",
      # 1 -> 2 in review round 1: `a library switch drops the previous library's search results...`
      # asserts the second search's own (libraryId, query, limit) triple too.
      "searching forwards the exact query and the currently selected library, not a stale or "
@@ -687,14 +708,14 @@ PROBES = [
      # `expected failures` above -- a count above 1 is a measurement, and it goes stale when tests
      # are added.
      "the album shown is the one load was called with, not a different one the source also "
-     "knows", 8),
+     "knows", 13),
     ("album/load-album-id-hardcoded", ALBUM_VM,
      "viewModelScope.launch { album.value = Fetch.Done(source.album(albumId)) }",
      'viewModelScope.launch { album.value = Fetch.Done(source.album("wrong-id")) }',
      # 4 -> 7, same cause as the probe above; this one additionally reddens the album-call-count
      # assertion in `an album still being fetched is Loading...`.
      "the album shown is the one load was called with, not a different one the source also "
-     "knows", 9),
+     "knows", 14),
 
     # ---- Task 9 / review round 1 (task-9-review.md): the values no test observed ---------------
     # N-2, N-3 and N-5. Every one of these mutations left all 34 of this module's tests green when
@@ -716,20 +737,20 @@ PROBES = [
      "    shuffled = shuffle?.songs.orEmpty(),", "    shuffled = shuffle?.songs.orEmpty().reversed(),",
      "shuffle order is the order the shuffle produced, not resorted", 5),
     ("library/search-results-resorted", LIBRARY_STATE,
-     "    opened == null -> answer.results.albums\n",
-     "    opened == null -> answer.results.albums.sortedBy { it.name }\n",
+     "if (answer == null) albums else answer.results.albums\n",
+     "if (answer == null) albums else answer.results.albums.sortedBy { it.name }\n",
      "search result order is preserved, not resorted", 2),
     ("library/selectLibrary-keeps-stale-search", LIBRARY_VM,
      "    if (newQuery.isBlank()) {\n      answer.value = null\n      return",
      "    if (newQuery.isBlank()) {\n      return",
      "a library switch drops the previous library's search results before the new search "
-     "returns", 2),
+     "returns", 1),
     # "We can't search titles": the songs were found and thrown away. And each key press started a
     # search of its own, so the slow answer to an old query could replace the one to the new.
     ("library/found-songs-dropped", LIBRARY_STATE,
-     "if (artist == null) FoundRows(results.songs, results.artists, null)",
-     "if (artist == null) FoundRows(emptyList(), results.artists, null)",
-     "a title that was found is on the screen and plays from the row that was tapped", 6),
+     "FoundRows(it.results.songs, it.results.artists)",
+     "FoundRows(emptyList(), it.results.artists)",
+     "a title that was found is on the screen and plays from the row that was tapped", 5),
     ("library/older-search-not-cancelled", LIBRARY_VM,
      "    query.value = newQuery\n    searching?.cancel()\n",
      "    query.value = newQuery\n",
@@ -737,10 +758,6 @@ PROBES = [
     ("library/search-not-debounced", LIBRARY_VM,
      "      delay(SEARCH_DEBOUNCE_MILLIS)\n", "",
      "typing a word searches once, for the word", 2),
-    ("library/late-artist-over-a-newer-search", LIBRARY_VM,
-     "      answer.compareAndSet(from, from.copy(artist = ArtistAlbums(artist, albums)))",
-     "      answer.value = from.copy(artist = ArtistAlbums(artist, albums))",
-     "an artist whose albums arrive after a newer search does not replace its results", 1),
     ("library/selection-changed-elsewhere-ignored", LIBRARY_VM,
      "        else -> show(id)\n", "        else -> Unit\n",
      "a library chosen on another tab clears what was found in the one before", 1),
@@ -749,12 +766,8 @@ PROBES = [
      "          shownLibrary = id\n",
      "what was typed before there was a library is searched for in the first one", 1),
     ("library/search-not-repeated-after-a-sync", LIBRARY_VM,
-     "      if (state is SyncState.Synced && answer.value?.artist == null) search(query.value)\n", "",
+     "      if (state is SyncState.Synced) search(query.value)\n", "",
      "a search made while the library was still coming in is answered again once it is in", 1),
-    ("library/sync-closes-the-open-artist", LIBRARY_VM,
-     "if (state is SyncState.Synced && answer.value?.artist == null) search",
-     "if (state is SyncState.Synced) search",
-     "a sync that ends does not close the artist that was opened from the results", 1),
     ("library/refresh-forgets-the-playlists", LIBRARY_VM,
      "      if (state !is SyncState.Failed) runCatching { source.refreshPlaylists() }\n", "",
      "the playlists are brought up to date after a sync, whether or not it found anything", 1),
@@ -766,7 +779,7 @@ PROBES = [
      "refresh != PlaylistsRefresh.Done(listed = 0)) {",
      "the stored playlists are on the screen while the server has not answered", 2),
     ("playlists/out-of-date-not-said", PLAYLISTS_CONTENT,
-     "    outOfDate = failed?.failure,\n", "    outOfDate = null,\n",
+     "    },\n    outOfDate = failed?.failure,\n", "    },\n    outOfDate = null,\n",
      "the stored playlists stay when the server goes away, with the reason beside them", 3),
     ("playlists/nothing-kept-yet-is-an-empty-playlist", PLAYLISTS_CONTENT,
      "failed?.kept != null && failed.kept.songs.isNotEmpty() ->", "failed?.kept != null ->",
@@ -783,6 +796,67 @@ PROBES = [
      "} catch (e: CancellationException) {\n  throw e\n} catch (e: Exception) {",
      "} catch (e: Exception) {",
      "asking again drops the request before it, which does not then count as failed", 1),
+    # ---- Sorting, the artist's page, the album's numbers and editing playlists (2026-12-22) --------
+    ("sort/artist-is-case-sensitive", ALBUM_SORT,
+     "album.artistName?.let(MirrorMapper::sortKey)", "album.artistName",
+     "by artist ignores case, keeps one artist's albums by name, and ends with those without one", 1),
+    ("sort/oldest-first", ALBUM_SORT,
+     "byName.sortedByDescending { it.addedAtEpochMs ?: Long.MIN_VALUE }",
+     "byName.sortedBy { it.addedAtEpochMs ?: Long.MAX_VALUE }",
+     "recently added starts with the newest and ends with those of unknown date", 1),
+    ("sort/never-played-first", ALBUM_SORT,
+     "lastPlayed[it.id] ?: Long.MIN_VALUE", "lastPlayed[it.id] ?: Long.MAX_VALUE",
+     "recently played starts with the last one and keeps the rest by name", 1),
+    ("sort/unreadable-file-crashes", ALBUM_SORT,
+     "if (it is IOException) emit(emptyPreferences()) else throw it", "throw it",
+     "a file that cannot be read is by name instead of failing", 1),
+    ("sort/chosen-order-not-asked-for", LIBRARY_VM,
+     "source.albums(id, sort).map", "source.albums(id, AlbumSort.NAME).map",
+     "choosing an order asks for the list in that order, and the screen says which one it is", 2),
+    ("album/number-is-the-place-in-the-list", ALBUM_TRACKS,
+     "      number = song.trackNumber ?: onDisc,\n", "      number = index + 1,\n",
+     "a row has the number the sleeve has, also where a track is missing", 2),
+    ("album/one-disc-is-named", ALBUM_TRACKS,
+     "discs[index].takeIf { severalDiscs && first }", "discs[index].takeIf { first }",
+     "an album on one disc does not name it", 2),
+    ("album/unknown-length-is-a-zero", DURATIONS,
+     "  seconds <= 0 -> null\n  seconds < SECONDS_PER_HOUR ->", "  seconds < SECONDS_PER_HOUR ->",
+     "a track's length reads as a clock, and an unknown one is not a zero", 1),
+    ("artist/oldest-first", ARTIST_STATE,
+     "albums.sortedByDescending { it.year ?: Int.MIN_VALUE }", "albums.sortedBy { it.year ?: Int.MAX_VALUE }",
+     "the page has the artist's albums, the newest first, and the ones they only appear on", 2),
+    ("artist/songs-not-in-page-order", ARTIST_VM,
+     "page.inPageOrder(source.songs(page.libraryId, page.artistId))",
+     "source.songs(page.libraryId, page.artistId)",
+     "their songs play in the order of the page, and each button does its own thing", 1),
+    ("artist/the-one-before-stays-on-screen", ARTIST_VM,
+     "    emit(ArtistUiState.Loading)\n", "",
+     "while an artist is being read, the one before is not on the screen", 1),
+    ("playlist-edit/offers-other-peoples", PLAYLIST_EDITING,
+     "stored.playlists.filter { it.canEdit(username) }", "stored.playlists",
+     "only playlists that are theirs to change are offered", 1),
+    ("playlist-edit/read-only-ignored", PLAYLIST_EDITING,
+     "  !readOnly && (owner == null", "  (owner == null",
+     "only playlists that are theirs to change are offered", 1),
+    ("playlist-edit/second-tap-saves-again", PLAYLIST_EDIT_VM,
+     "if (asked.saving || question !is Q) return", "if (question !is Q) return",
+     "a second tap while the first is with the server does nothing, and neither does closing", 1),
+    ("playlist-edit/failure-closes-the-question", PLAYLIST_EDIT_VM,
+     "if (!state.compareAndSet(saving, failed)) said.send(notSaved(it))",
+     "state.value = PlaylistEditUiState(); said.send(notSaved(it))",
+     "what the server did not do is said under the question, which stays open", 2),
+    ("playlist-edit/sheet-stays-while-it-saves", PLAYLIST_EDIT_VM,
+     "if (!open.saving || open.question is PlaylistQuestion.Which)", "if (!open.saving)",
+     "the sheet can be pulled away while it saves, and how that went is said without it", 1),
+    ("playlist-edit/saved-closes-the-next-question", PLAYLIST_EDIT_VM,
+     "state.compareAndSet(saving, PlaylistEditUiState())", "state.value = PlaylistEditUiState()",
+     "what was saved leaves a question alone that was asked since", 1),
+    ("playlist-edit/deleted-page-stays-open", PLAYLIST_EDIT_VM,
+     "    gone.send(question.playlist.id)\n", "",
+     "a deleted playlist's id is handed on, so that its page closes, and a failed one's is not", 1),
+    ("playlist-edit/kept-copy-can-be-edited", PLAYLISTS_CONTENT,
+     "failed.kept.songs, fromKept = true)", "failed.kept.songs, fromKept = true, canEdit = true)",
+     "only its owner is offered to change a playlist, and nobody while the server is away", 2),
     ("album/double-load-guard-deleted", ALBUM_VM,
      "    if (this.albumId.value == albumId) return\n", "",
      "loading the same album twice never fetches it a second time, and keeps what is on "
@@ -3058,7 +3132,7 @@ PROBES = [
     ("integrations/credentials-redaction", CREDENTIALS,
      'override fun toString(): String = "Lidarr(baseUrl=$baseUrl, apiKey=<redacted>)"',
      'override fun toString(): String = "Lidarr(baseUrl=$baseUrl, apiKey=$apiKey)"',
-     "toString does not leak the api key", 1),
+     "toString does not leak the api key", 2),
 
     # ---- Plan 3 Task 5, review round: who may connect to the exported media session ----------
     # The service is exported -- it has to be, or Android Auto, Wear, Assistant and the system
@@ -3144,7 +3218,7 @@ PROBES = [
      # endpoint -- Task 7's `the queue and album progress requests carry the key only in the
      # header` and the two queue/album requests it drives are the seventh through ninth.
      # RE-MEASURE THIS WHENEVER A TASK ADDS A REQUEST. It has now been stale twice.
-     "the header carries whichever key the client was given", 9),
+     "the header carries whichever key the client was given", 10),
 
     # 2. The key on the URL -- the defect this whole module is named for. Lidarr really does accept
     #    `?apikey=` (measured against 3.1.0.4875: it answers 200), so this is a live wrong path.
@@ -3157,7 +3231,7 @@ PROBES = [
      # asserts the same negative one layer up; Task 5 added the four-endpoint scan and the lookup's
      # exact `encodedQuery`, which a smuggled parameter lengthens; Task 7 adds its own two-endpoint
      # scan, its exact `encodedQuery` pair, and its no-query-value-is-the-key loop.
-     "no request this client makes carries the key on its url", 7),
+     "no request this client makes carries the key on its url", 8),
 
     # 2b. THE CROSS-ORIGIN KEY LEAK, and the one-word edit that reintroduces it.
     #
@@ -3272,12 +3346,12 @@ PROBES = [
     #    test would stay green under both.
     ("integrations/lidarr-targets-rootpath-passthrough", LIDARR_TARGETS,
      "rootFolderPath = rootFolder.path,", 'rootFolderPath = "/music",',
-     "every field comes from the folder it was given, not from a constant", 1),
+     "every field comes from the folder it was given, not from a constant", 2),
     ("integrations/lidarr-targets-quality-passthrough", LIDARR_TARGETS,
      "qualityProfileId = quality,", "qualityProfileId = 1,",
      # 6, measured. Every test in `LidarrAddTargetsTest` that reads a quality id back reddens --
      # which is what a dense pure-function suite looks like, and is the argument for having one.
-     "every field comes from the folder it was given, not from a constant", 6),
+     "every field comes from the folder it was given, not from a constant", 7),
 
     # 8. The fallback that is the reason this class exists. `ValidId` requires a profile id above
     #    zero, and a root folder created through the API rather than the UI can carry zeros; without
@@ -3286,7 +3360,7 @@ PROBES = [
      "if (preferred > 0) preferred else profiles.firstOrNull()?.id", "preferred",
      # 4, measured: the give-up case flips too -- without the fallback, `resolve` returns a
      # LidarrAddTargets carrying profile id 0, which is exactly the 400 the fallback exists to avoid.
-     "a zero default falls back to the first profile the server reports", 4),
+     "a zero default falls back to the first profile the server reports", 5),
 
     # 9. The inaccessible folder. Offering it produces an add that fails on a path validation --
     #    measured, "Folder '/music' is not writable by user 'abc'" -- shown to somebody who was
@@ -3450,7 +3524,7 @@ PROBES = [
      # MEASURED, not predicted. every test that reads the header back off a RecordedRequest reddens,
      # plus `BinderyWiringTest`'s factory test and `BinderyHandshakeTest`'s health-with-a-bad-key
      # test, which both assert the header value one layer up.
-     4),
+     6),
 
     # 2. The key on the URL. Bindery really does accept `?apikey=` on a GET (measured: 200), so this
     #    is a live wrong path -- and it is WORSE than Lidarr's, because Bindery *refuses* a
@@ -3465,7 +3539,7 @@ PROBES = [
      # MEASURED, not predicted. the whole-request scan, the factory test, and four
      # exact-`encodedQuery` assertions -- every endpoint's query string is pinned exactly, so a
      # smuggled parameter lengthens all of them.
-     6),
+     7),
 
     # 2b. The cross-origin key leak, same defect as `integrations/lidarr-app-interceptor` and
     #    worse here, because this key is instance-wide and always treated as admin. The two clients
@@ -3625,7 +3699,7 @@ PROBES = [
     ("integrations/lidarr-status-progress-beats-queue", LIDARR_STATUS,
      "if (progress?.isComplete == true) return RequestStatus.Imported",
      "if (false) return RequestStatus.Imported",
-     "complete statistics report Imported even while a queue item still exists", 1),
+     "complete statistics report Imported even while a queue item still exists", 6),
 
     # 3. The two KINDS of failure, merged. This is the defect a nine-element `containsExactly`
     #    written from the mutated behaviour would NOT catch, and it is why the mapper test asserts
@@ -3642,7 +3716,7 @@ PROBES = [
     ("integrations/lidarr-status-unknown-is-a-verdict", LIDARR_STATUS,
      "else -> RequestStatus.Downloading(percentComplete(queueItem))",
      "else -> RequestStatus.Failed(DOWNLOAD_FAILED_REASON)",
-     "an unrecognised state reports progress rather than a verdict", 9),
+     "an unrecognised state reports progress rather than a verdict", 11),
 
     # 5. The enumeration itself, which is the ONLY falsifiable claim about `IN_PROGRESS` -- see the
     #    note at the head of this family. Dropping a state changes no behaviour whatsoever.
@@ -3679,7 +3753,7 @@ PROBES = [
     ("integrations/lidarr-percent-inverted", LIDARR_STATUS,
      "val done = (item.sizeBytes - item.sizeLeftBytes) / item.sizeBytes",
      "val done = item.sizeLeftBytes / item.sizeBytes",
-     "the percentage is computed from size and sizeleft, at more than one value", 10),
+     "the percentage is computed from size and sizeleft, at more than one value", 12),
 
     # 12 and 13. `isComplete`, from both sides. The zero guard is not belt-and-braces: MEASURED on
     #    a live 3.1.0.4875, an album seconds after a successful add has no releases, no tracks and
@@ -3954,10 +4028,10 @@ PROBES = [
      # `Float.NaN.coerceIn(0.5f, 3.0f)` is NaN, and `setPlaybackSpeed(NaN)` throws from a listener
      # callback -- playback dies with no message. Note the assertion this names checks
      # `isNaN()` explicitly: a `containsExactly` row would compare NaN to NaN and pass.
-     "not a number becomes the default rather than surviving the clamp", 1),
+     "not a number becomes the default rather than surviving the clamp", 3),
     ("audiobook/speed-clamp", BOOK_SETTINGS,
      "else -> speed.coerceIn(MIN_SPEED, MAX_SPEED)", "else -> speed",
-     "the speed clamp holds both ends and passes everything between them through", 1),
+     "the speed clamp holds both ends and passes everything between them through", 3),
     ("audiobook/default-book-id", BOOK_SETTINGS,
      "BookSettings(bookId = bookId, speed = DEFAULT_SPEED, skipSilence = false)",
      'BookSettings(bookId = "book-42", speed = DEFAULT_SPEED, skipSilence = false)',
@@ -4050,8 +4124,9 @@ PROBES = [
      # after the first is then always "deep inside", so `previous` restarts instead of stepping
      # back -- and chapter 1 of a single-file book cannot see it, because there the two agree.
      # 4, measured: every `previous` test in the file except the empty-timeline one reads a
-     # position deeper into the FILE than the threshold, which is the whole defect.
-     "previous measures how far into the chapter you are, not how far into the file", 4),
+     # position deeper into the FILE than the threshold, which is the whole defect. The fifth is
+     # `BookPlayerViewModelTest`'s, measured 2026-12-22.
+     "previous measures how far into the chapter you are, not how far into the file", 5),
     ("timeline/chapters-unsorted", BOOK_TIMELINE,
      "        for (chapter in chapters.sortedBy { it.startMs }) {",
      "        for (chapter in chapters) {",
@@ -4064,8 +4139,9 @@ PROBES = [
      "    return inItem.firstOrNull { positionInItemMs >= it.startInItemMs } ?: inItem.first()",
      # `firstOrNull` answers "chapter 1" for every position in the book, because every position is
      # at or after chapter 1's start. 2, measured: it also reddens `a position past the final
-     # chapter's end still answers the final chapter`.
-     "a position exactly on a boundary belongs to the chapter that starts there", 2),
+     # chapter's end still answers the final chapter`. The other 10 are `:feature:book`'s, which
+     # stands on this function: measured 2026-12-22, when that module joined this list.
+     "a position exactly on a boundary belongs to the chapter that starts there", 12),
     ("timeline/untitled-numbered-per-file", BOOK_TIMELINE,
      "String.format(Locale.ROOT, UNTITLED_FORMAT, result.size + 1)",
      "String.format(Locale.ROOT, UNTITLED_FORMAT, 1)",
@@ -4583,16 +4659,52 @@ PROBES = [
     # deletes consequence 1 -- the token -- and leaves the other two, so it is a *shortening*
     # rather than a deletion of the whole string, which is the shape the real edit would take.
     ("renderer-direct/explanation-drops-the-token", RENDERER_DIRECT_SECTION,
-     '    "That address carries your Subsonic auth token. It does not expire, it is as good as your " +\n    "password, and speakers write the addresses they are given into their own logs.\\n\\n" +\n',
+     '    "That address carries an access token made from your password. It does not expire, it is as " +\n    "good as the password, and speakers write the addresses they are given into their own logs.\\n\\n" +\n',
      "",
      "the explanation says the speaker is handed the user's auth token", 3),
+    # The one line about it that is on the screen without a press.
+    ("renderer-direct/warning-drops-the-login", RENDERER_DIRECT_SECTION,
+     '"When this is on, the speaker is given your login, and others in your home network can see it."',
+     '"When this is on, the speaker plays straight from your server."',
+     "the warning beside the switch says whose login goes where", 1),
     # The settings slot's one piece of logic. A `Set` has no order, so returning it untouched
     # looks like a simplification and makes the screen's layout a function of Dagger's codegen
     # order -- stable within one compilation, and not across one.
     ("renderer-direct/section-order-ignored", SETTINGS_SECTION,
      "  sections.sortedWith(compareBy({ it.order }, { it::class.java.name }))",
      "  sections.toList()",
-     "sections come out in ascending order, whatever order the set is in", 2),
+     "sections come out in ascending order, whatever order the set is in", 3),
+    # Every section has this button and every library has the same two. Without the name, a screen
+    # reader hears the same words again and again.
+    ("settings/more-about-what", SECTION_COPY,
+     '"${moreAboutLabel(open)}: $about"', "moreAboutLabel(open)",
+     "a screen reader hears which section the button belongs to", 1),
+    ("setup/library-choice-unnamed", LIBRARY_USE,
+     '"$libraryName: $label"', "label",
+     "a button is named for its library, because every library has the same two", 1),
+    # A finished book. Each of these throws away a place in a book without a word.
+    ("book-page/listen-again-does-not-ask", BOOK_ACTIONS,
+     "    losesPlace = keepsPlace,", "    losesPlace = false,",
+     "a book marked finished half way can go back to its place, and listening again asks first", 1),
+    ("book-page/no-way-back-to-the-place", BOOK_ACTIONS,
+     "BookMenuItem.NotFinishedYet.takeIf { keepsPlace }", "BookMenuItem.NotFinishedYet.takeIf { false }",
+     "a book marked finished half way can go back to its place, and listening again asks first", 1),
+    ("book-page/place-in-an-earlier-file-forgotten", BOOK_FINISH,
+     "    return ordered.any { file -> progress[file.id].let { it != null && it.positionMs > 0L } }",
+     "    return false",
+     "a book marked finished by hand keeps the place it was marked at", 2),
+    # "Not finished yet" on a book heard to its end leads to its last second.
+    ("book-page/the-end-is-a-place", BOOK_FINISH,
+     "    if (positionMs > 0L) return !isAtEnd(positionMs, last)", "    if (positionMs > 0L) return true",
+     "a book heard to its end keeps no place, whatever its other files say", 1),
+    # The button is the countdown while a timer runs, and "14:32" on its own could be anything.
+    ("book-tools/countdown-of-nothing", BOOK_LABELS,
+     '"$SLEEP_TIMER_LABEL, ${formatClock(timer.remainingMs)} left"', "formatClock(timer.remainingMs)",
+     "the sleep timer's button is the countdown while it runs, and always says what it is", 1),
+    # With large text the pinned header alone fills the screen, and no chapter can be reached.
+    ("book-tools/pinned-header-at-any-text-size", PLAYER_LAYOUT,
+     "PINNED_HEADER_MIN_DP * fontScale.coerceAtLeast(1f)", "PINNED_HEADER_MIN_DP + 0f * fontScale",
+     "large text needs a taller screen, and small text does not need a shorter one", 1),
     # The queue's file and the small one with the place in it are written apart, so a place can
     # outlive the queue it is in. Taken for the next queue's, that one starts at song nine of three.
     ("queue-file/place-of-another-queue", SAVED_QUEUE,
@@ -4637,6 +4749,73 @@ PROBES = [
      "if (after == SongRating.Demoted && before != after) controls.drop(mediaId)",
      "if (after == SongRating.Demoted) controls.drop(mediaId)",
      "a thumbs down that could not be taken back leaves the queue alone", 1),
+
+    # Taking an edit of the queue back, after the queue has gone on without it.
+    ("queue-edit/undo-adds-what-is-there", QUEUE_ORDER,
+     "      left > 0\n", "      true\n",
+     "a second undo changes nothing", 2),
+    ("queue-edit/undo-into-another-queue", QUEUE_ORDER,
+     "if (ids.isEmpty() || at == null) null else PutBack(at, ids).also { queue.addAll(at, ids) }",
+     "if (ids.isEmpty()) null else PutBack(at ?: 0, ids).also { queue.addAll(at ?: 0, ids) }",
+     "a queue that was replaced is left alone", 1),
+    ("queue-edit/undo-beside-the-other-copy", QUEUE_ORDER,
+     "indices.filter { this[it] == id }.minBy { abs(it - index) }", "indexOf(id)",
+     "a song queued twice goes back beside the right copy", 1),
+    ("queue-edit/clear-takes-what-is-playing", QUEUE_ORDER,
+     "currentIndex + 1 until itemCount", "currentIndex until itemCount",
+     "clearing takes everything on both sides of what is playing", 3),
+    ("queue-edit/shuffle-that-changes-nothing", QUEUE_ORDER,
+     ".first { it != items }", ".first()",
+     "a shuffle keeps every item and changes the order", 1),
+    # The parts of a book, in any order.
+    ("queue-edit/a-book-is-shuffled", QUEUE_SNAPSHOT,
+     "next.size > 1 && next.none(QueueItem::isBook)", "next.size > 1",
+     "a book is never shuffled", 1),
+    ("queue-edit/time-left-from-the-top", QUEUE_SNAPSHOT,
+     "items.drop(currentIndex).map(QueueItem::durationMs)", "items.map(QueueItem::durationMs)",
+     "what is left is the rest of this track and all of the next ones", 2),
+    ("queue-edit/time-left-with-a-gap", QUEUE_SNAPSHOT,
+     "if (lengths.isEmpty() || lengths.any { it <= 0L }) return null",
+     "if (lengths.isEmpty()) return null",
+     "a queue with a track of unknown length does not say how long it is", 2),
+    ("queue-edit/time-left-of-a-queue-that-repeats", QUEUE_UI_STATE,
+     "if (repeats || queue.items.any(QueueItem::isBook)) return null",
+     "if (queue.items.any(QueueItem::isBook)) return null",
+     "a queue that starts again has no time left to tell", 1),
+    # Two rows down, "up" and "to the top" are one move and would be read out as two.
+    ("queue-edit/the-same-move-twice", QUEUE_UI_STATE,
+     ".filter { snapshot.canMove(from = index, to = it.to) }.distinctBy(RowMove::to)",
+     ".filter { snapshot.canMove(from = index, to = it.to) }",
+     "the ends of the queue offer only the moves there are", 1),
+    ("queue-edit/undo-not-offered", QUEUE_FEEDBACK,
+     "is QueueEdit.Cleared -> edit.undo", "is QueueEdit.Cleared -> null",
+     "what took something out can be undone, and what put something in cannot", 1),
+    # The rows of a drag are numbers, and in another queue they are the numbers of other songs.
+    ("queue-drag/in-another-queue", QUEUE_DRAG,
+     "if (drag == null || map(QueueRow::key) != drag.keys) {", "if (drag == null) {",
+     "another queue under the finger is shown as it is", 1),
+    ("queue-drag/places-swap-back-and-forth", QUEUE_DRAG,
+     "it.index < slot && top < it.middle", "it.index < slot && top < it.start + it.size",
+     "a short row carried past a tall one does not go back and forth", 2),
+    ("queue-drag/first-row-sets-the-list-off", QUEUE_DRAG,
+     "moved < 0f && pastStart > 0f ->", "pastStart > 0f ->",
+     "a row picked up at an edge does not set the list off by itself", 1),
+    ("player/skip-back-stops-at-the-part", PLAYER_VM,
+     "return if (from >= by || before <= 0L) {", "return if (from >= by || before <= Long.MAX_VALUE) {",
+     "a skip back near the start of a part ends in the part before it", 1),
+    # The timer looks four times a second. At the very end it finds the song at its beginning again
+    # when it repeats, or the next one, and the music goes on all night.
+    ("sleep-song/stops-at-the-very-end", SLEEP_TIMER,
+     "StopMark(mediaId, playback.durationMs - BEFORE_THE_END_MS)",
+     "StopMark(mediaId, playback.durationMs)",
+     "the end of the song is just before it ends", 3),
+    ("sleep-song/a-skip-loses-the-end", SLEEP_TIMER,
+     "listOf(here) + others)", "listOf(here))",
+     "the ends of the other songs go along, as far as they are known", 2),
+    ("sleep-song/end-of-an-unknown-length", SLEEP_TIMER,
+     "playback.mediaId?.takeIf { playback.durationMs > 0L } ?: return null",
+     "playback.mediaId ?: return null",
+     "a song of unknown length has no end to stop at", 2),
 ]
 
 
@@ -4702,6 +4881,14 @@ LATER_PROBE_FILES = [
     LIBRARY_NOTICE,
     PLAYLISTS_CONTENT,
     PLAYLIST_VMS,
+    # Sorting, the artist's page, the album's numbers and editing playlists. In the same edit too.
+    PLAYLIST_EDIT_VM,
+    PLAYLIST_EDITING,
+    ALBUM_TRACKS,
+    ARTIST_STATE,
+    ARTIST_VM,
+    DURATIONS,
+    ALBUM_SORT,
     # Plan 4 Task 2. Added AFTER the probes were, which is the wrong order and cost a real stray:
     # the first `audiobook/` probe mutated Chapter.kt, `revert()` named no file that matched, and
     # the second probe aborted the whole run with "PROBE TEXT NOT FOUND ... 0 matches" against a
@@ -4858,6 +5045,12 @@ LATER_PROBE_FILES = [
     CAST_SETTINGS,
     RENDERER_DIRECT_SECTION,
     SETTINGS_SECTION,
+    SECTION_COPY,
+    LIBRARY_USE,
+    BOOK_FINISH,
+    BOOK_ACTIONS,
+    BOOK_LABELS,
+    PLAYER_LAYOUT,
 ]
 
 
@@ -4872,7 +5065,10 @@ def revert():
          "core/cast"],
         check=True,
     )
-    subprocess.run(["git", "checkout", "--", *LATER_PROBE_FILES], check=True)
+    # And every file the table names, asked of the table itself: the list above had missed four of
+    # them (`COVER_FILES`, `MINI_PLAYER`, `QUEUE_STORE`, `SAVED_QUEUE`), which stayed mutated.
+    named = {path for _, path, *_ in PROBES}
+    subprocess.run(["git", "checkout", "--", *sorted(named.union(LATER_PROBE_FILES))], check=True)
 
 
 # Exactly the modules `run_suite()` below invokes, paired with the result directory each one's
@@ -4964,6 +5160,8 @@ JVM_TEST_RESULT_DIRS = {
     # test-side probes are.
     "feature/settings": "testDebugUnitTest",
     "feature/castpicker": "testDebugUnitTest",
+    # What the book page offers and what the player's tools are called.
+    "feature/book": "testDebugUnitTest",
 }
 
 
@@ -5024,7 +5222,7 @@ def run_suite():
                     ":integrations:core:test", ":integrations:lidarr:test",
                     ":integrations:bindery:test", ":integrations:requests:test",
                     ":feature:player:test", ":feature:settings:test",
-                    ":feature:castpicker:test"],
+                    ":feature:castpicker:test", ":feature:book:test"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # A missing result must be loud, not silently globbed as zero failures: if some other cause
     # (a genuine compile failure a dependent task cannot route around, even with --continue)

@@ -352,6 +352,8 @@ class MirrorMapperTest {
       coverArtId = "cover-second",
       songCount = 21,
       durationSeconds = 543,
+      year = 1997,
+      addedAtEpochMs = 1_797_902_809_847L,
     )
 
     assertThat(MirrorMapper.album(MirrorMapper.albumEntity(second))).isEqualTo(second)

@@ -7,18 +7,18 @@ class PlayerLayoutTest {
 
   @Test
   fun `the header stays put on a tall screen and scrolls away on a short one`() {
-    assertThat(pinsHeader(heightDp = 840f, fontScale = 1f)).isTrue
-    assertThat(pinsHeader(heightDp = 720f, fontScale = 1f)).isTrue
-    assertThat(pinsHeader(heightDp = 719f, fontScale = 1f)).isFalse
+    assertThat(pinsHeader(heightDp = 760f, fontScale = 1f)).isTrue
+    assertThat(pinsHeader(heightDp = 620f, fontScale = 1f)).isTrue
+    assertThat(pinsHeader(heightDp = 619f, fontScale = 1f)).isFalse
     // A phone held sideways.
     assertThat(pinsHeader(heightDp = 360f, fontScale = 1f)).isFalse
   }
 
   @Test
   fun `large text needs a taller screen, and small text does not need a shorter one`() {
-    assertThat(pinsHeader(heightDp = 840f, fontScale = 1.5f)).isFalse
-    assertThat(pinsHeader(heightDp = 1_100f, fontScale = 1.5f)).isTrue
-    assertThat(pinsHeader(heightDp = 700f, fontScale = 0.85f)).isFalse
+    assertThat(pinsHeader(heightDp = 760f, fontScale = 1.5f)).isFalse
+    assertThat(pinsHeader(heightDp = 960f, fontScale = 1.5f)).isTrue
+    assertThat(pinsHeader(heightDp = 600f, fontScale = 0.85f)).isFalse
   }
 
   @Test

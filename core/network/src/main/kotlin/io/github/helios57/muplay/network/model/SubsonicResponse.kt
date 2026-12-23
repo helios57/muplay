@@ -117,6 +117,9 @@ data class AlbumBody(
   val coverArt: String? = null,
   val songCount: Int = 0,
   val duration: Int = 0,
+  val year: Int? = null,
+  /** When the server first saw it. An ISO 8601 date-time by the schema, so it is read as text. */
+  val created: String? = null,
   val song: List<ChildBody> = emptyList(),
 )
 
@@ -253,5 +256,7 @@ data class PlaylistBody(
   val coverArt: String? = null,
   /** The server's "last edited" stamp — see [io.github.helios57.muplay.model.Playlist.changed]. */
   val changed: String? = null,
+  /** OpenSubsonic's own spelling. Absent, from an older server, is not "yes". */
+  val readonly: Boolean = false,
   val entry: List<ChildBody> = emptyList(),
 )

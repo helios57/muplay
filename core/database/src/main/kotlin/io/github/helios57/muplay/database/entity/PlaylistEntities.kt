@@ -29,6 +29,7 @@ data class PlaylistEntity(
    * means they are out of date; null, from a server that sends no stamp, means they always are.
    */
   val songsStamp: String? = null,
+  val readOnly: Boolean = false,
 )
 
 /**

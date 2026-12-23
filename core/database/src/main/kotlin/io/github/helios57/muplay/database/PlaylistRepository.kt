@@ -60,6 +60,9 @@ class PlaylistRepository @Inject constructor(
   /** One [refresh] of the list at a time: two would read every changed playlist twice. */
   private val refreshing = Mutex()
 
+  /** One edit at a time: each reads the playlist before it changes it. */
+  private val editing = Mutex()
+
   /** Guards [account], and with it every write. */
   private val writing = Mutex()
 
@@ -113,6 +116,84 @@ class PlaylistRepository @Inject constructor(
     read(asked, sourceProvider.current(), playlistId) { it.changed }
   }
 
+  /** Makes a playlist of [songIds] on the server, in that order. */
+  suspend fun create(name: String, songIds: List<String>): Playlist = editing.withLock {
+    val asked = currentAccount()
+    val source = sourceProvider.current()
+    val first = songIds.take(SONGS_PER_REQUEST)
+    val created = source.createPlaylist(name, first)
+    append(source, created.id, songIds.drop(SONGS_PER_REQUEST))
+    readAfterEdit(asked, source, created.id)
+    created
+  }
+
+  /**
+   * Adds the ones of [songIds] the playlist does not have, and returns how many that were.
+   *
+   * It is read first because the server does not look: a song that is in it already would be in it
+   * twice.
+   */
+  suspend fun add(playlistId: String, songIds: List<String>): Int = editing.withLock {
+    val asked = currentAccount()
+    val source = sourceProvider.current()
+    val there = source.getPlaylist(playlistId, UNSTAMPED).songs.mapTo(HashSet()) { it.id }
+    val missing = songIds.filter(there::add)
+    append(source, playlistId, missing)
+    readAfterEdit(asked, source, playlistId)
+    missing.size
+  }
+
+  /**
+   * Takes one song out: the one at [position], if that is still [songId].
+   *
+   * Subsonic removes by position, and the position is the one on this phone's screen. Another client
+   * may have moved the songs since, so it is checked against the playlist as it is now, and the song
+   * is looked for when it is somewhere else. Gone altogether is what was asked for.
+   */
+  suspend fun removeSong(playlistId: String, position: Int, songId: String) = editing.withLock {
+    val asked = currentAccount()
+    val source = sourceProvider.current()
+    val songs = source.getPlaylist(playlistId, UNSTAMPED).songs
+    val now = if (songs.getOrNull(position)?.id == songId) position else songs.indexOfFirst { it.id == songId }
+    if (now >= 0) source.updatePlaylist(playlistId, emptyList(), listOf(now))
+    readAfterEdit(asked, source, playlistId)
+  }
+
+  suspend fun rename(playlistId: String, name: String) = editing.withLock {
+    val asked = currentAccount()
+    val source = sourceProvider.current()
+    source.renamePlaylist(playlistId, name)
+    readAfterEdit(asked, source, playlistId)
+  }
+
+  /** Deletes the playlist on the server, and forgets it here. One that is gone already is fine. */
+  suspend fun delete(playlistId: String) = editing.withLock {
+    val asked = currentAccount()
+    try {
+      sourceProvider.current().deletePlaylist(playlistId)
+    } catch (e: SubsonicErrorException) {
+      if (e.code != NOT_FOUND) throw e
+    }
+    store(asked) { dao.remove(playlistId) }
+  }
+
+  /** In parts: the ids travel in the address of the request, and a proxy may limit its length. */
+  private suspend fun append(source: SubsonicSource, playlistId: String, songIds: List<String>) =
+    songIds.chunked(SONGS_PER_REQUEST).forEach { source.updatePlaylist(playlistId, it, emptyList()) }
+
+  /**
+   * Shows an edit on this phone. Quietly: it is saved on the server by now, so not being able to
+   * read it back is no failure of the edit, and the next [refresh] sees the changed stamp.
+   */
+  private suspend fun readAfterEdit(asked: Int, source: SubsonicSource, playlistId: String) {
+    try {
+      read(asked, source, playlistId) { it.changed }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+    }
+  }
+
   /** Forgets every stored playlist: they are the account's, not the phone's. See [AccountReset]. */
   suspend fun clear() = writing.withLock {
     account++
@@ -160,6 +241,9 @@ class PlaylistRepository @Inject constructor(
   private companion object {
     /** Enough to hide the round trips, few enough that a small server does not notice. */
     const val PARALLEL_READS = 4
+
+    /** Navidrome's ids are 22 characters, so this is an address of about 3500. */
+    const val SONGS_PER_REQUEST = 100
 
     /** Subsonic's "the requested data was not found". */
     const val NOT_FOUND = 70

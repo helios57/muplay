@@ -1,6 +1,7 @@
 package io.github.helios57.muplay.database
 
 import io.github.helios57.muplay.database.entity.MediaProgressEntity
+import io.github.helios57.muplay.database.entity.SongEntity
 
 /**
  * The one definition of "this book is finished", shared by the shelf ([BookSummaries]) and by the
@@ -33,4 +34,25 @@ object BookFinish {
       row != null && row.lastPlayedAtEpochMs > last.lastPlayedAtEpochMs
     }
   }
+
+  /**
+   * Whether a finished book still has a place in it: it was marked finished by hand, part-way
+   * through, and the mark can be taken back.
+   *
+   * [ordered] are the book's files in play order. A last file that stands at its end was heard to
+   * the end. One at zero was never opened, so the place, if there is one, is in another file.
+   */
+  fun keepsPlace(ordered: List<SongEntity>, progress: Map<String, MediaProgressEntity>): Boolean {
+    if (!isFinished(ordered.map { it.id }, progress)) return false
+    val last = ordered.last()
+    val positionMs = progress.getValue(last.id).positionMs
+    if (positionMs > 0L) return !isAtEnd(positionMs, last)
+    return ordered.any { file -> progress[file.id].let { it != null && it.positionMs > 0L } }
+  }
+
+  /** Whether [positionMs] is as good as the end of [file]. */
+  fun isAtEnd(positionMs: Long, file: SongEntity): Boolean =
+    positionMs >= file.durationSeconds * 1_000L - END_TOLERANCE_MS
+
+  private const val END_TOLERANCE_MS = 1_000L
 }

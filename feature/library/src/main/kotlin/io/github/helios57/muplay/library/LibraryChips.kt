@@ -30,8 +30,8 @@ import io.github.helios57.muplay.model.LibraryRole
  *
  * **A chip is tinted by what its library holds, which is the tint the user chose in setup.**
  * `Color.kt` reserves `primary` for music and `tertiary` for audiobooks, and setup teaches that
- * pairing directly: its two chips are literally labelled "Tag as Music" (`primaryContainer`) and
- * "Tag as Audiobooks" (`tertiaryContainer`). This selector was a stock `FilterChip` with no
+ * pairing directly: its two chips are literally labelled "Music" (`primaryContainer`) and
+ * "Audiobooks" (`tertiaryContainer`). This selector was a stock `FilterChip` with no
  * colours at all, so the first thing a user saw after being taught the pairing was the same
  * library in neither colour -- while the `Books` card a few rows below it *is* `tertiaryContainer`.
  * The continuity was closed for the door out of the music half and left open for the selector.

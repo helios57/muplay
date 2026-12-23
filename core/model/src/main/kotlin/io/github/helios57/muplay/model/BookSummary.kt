@@ -5,7 +5,7 @@ package io.github.helios57.muplay.model
  * through it the listener got.
  *
  * **Provenance, because this matters to whoever reads it next.** Plan 4 Task 4 owns this type and
- * declares it at exactly this path with exactly these ten constructor properties and these three
+ * declares it at exactly this path with exactly the first ten of these constructor properties and these three
  * *computed* ones. At the time Plan 5 Task 2 was implemented, Plan 4 had only a Task 1 brief
  * written and nothing of it had landed on `master` — `grep -rn BookSummary` over the whole
  * repository found nothing at all — and the browse tree cannot be written without it. It is
@@ -28,6 +28,10 @@ package io.github.helios57.muplay.model
  *
  * [lastPlayedAtEpochMs] is what orders the Continue shelf. `0` means "never", which is consistent
  * with [hasStarted] being false at position zero.
+ *
+ * [keepsPlace] is about a finished book only: it was marked finished by hand, and the place the
+ * listener had reached is still stored. [positionMs] is the end of the book then, so this is the
+ * only thing that says there is something to go back to -- or to lose.
  */
 data class BookSummary(
   val bookId: String,
@@ -40,6 +44,7 @@ data class BookSummary(
   val positionMs: Long,
   val isFinished: Boolean,
   val lastPlayedAtEpochMs: Long,
+  val keepsPlace: Boolean = false,
 ) {
 
   /**

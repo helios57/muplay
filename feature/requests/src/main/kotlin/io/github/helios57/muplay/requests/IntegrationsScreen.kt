@@ -3,6 +3,7 @@ package io.github.helios57.muplay.requests
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -24,11 +25,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.helios57.muplay.designsystem.component.ScreenHeader
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.integrations.IntegrationService
 
 /** The heading. A screen, not a dialog: setting up a server is a task, not a confirmation. */
 const val INTEGRATIONS_SCREEN_TITLE: String = "Integrations"
+
+/** What the two names below it are, for somebody who has heard of neither. */
+const val INTEGRATIONS_INTRO: String =
+  "Lidarr finds albums and Bindery finds audiobooks. You run them yourself, like your music server."
 
 /**
  * Setting up, and forgetting, the optional services.
@@ -39,6 +45,7 @@ const val INTEGRATIONS_SCREEN_TITLE: String = "Integrations"
  */
 @Composable
 fun IntegrationsScreen(
+  onBack: () -> Unit,
   modifier: Modifier = Modifier,
   viewModel: IntegrationsViewModel = hiltViewModel(),
 ) {
@@ -46,6 +53,7 @@ fun IntegrationsScreen(
 
   IntegrationsScreen(
     uiState = uiState,
+    onBack = onBack,
     onEdit = viewModel::edit,
     onCancel = viewModel::cancel,
     onUrlChange = viewModel::setUrl,
@@ -61,6 +69,7 @@ fun IntegrationsScreen(
 @Composable
 internal fun IntegrationsScreen(
   uiState: IntegrationsUiState,
+  onBack: () -> Unit,
   onEdit: (IntegrationService) -> Unit,
   onCancel: () -> Unit,
   onUrlChange: (String) -> Unit,
@@ -70,32 +79,42 @@ internal fun IntegrationsScreen(
   onForget: (IntegrationService) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  Column(
-    modifier = modifier
-      .fillMaxWidth()
-      .testTag("integrations:root")
-      .verticalScroll(rememberScrollState())
-      // `gutter` horizontally, like every other screen -- see `RequestsScreen` for the shift this
-      // fixed. This screen is pushed from the settings screen, which is where it shows worst.
-      .padding(horizontal = MuPlaySpacing.gutter, vertical = MuPlaySpacing.lg),
-    verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.lg),
-  ) {
-    Text(text = INTEGRATIONS_SCREEN_TITLE, style = MaterialTheme.typography.headlineSmall)
-
-    uiState.services.forEachIndexed { index, service ->
-      if (index > 0) HorizontalDivider()
-      ServiceBlock(
-        service = service,
-        configured = service in uiState.configured,
-        form = uiState.editing?.takeIf { it.service == service },
-        onEdit = { onEdit(service) },
-        onCancel = onCancel,
-        onUrlChange = onUrlChange,
-        onKeyChange = onKeyChange,
-        onTest = onTest,
-        onSave = onSave,
-        onForget = { onForget(service) },
+  Column(modifier = modifier.fillMaxSize()) {
+    ScreenHeader(title = INTEGRATIONS_SCREEN_TITLE, onBack = onBack)
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("integrations:root")
+        .verticalScroll(rememberScrollState())
+        .padding(
+          start = MuPlaySpacing.gutter,
+          end = MuPlaySpacing.gutter,
+          top = MuPlaySpacing.sm,
+          bottom = MuPlaySpacing.lg,
+        ),
+      verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.lg),
+    ) {
+      Text(
+        text = INTEGRATIONS_INTRO,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+
+      uiState.services.forEachIndexed { index, service ->
+        if (index > 0) HorizontalDivider()
+        ServiceBlock(
+          service = service,
+          configured = service in uiState.configured,
+          form = uiState.editing?.takeIf { it.service == service },
+          onEdit = { onEdit(service) },
+          onCancel = onCancel,
+          onUrlChange = onUrlChange,
+          onKeyChange = onKeyChange,
+          onTest = onTest,
+          onSave = onSave,
+          onForget = { onForget(service) },
+        )
+      }
     }
   }
 }

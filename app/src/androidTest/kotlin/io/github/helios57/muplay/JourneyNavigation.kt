@@ -51,17 +51,18 @@ import kotlinx.coroutines.runBlocking
  *     is process state, not screen state, so without this a journey opens on whichever library the
  *     journey before it last tapped. See the comment at that step for the measurement.
  *
- * The role chips are found by their own `"Tag as …"` labels, not by the bare library names:
- * `SetupScreen` deliberately labels them distinctly, so `onAllNodesWithText("Music")` matches
- * exactly one node — the library's *name* — and indices 1 and 2 into it do not exist.
+ * What a library is for is answered by the two buttons under its name, which are called
+ * `"<library>: Music"` and `"<library>: Audiobooks"`. The word on such a button is not a text of its
+ * own, so `onAllNodesWithText("Music")` matches one node on that screen: the library's *name*.
  */
 internal fun ComposeTestRule.reachLibraryScreen() {
   // Named, not bare. A missing `adb reverse tcp:4533 tcp:4533` is a *silent* connect timeout --
   // spike S1's finding -- so this is the wait that expires when the container is unreachable, and
   // an unnamed `ComposeTimeoutException` here is the least useful message this suite can produce.
   waitUntil("the app to decide between setup and the library", JOURNEY_TIMEOUT_MILLIS) {
-    listOf(SERVER_URL_LABEL, TAG_AS_MUSIC_LABEL, SHUFFLE_LABEL)
-      .any { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+    asksWhatLibrariesAreFor() ||
+      listOf(SERVER_URL_LABEL, SHUFFLE_LABEL)
+        .any { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
   }
   if (onAllNodesWithText(SERVER_URL_LABEL).fetchSemanticsNodes().isNotEmpty()) {
     onNodeWithText(SERVER_URL_LABEL).performTextInput(SERVER_URL)
@@ -75,9 +76,9 @@ internal fun ComposeTestRule.reachLibraryScreen() {
   }
   // On its own as well as after connecting: `MuPlaybackServiceTest` signs in without tagging
   // anything, and an app left like that opens on this question.
-  if (onAllNodesWithText(TAG_AS_MUSIC_LABEL).fetchSemanticsNodes().isNotEmpty()) {
-    onAllNodesWithText(TAG_AS_MUSIC_LABEL)[MUSIC_ROW_CHIP].performClick()
-    onAllNodesWithText(TAG_AS_AUDIOBOOKS_LABEL)[AUDIOBOOKS_ROW_CHIP].performClick()
+  if (asksWhatLibrariesAreFor()) {
+    onNodeWithContentDescription(MUSIC_IS_MUSIC).performClick()
+    onNodeWithContentDescription(AUDIOBOOKS_IS_AUDIOBOOKS).performClick()
     onNodeWithText(CONTINUE_LABEL).performClick()
   }
 
@@ -128,6 +129,9 @@ internal fun ComposeTestRule.reachLibraryScreen() {
   }
 }
 
+private fun ComposeTestRule.asksWhatLibrariesAreFor(): Boolean =
+  onAllNodesWithContentDescription(MUSIC_IS_MUSIC).fetchSemanticsNodes().isNotEmpty()
+
 /** The real singleton [SyncWatermarkDao] the app itself syncs through. */
 internal fun journeyWatermarkDao(): SyncWatermarkDao =
   EntryPointAccessors.fromApplication(
@@ -147,8 +151,8 @@ private const val USERNAME_LABEL = "Username"
 private const val PASSWORD_LABEL = "Password"
 private const val CONNECT_LABEL = "Connect"
 private const val CONTINUE_LABEL = "Continue"
-private const val TAG_AS_MUSIC_LABEL = "Tag as Music"
-private const val TAG_AS_AUDIOBOOKS_LABEL = "Tag as Audiobooks"
+private const val MUSIC_IS_MUSIC = "Music: Music"
+private const val AUDIOBOOKS_IS_AUDIOBOOKS = "Audiobooks: Audiobooks"
 
 /**
  * The library screen's own Shuffle button, which is how this helper knows it has arrived. Also
@@ -156,10 +160,6 @@ private const val TAG_AS_AUDIOBOOKS_LABEL = "Tag as Audiobooks"
  * copies for that.
  */
 private const val SHUFFLE_LABEL = "Shuffle this library"
-
-/** Row positions in the tagging list, not roles -- see `FirstRunJourneyTest`'s own note. */
-private const val MUSIC_ROW_CHIP = 0
-private const val AUDIOBOOKS_ROW_CHIP = 1
 
 /**
  * The music library's chip on the library screen, and the one album `ci/seed-fixtures.sh` puts in
@@ -224,26 +224,35 @@ internal fun ComposeTestRule.openBookNamed(title: String) {
 /**
  * Plays the open book from its first second, whatever state an earlier test left it in.
  *
- * The book screen offers different buttons by state: `Play` on a book never opened, `Resume` plus
- * `Start from the beginning` (which asks first) on one in progress, `Listen again` on a finished
- * one. Each of the three starts at zero here -- `Play` because there is no position to resume.
+ * The book screen's one button depends on the state: `Play` on a book never opened, which has no
+ * position to resume, and `Listen again` on a finished one. Next to `Resume` the way to the start is
+ * in the menu. What gives up a position asks first.
  */
 internal fun ComposeTestRule.startBookFromTheTop() {
   waitForIdle()
   when {
-    onAllNodesWithText(START_OVER_LABEL).fetchSemanticsNodes().isNotEmpty() -> {
+    onAllNodesWithText(RESUME_LABEL).fetchSemanticsNodes().isNotEmpty() -> {
+      onNodeWithContentDescription(BOOK_MENU_LABEL).performClick()
       onNodeWithText(START_OVER_LABEL).performClick()
       waitUntil("the start-over confirmation", JOURNEY_TIMEOUT_MILLIS) {
         onAllNodesWithText(START_OVER_CONFIRM).fetchSemanticsNodes().isNotEmpty()
       }
       onNodeWithText(START_OVER_CONFIRM).performClick()
     }
-    onAllNodesWithText(LISTEN_AGAIN_LABEL).fetchSemanticsNodes().isNotEmpty() ->
+    onAllNodesWithText(LISTEN_AGAIN_LABEL).fetchSemanticsNodes().isNotEmpty() -> {
       onNodeWithText(LISTEN_AGAIN_LABEL).performClick()
+      waitForIdle()
+      // Asked only of a book that was marked finished with a place still in it.
+      if (onAllNodesWithText(START_OVER_CONFIRM).fetchSemanticsNodes().isNotEmpty()) {
+        onNodeWithText(START_OVER_CONFIRM).performClick()
+      }
+    }
     else -> onAllNodesWithText(PLAY_BOOK_LABEL).notTheMiniPlayer()[0].performClick()
   }
 }
 
+private const val RESUME_LABEL = "Resume"
+private const val BOOK_MENU_LABEL = "More for this book"
 private const val START_OVER_LABEL = "Start from the beginning"
 private const val START_OVER_CONFIRM = "Start again"
 private const val LISTEN_AGAIN_LABEL = "Listen again"
@@ -326,9 +335,8 @@ internal fun ComposeTestRule.pausePlayback() {
 /**
  * Backs out to the library screen with real system back presses.
  *
- * A real `pressBack` and not a node labelled "Back": predictive back is on, and the app's back
- * affordance is the system gesture rather than a labelled button — looking for text would find
- * nothing and the failure would read as "the screen did not render".
+ * A real `pressBack` and not the arrow in a screen's header: not every screen on the way has one,
+ * and the player's is called something else.
  *
  * The Shuffle check happens **before** each press, never after: a back press on the library screen
  * finishes the activity, and every Espresso call after that dies with `NoActivityResumedException`

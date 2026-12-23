@@ -40,9 +40,9 @@ import retrofit2.http.GET
  * A rating is a **statement about the music**; a position is **a private detail of how far somebody
  * got**. Subsonic's rating is per authenticated user by construction, which is what makes "each
  * user has his promoted songs" true with no user model of this app's own -- and it is exactly the
- * opposite decision from the one taken for audiobook positions, on purpose. What the three writes
- * put on a server is a star on a track, a playlist name, and track ids; none of them carries a
- * time, and none of them is issued while a book is playing.
+ * opposite decision from the one taken for audiobook positions, on purpose. What the writes put on a
+ * server is a star on a track, a playlist name, and track ids; none of them carries a time. The
+ * fourth, `deletePlaylist`, came with playlists that can be made and changed in the app.
  *
  * That correction does not weaken this file. The gate was never "the count of writes is zero" -- it
  * is "the set is exactly this, and growing it is a decision somebody had to type out". Every
@@ -98,11 +98,12 @@ class LocalOnlyProgressTest {
       "coverArtUrl",
       "streamUrl",
       "capabilities",
-      // The three writes the thumbs need. See the class doc: a rating and a playlist of track ids,
-      // no time in any of them.
+      // The writes: a rating, and playlists of track ids. See the class doc: no time in any.
       "setRating",
       "createPlaylist",
       "updatePlaylist",
+      "renamePlaylist",
+      "deletePlaylist",
     )
   }
 
@@ -140,11 +141,13 @@ class LocalOnlyProgressTest {
       "setRating",
       "createPlaylist",
       "updatePlaylist",
+      "renamePlaylist",
+      "deletePlaylist",
     )
   }
 
   @Test
-  fun `every declared endpoint is one of these reads, or one of these three writes`() {
+  fun `every declared endpoint is one of these reads, or one of these four writes`() {
     // The wire, which is the layer that actually matters: a method on the port could be
     // implemented against any endpoint at all, and these are the only ones this app can reach.
     //
@@ -169,21 +172,23 @@ class LocalOnlyProgressTest {
     )
 
     // Every endpoint that changes something on somebody else's machine, and the whole list of them.
-    // Each is here because the thumbs feature asked for it, and each is bounded:
+    // Each is here because the thumbs or the playlist screens asked for it, and each is bounded:
     //
     //  - `setRating` sends a track id and a number from 0 to 5. Per authenticated user, so it is
     //    what makes "each user has his promoted songs" true without this app inventing users.
     //  - `createPlaylist` sends a name and track ids -- the `promoted-<username>` playlist, made
-    //    once, on the first thumb up.
-    //  - `updatePlaylist` sends a playlist id, track ids to add and *indexes* to remove, which is
-    //    the only removal Subsonic offers.
+    //    once, on the first thumb up, and any playlist the listener makes.
+    //  - `updatePlaylist` sends a playlist id and what changes: a new name, track ids to add, or
+    //    *indexes* to remove, which is the only removal Subsonic offers.
+    //  - `deletePlaylist` sends a playlist id, after a question that names the playlist.
     //
     // None carries a position, a timestamp or a now-playing state, and no audiobook path reaches
-    // any of them. A fourth entry in this list is a change to what MuPlay puts on a stranger's
+    // any of them. A fifth entry in this list is a change to what MuPlay puts on a stranger's
     // server, and `docs/PRIVACY.md`, `docs/PLAY-DATA-SAFETY.md` and `docs/REVIEWER-ACCESS.md` all
     // describe this list to people who will never read the code.
     val writes = listOf(
       "rest/createPlaylist",
+      "rest/deletePlaylist",
       "rest/setRating",
       "rest/updatePlaylist",
     )

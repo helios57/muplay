@@ -154,6 +154,22 @@ So when sizing a runner for the device tier, budget from the ratio and not from 
 showing 25 GB available with nothing obviously running is usually the emulator -- killing an idle
 one returned 53 GB in one step.
 
+### So start it in a unit with a memory limit, and restart it between long runs
+
+On 2026-12-22 it reached 74 GB here, the kernel killed it, and the whole tmux window with the agent
+session and its helpers went down too. In a unit of its own only the emulator dies:
+
+    systemd-run --user --collect --unit=muplay-emulator -p MemoryMax=16G -p MemorySwapMax=0 \
+      -E ANDROID_HOME=$ANDROID_HOME $ANDROID_HOME/emulator/emulator -avd muplay37 -memory 4096 \
+      -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+      -feature Minigbm -prop qemu.hardware.gralloc=minigbm
+    systemctl --user show muplay-emulator -p MemoryCurrent -p MemoryPeak   # now and then
+    systemctl --user stop muplay-emulator                                  # when done
+
+`-memory 4096` boots in under a minute and starts at 3.5 GB. This also takes it out of the harness's
+hands, which `setsid` below was for. Gradle can have the same: `systemd-run --user --scope -p
+MemoryMax=14G ./gradlew ..`, after a `./gradlew --stop`, so that the daemon starts inside.
+
 ## `check` does not compile androidTest, so master can carry a broken device tier
 
 `./gradlew check` builds and runs the JVM tier and lints. It does **not** compile
@@ -2481,3 +2497,34 @@ when the service never went away. `MuPlaybackServiceTest.stopTheService()` waits
 `getRunningServices` no longer lists it. The first thing it found was a queue that had been emptied
 and came back after a restart, because the write that forgets it is delayed by half a second and
 `onDestroy` did not make up for it.
+
+## A screen still takes taps while it fades out, and `NavDisplay` throws for an empty back stack
+
+Found by reading on 2026-12-22, and held by `BackStackTest`. A back arrow wired to
+`backStack.removeLastOrNull()` closes two screens for two quick taps, because the second one lands on
+the screen that is fading out. From a page directly above the start screen that leaves nothing on the
+stack, and `NavDisplay` requires one entry. The other direction is a row tapped twice, which opened
+the same album twice.
+
+Say **which** screen you mean: `backStack.leave(route)` closes it only while it is on top and never
+takes the last one, and `backStack.open(route)` does nothing when it is on top already.
+
+## A bottom sheet has already hidden itself when it asks to be dismissed
+
+Material's `ModalBottomSheet` animates out first and calls `onDismissRequest` afterwards. A view model
+that answers "not now, I am saving" leaves a sheet nobody can see over the screen, and it takes every
+tap meant for the screen under it. A dialog is the other way round: it stays until it is told to go,
+so refusing is fine there. `PlaylistEditViewModel.dismiss` makes the difference, and
+`PlaylistEditDialogsTest.aSheetSentAwayWhileItSavesIsGone` holds it.
+
+## Split over fresh emulators, a suite starts from states it never met before
+
+Measured 2026-12-22, running `:app` in five shards with a new emulator for each, which keeps qemu
+small. Two things turned up that one long run had hidden. `FirstRunJourneyTest` left the two
+libraries tagged the wrong way round, and every class after it in that shard failed. And "Pixel
+Launcher isn't responding" took the window focus on a freshly booted emulator, which reads as an
+Espresso failure. `ci/prepare-emulator.sh` turns those dialogs off now (`hide_error_dialogs`, and it
+stays set on the AVD), so an app of ours that hangs shows no dialog there either: look in `logcat`.
+
+A test that starts "the first of two" on another thread does not know which began first. Under load
+the second did, and rightly won. `launch(start = CoroutineStart.UNDISPATCHED)` is what a tap is.

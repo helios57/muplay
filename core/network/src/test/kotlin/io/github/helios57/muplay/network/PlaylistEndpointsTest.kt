@@ -85,6 +85,18 @@ class PlaylistEndpointsTest {
   }
 
   @Test
+  fun `a playlist is read-only when the server says so and not when it says nothing`() = runTest {
+    enqueue(
+      """{"subsonic-response":{"status":"ok","version":"1.16.1","playlists":{"playlist":[
+         {"id":"smart","name":"Smart","songCount":1,"duration":1,"readonly":true},
+         {"id":"mine","name":"Mine","songCount":1,"duration":1,"readonly":false},
+         {"id":"old-server","name":"Old","songCount":1,"duration":1}]}}}""",
+    )
+
+    assertThat(client.getPlaylists().filter { it.readOnly }.map { it.id }).containsExactly("smart")
+  }
+
+  @Test
   fun `getPlaylist sends the id and reads the entries in the server's order`() = runTest {
     enqueue(fixture("get-playlist.json"))
 

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -81,32 +82,32 @@ class ServerChangeJourneyTest {
   fun aLibraryTaggedWronglyInSetupIsCorrectedInSettings() {
     composeRule.reachLibraryScreen()
     openLibrariesInSettings()
-    chip(TAG_AS_AUDIOBOOKS).assertIsSelected()
+    choice(AUDIOBOOKS_IS_AUDIOBOOKS).assertIsSelected()
     try {
-      chip(TAG_AS_MUSIC).performClick()
-      composeRule.waitUntil(TIMEOUT_MILLIS) { runCatching { chip(TAG_AS_MUSIC).assertIsSelected() }.isSuccess }
+      choice(AUDIOBOOKS_IS_MUSIC).performClick()
+      composeRule.waitUntil(TIMEOUT_MILLIS) { runCatching { choice(AUDIOBOOKS_IS_MUSIC).assertIsSelected() }.isSuccess }
 
       // Stored, and not only drawn.
       composeRule.pressBackToLibraryScreen()
       openLibrariesInSettings()
-      chip(TAG_AS_MUSIC).assertIsSelected()
-      chip(TAG_AS_AUDIOBOOKS).assertIsNotSelected()
+      choice(AUDIOBOOKS_IS_MUSIC).assertIsSelected()
+      choice(AUDIOBOOKS_IS_AUDIOBOOKS).assertIsNotSelected()
     } finally {
       // Every other journey needs its audiobooks.
-      chip(TAG_AS_AUDIOBOOKS).performClick()
-      composeRule.waitUntil(TIMEOUT_MILLIS) { runCatching { chip(TAG_AS_AUDIOBOOKS).assertIsSelected() }.isSuccess }
+      choice(AUDIOBOOKS_IS_AUDIOBOOKS).performClick()
+      composeRule.waitUntil(TIMEOUT_MILLIS) { runCatching { choice(AUDIOBOOKS_IS_AUDIOBOOKS).assertIsSelected() }.isSuccess }
     }
   }
 
   private fun openLibrariesInSettings() {
     composeRule.onNodeWithContentDescription(SETTINGS_LABEL).performClick()
     composeRule.waitUntil(TIMEOUT_MILLIS) {
-      composeRule.onAllNodesWithText(TAG_AS_AUDIOBOOKS).fetchSemanticsNodes().size == LIBRARY_COUNT
+      composeRule.onAllNodesWithContentDescription(AUDIOBOOKS_IS_AUDIOBOOKS).fetchSemanticsNodes().isNotEmpty()
     }
   }
 
-  private fun chip(label: String) =
-    composeRule.onAllNodesWithText(label)[AUDIOBOOKS_LIBRARY].performScrollTo()
+  private fun choice(description: String) =
+    composeRule.onNodeWithContentDescription(description).performScrollTo()
 
   /**
    * A mis-tap must not destroy a credential. This is the only control in the app that asks twice,
@@ -289,12 +290,9 @@ class ServerChangeJourneyTest {
     const val SERVER_URL_LABEL = "Server URL"
     const val PASSWORD_LABEL = "Password"
 
-    const val TAG_AS_MUSIC = "Tag as Music"
-    const val TAG_AS_AUDIOBOOKS = "Tag as Audiobooks"
-
-    /** The container's two libraries, in the server's id order: music, then audiobooks. */
-    const val LIBRARY_COUNT = 2
-    const val AUDIOBOOKS_LIBRARY = 1
+    /** The two answers for the container's audiobook library. */
+    const val AUDIOBOOKS_IS_MUSIC = "Audiobooks: Music"
+    const val AUDIOBOOKS_IS_AUDIOBOOKS = "Audiobooks: Audiobooks"
 
     const val TIMEOUT_MILLIS = 20_000L
 

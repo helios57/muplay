@@ -3,21 +3,14 @@ package io.github.helios57.muplay.settings
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
@@ -25,6 +18,9 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 
 const val OFTEN_PLAYED_TITLE: String = "Often played songs"
+
+const val OFTEN_PLAYED_SUMMARY: String =
+  "Songs you keep coming back to stay on this phone and play without a connection."
 
 const val OFTEN_PLAYED_CLEAR_LABEL: String = "Clear often played songs"
 
@@ -81,27 +77,11 @@ internal fun OftenPlayedSummary(
     modifier = modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = MuPlaySpacing.minTouchTarget)
-        .toggleable(value = state.enabled, onValueChange = onEnabledChange, role = Role.Switch)
-        .padding(vertical = MuPlaySpacing.xs),
-      horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.lg),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(
-        text = OFTEN_PLAYED_TITLE,
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.weight(1f),
-      )
-      Switch(checked = state.enabled, onCheckedChange = null)
-    }
-
-    Text(
-      text = oftenPlayedExplanation(Formatter.formatShortFileSize(context, maxBytes)),
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    SwitchRow(
+      title = OFTEN_PLAYED_TITLE,
+      summary = OFTEN_PLAYED_SUMMARY,
+      checked = state.enabled,
+      onCheckedChange = onEnabledChange,
     )
     Text(
       text = oftenPlayedUsage(state.songs, Formatter.formatShortFileSize(context, state.bytes)),
@@ -109,12 +89,16 @@ internal fun OftenPlayedSummary(
     )
     // Offered with nothing kept, too: it also forgets how often everything was played.
     OutlinedButton(onClick = onClear) { Text(OFTEN_PLAYED_CLEAR_LABEL) }
+    MoreAbout(
+      about = OFTEN_PLAYED_TITLE,
+      text = oftenPlayedExplanation(Formatter.formatShortFileSize(context, maxBytes)),
+    )
   }
 }
 
 internal fun oftenPlayedExplanation(max: String): String =
-  "Music you keep coming back to stays on this phone, up to $max, and plays without a connection. " +
-    "Nothing is downloaded for this over a metered connection."
+  "They take up to $max. Nothing is downloaded for this over a metered connection.\n\n" +
+    "Clearing them also forgets how often everything was played, so MuPlay starts counting again."
 
 internal fun oftenPlayedUsage(songs: Int, size: String): String = when (songs) {
   0 -> OFTEN_PLAYED_NONE

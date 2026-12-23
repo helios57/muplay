@@ -4,9 +4,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.navigation3.runtime.NavKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.helios57.muplay.designsystem.component.BACK_LABEL
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -33,7 +37,7 @@ class SettingsScreenTest {
     // The state a build with casting removed is in, and it is a real one -- Plan 6's severability
     // contract says `git rm -r core/cast feature/castpicker` must leave a working app. A blank
     // column is indistinguishable from a screen that failed to load.
-    composeRule.setContent { SettingsScreen(sections = emptyList(), onNavigate = {}) }
+    composeRule.setContent { SettingsScreen(sections = emptyList(), onBack = {}, onNavigate = {}) }
 
     composeRule.onNodeWithText(SETTINGS_TITLE).assertIsDisplayed()
     composeRule.onNodeWithText(SETTINGS_EMPTY).assertIsDisplayed()
@@ -43,7 +47,7 @@ class SettingsScreenTest {
   fun aSectionTheScreenKnowsNothingAboutIsRendered() {
     // The whole contract of the slot, in one assertion: the screen has never heard of `Loud`, and
     // `Loud` appears on it.
-    composeRule.setContent { SettingsScreen(sections = listOf(Loud), onNavigate = {}) }
+    composeRule.setContent { SettingsScreen(sections = listOf(Loud), onBack = {}, onNavigate = {}) }
 
     composeRule.onNodeWithText("Loud section").assertIsDisplayed()
     // ...and the empty-state sentence is gone, which is the other half of the `if` above it.
@@ -57,13 +61,26 @@ class SettingsScreenTest {
     // screen iterating something else -- the unsorted set, say, or the list reversed by a
     // `LazyColumn` with `reverseLayout`. The list is handed over in the wrong order on purpose.
     composeRule.setContent {
-      SettingsScreen(sections = orderedSections(setOf(Late, Early)), onNavigate = {})
+      SettingsScreen(sections = orderedSections(setOf(Late, Early)), onBack = {}, onNavigate = {})
     }
 
     val earlyY = composeRule.onNodeWithText("Early section").fetchSemanticsNode().positionInRoot.y
     val lateY = composeRule.onNodeWithText("Late section").fetchSemanticsNode().positionInRoot.y
 
     assertThat(earlyY).isLessThan(lateY)
+  }
+
+  /** The header is above what scrolls, so the way back is there however far down the reader is. */
+  @Test
+  fun theWayBackStaysOnTheScreenWhenTheSectionsAreScrolled() {
+    var backs = 0
+    val many = List(60) { FakeSection(order = it, label = "Section $it") }
+    composeRule.setContent { SettingsScreen(sections = many, onBack = { backs++ }, onNavigate = {}) }
+
+    composeRule.onNodeWithText("Section 59").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithContentDescription(BACK_LABEL).assertIsDisplayed().performClick()
+
+    assertThat(backs).isEqualTo(1)
   }
 
   private class FakeSection(override val order: Int, private val label: String) : SettingsSection {

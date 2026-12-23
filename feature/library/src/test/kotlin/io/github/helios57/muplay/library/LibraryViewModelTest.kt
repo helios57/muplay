@@ -1,5 +1,6 @@
 package io.github.helios57.muplay.library
 
+import io.github.helios57.muplay.database.AlbumSort
 import io.github.helios57.muplay.database.ShuffleRepository
 import io.github.helios57.muplay.database.SyncFailure
 import io.github.helios57.muplay.database.SyncProgress
@@ -65,8 +66,17 @@ class LibraryViewModelTest {
       albumsByLibrary.getOrPut(libraryId) { MutableStateFlow(emptyList()) }.value = albums
     }
 
-    override fun albums(libraryId: Int): Flow<List<Album>> =
-      albumsByLibrary.getOrPut(libraryId) { MutableStateFlow(emptyList()) }
+    /** Each list as it was asked for, so that a test can tell a new order from the same list. */
+    val albumsCalls = mutableListOf<Pair<Int, AlbumSort>>()
+    override fun albums(libraryId: Int, sort: AlbumSort): Flow<List<Album>> {
+      albumsCalls += libraryId to sort
+      return albumsByLibrary.getOrPut(libraryId) { MutableStateFlow(emptyList()) }
+    }
+
+    override val sort = MutableStateFlow(AlbumSort.NAME)
+    override suspend fun setSort(sort: AlbumSort) {
+      this.sort.value = sort
+    }
 
     val searchCalls = mutableListOf<Triple<Int, String, Int>>()
     var searchResult = SearchResults(emptyList(), emptyList(), emptyList())
@@ -82,15 +92,6 @@ class LibraryViewModelTest {
       searchCalls += Triple(libraryId, query, limit)
       searchGate?.await()
       return searchAnswers[query]?.await() ?: searchResult
-    }
-
-    val artistCalls = mutableListOf<Pair<Int, String>>()
-    var artistAlbums: List<Album> = emptyList()
-    var artistGate: CompletableDeferred<Unit>? = null
-    override suspend fun albumsByArtist(libraryId: Int, artistId: String): List<Album> {
-      artistCalls += libraryId to artistId
-      artistGate?.await()
-      return artistAlbums
     }
 
     val shuffleCalls = mutableListOf<Pair<Int, Int>>()
@@ -357,23 +358,6 @@ class LibraryViewModelTest {
     }
 
   @Test
-  fun `a sync that ends does not close the artist that was opened from the results`() =
-    runTest(dispatcher) {
-      val source = FakeLibrarySource(listOf(music))
-      source.artistAlbums = listOf(album("a7", "Arrival", 1))
-      val vm = searched(source)
-      vm.openArtist(content(vm).found!!.artists[1])
-      advanceUntilIdle()
-
-      source.syncAnswer = { SyncState.Synced(mapOf(1 to MirrorReplacement(0, 1, 0, 1, 0, 1)), refused = emptyMap()) }
-      vm.refresh()
-      advanceUntilIdle()
-
-      assertThat(content(vm).found!!.artist!!.name).isEqualTo("Two Artist")
-      assertThat(content(vm).albums.map { it.name }).containsExactly("Arrival")
-    }
-
-  @Test
   fun `the library selector shows every library the mirror holds, exactly, in the mirror's order`() =
     runTest(dispatcher) {
       // N-2, at the layer above LibraryUiStateTest's own version of this: a mutation applied in
@@ -627,61 +611,36 @@ class LibraryViewModelTest {
     assertThat(source.enqueueCalls + source.playNextCalls).isEmpty()
   }
 
+  // ---- The order of the list --------------------------------------------------------------------
+
   @Test
-  fun `opening a found artist shows their albums, and closing it brings the results back`() =
+  fun `choosing an order asks for the list in that order, and the screen says which one it is`() =
     runTest(dispatcher) {
-      val source = FakeLibrarySource(listOf(music))
-      source.artistAlbums = listOf(album("a7", "Arrival", 1))
-      val vm = searched(source)
-
-      vm.openArtist(content(vm).found!!.artists[1])
+      val fake = FakeLibrarySource(listOf(music))
+      fake.setAlbums(1, listOf(album("a1", "Music Album", 1)))
+      val vm = warm(fake)
       advanceUntilIdle()
-      assertThat(source.artistCalls).containsExactly(1 to "ar2")
-      assertThat(content(vm).albums.map { it.name }).containsExactly("Arrival")
-      assertThat(content(vm).found!!.artist!!.name).isEqualTo("Two Artist")
+      assertThat(content(vm).sort).isEqualTo(AlbumSort.NAME)
 
-      vm.closeArtist()
+      vm.sortBy(AlbumSort.RECENTLY_ADDED)
       advanceUntilIdle()
-      assertThat(content(vm).albums.map { it.name }).containsExactly("Found Album")
-      assertThat(content(vm).found!!.songs).hasSize(3)
-      // One search for all of that: going back is not asking again.
-      assertThat(source.searchCalls).hasSize(1)
+
+      assertThat(content(vm).sort).isEqualTo(AlbumSort.RECENTLY_ADDED)
+      assertThat(fake.albumsCalls).containsExactly(1 to AlbumSort.NAME, 1 to AlbumSort.RECENTLY_ADDED)
     }
 
   @Test
-  fun `an artist whose albums arrive after a newer search does not replace its results`() =
+  fun `the order chosen last time is the one the list opens in, and it holds for every library`() =
     runTest(dispatcher) {
-      val source = FakeLibrarySource(listOf(music))
-      source.artistAlbums = listOf(album("a7", "Arrival", 1))
-      val gate = CompletableDeferred<Unit>()
-      source.artistGate = gate
-      val vm = searched(source)
-      vm.openArtist(content(vm).found!!.artists[1])
+      val fake = FakeLibrarySource(listOf(music, books))
+      fake.sort.value = AlbumSort.ARTIST
+      val vm = warm(fake)
       advanceUntilIdle()
 
-      vm.search("something else")
-      advanceUntilIdle()
-      gate.complete(Unit)
+      vm.selectLibrary(2)
       advanceUntilIdle()
 
-      assertThat(content(vm).found!!.artist).isNull()
-      assertThat(content(vm).albums.map { it.name }).containsExactly("Found Album")
-    }
-
-  @Test
-  fun `closing an artist after the search was cleared does not bring the search back`() =
-    runTest(dispatcher) {
-      val source = FakeLibrarySource(listOf(music))
-      val vm = searched(source)
-      val artist = content(vm).found!!.artists[0]
-      vm.search("")
-
-      vm.closeArtist()
-      vm.openArtist(artist)
-      advanceUntilIdle()
-
-      assertThat(content(vm).found).isNull()
-      assertThat(source.artistCalls).isEmpty()
+      assertThat(fake.albumsCalls).containsExactly(1 to AlbumSort.ARTIST, 2 to AlbumSort.ARTIST)
     }
 
   @Test

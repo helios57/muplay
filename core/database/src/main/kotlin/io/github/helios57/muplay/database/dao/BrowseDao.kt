@@ -8,6 +8,7 @@ import androidx.room.RawQuery
 import androidx.room.Transaction
 import androidx.sqlite.db.SupportSQLiteQuery
 import io.github.helios57.muplay.database.entity.AlbumEntity
+import io.github.helios57.muplay.database.entity.AlbumPlayedRow
 import io.github.helios57.muplay.database.entity.ArtistEntity
 import io.github.helios57.muplay.database.entity.SongEntity
 import kotlinx.coroutines.flow.Flow
@@ -42,6 +43,37 @@ abstract class BrowseDao {
 
   @Query("SELECT * FROM albums WHERE libraryId = :libraryId AND artistId = :artistId ORDER BY sortName")
   abstract fun observeAlbumsByArtist(libraryId: Int, artistId: String): Flow<List<AlbumEntity>>
+
+  /** The albums [artistId] has a song on without being the album's own artist: samplers, duets. */
+  @Query(
+    "SELECT * FROM albums WHERE libraryId = :libraryId AND artistId IS NOT :artistId AND id IN " +
+      "(SELECT albumId FROM songs WHERE libraryId = :libraryId AND artistId = :artistId) " +
+      "ORDER BY sortName",
+  )
+  abstract fun observeAlbumsFeaturing(libraryId: Int, artistId: String): Flow<List<AlbumEntity>>
+
+  /** Everything on the albums [artistId] made, and their songs on other people's. */
+  @Query(
+    "SELECT s.* FROM songs s LEFT JOIN albums a ON a.id = s.albumId " +
+      "WHERE s.libraryId = :libraryId AND (s.artistId = :artistId OR a.artistId = :artistId) " +
+      "ORDER BY a.sortName, s.albumId, COALESCE(s.discNumber, 0), COALESCE(s.trackNumber, 0), s.sortTitle",
+  )
+  abstract suspend fun songsByArtist(libraryId: Int, artistId: String): List<SongEntity>
+
+  /** The name an artist goes by: from their own albums, or else from one of their songs. */
+  @Query(
+    "SELECT name FROM artists WHERE libraryId = :libraryId AND id = :artistId UNION ALL " +
+      "SELECT artistName FROM songs WHERE libraryId = :libraryId AND artistId = :artistId " +
+      "AND artistName IS NOT NULL LIMIT 1",
+  )
+  abstract suspend fun artistName(libraryId: Int, artistId: String): String?
+
+  @Query(
+    "SELECT s.albumId AS albumId, MAX(p.lastPlayedAtEpochMs) AS lastPlayedAtEpochMs " +
+      "FROM song_plays p JOIN songs s ON s.id = p.songId " +
+      "WHERE s.libraryId = :libraryId AND s.albumId IS NOT NULL GROUP BY s.albumId",
+  )
+  abstract fun observeAlbumsPlayed(libraryId: Int): Flow<List<AlbumPlayedRow>>
 
   @Query(
     "SELECT * FROM songs WHERE albumId = :albumId " +

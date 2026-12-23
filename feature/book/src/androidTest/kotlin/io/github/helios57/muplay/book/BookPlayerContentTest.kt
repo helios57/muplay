@@ -1,6 +1,8 @@
 package io.github.helios57.muplay.book
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,6 +29,7 @@ import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -37,6 +40,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.helios57.muplay.designsystem.theme.MuPlayTheme
 import io.github.helios57.muplay.media.BookChapter
 import io.github.helios57.muplay.media.PlaybackFailure
 import io.github.helios57.muplay.media.SleepTimerController
@@ -89,6 +93,7 @@ class BookPlayerContentTest {
   private fun Player(state: BookPlayerUiState, heightDp: Int? = null, castDeviceName: String? = null) {
     BookPlayerContent(
       state = state,
+      onBack = { actions += "back" },
       onPlayPause = { actions += "playPause" },
       onPreviousChapter = { actions += "previous" },
       onNextChapter = { actions += "next" },
@@ -166,13 +171,11 @@ class BookPlayerContentTest {
   /**
    * Brings [text] into the composition before asserting on it.
    *
-   * The player is a `LazyColumn` under a 200dp cover, so most of its controls start below the fold
-   * on a phone and are not composed at all. That matters twice: an assertion about an uncomposed
-   * node fails with "no node found", and an `assertDoesNotExist` about one *passes* for a reason
-   * that has nothing to do with the code. Every absence assertion in this file is therefore made
-   * either on a state that renders one node in total, or after scrolling to the very item that
-   * would have contained the missing node -- and the sleep-timer presets live inside the same
-   * `item { }` as the button that opens them, so composing one composes the other.
+   * A row below the fold is not composed at all. That matters twice: an assertion about an
+   * uncomposed node fails with "no node found", and an `assertDoesNotExist` about one *passes* for
+   * a reason that has nothing to do with the code. Every absence assertion in this file is therefore
+   * made either on a state that renders one node in total, or after scrolling to the very item that
+   * would have contained the missing node.
    */
   private fun scrollTo(text: String) = reveal(hasText(text))
 
@@ -235,6 +238,12 @@ class BookPlayerContentTest {
   private fun countOfControl(description: String): Int =
     composeRule.onAllNodesWithContentDescription(description).fetchSemanticsNodes().size
 
+  /** Presses one of the tools above the chapters. They are named, because their text is short. */
+  private fun openTool(description: String) {
+    scrollToControl(description)
+    composeRule.onNodeWithContentDescription(description).performClick()
+  }
+
   // ---- nothing playing -------------------------------------------------------------------------
 
   /**
@@ -252,8 +261,21 @@ class BookPlayerContentTest {
     composeRule.onNodeWithContentDescription(PREVIOUS_CHAPTER_LABEL).assertDoesNotExist()
     composeRule.onNodeWithContentDescription(skipBackLabel(SKIP_BACK_S)).assertDoesNotExist()
     composeRule.onNodeWithContentDescription(skipForwardLabel(SKIP_FORWARD_S)).assertDoesNotExist()
-    composeRule.onNodeWithText(SLEEP_TIMER_LABEL).assertDoesNotExist()
+    composeRule.onNodeWithContentDescription(SLEEP_TIMER_LABEL).assertDoesNotExist()
     composeRule.onNodeWithContentDescription(BOOK_COVER_LABEL).assertDoesNotExist()
+  }
+
+  /** Also with nothing playing: it is the only way off the screen that can be seen. */
+  @Test
+  fun thePlayerCanBeClosedWhateverItShows() {
+    var state by mutableStateOf<BookPlayerUiState>(BookPlayerUiState.NothingPlaying)
+    composeRule.setContent { Player(state) }
+    composeRule.onNodeWithContentDescription(CLOSE_PLAYER_LABEL).performClick()
+
+    state = content()
+    composeRule.onNodeWithContentDescription(CLOSE_PLAYER_LABEL).performClick()
+
+    assertThat(actions).containsExactly("back", "back")
   }
 
   // ---- what is on screen -----------------------------------------------------------------------
@@ -469,9 +491,7 @@ class BookPlayerContentTest {
     show(content())
     assertThat(countOfControl(skipChoiceDescription(SKIP_BACK_HEADING, 60))).isZero()
 
-    scrollTo(SKIP_LENGTHS_LABEL)
-    composeRule.onNodeWithText(SKIP_LENGTHS_LABEL).performClick()
-    scrollToControl(skipChoiceDescription(SKIP_FORWARD_HEADING, 60))
+    openTool(SKIP_LENGTHS_LABEL)
     composeRule.onNodeWithContentDescription(skipChoiceDescription(SKIP_BACK_HEADING, SKIP_BACK_S))
       .assertIsSelected()
     composeRule.onNodeWithContentDescription(skipChoiceDescription(SKIP_FORWARD_HEADING, SKIP_BACK_S))
@@ -480,6 +500,9 @@ class BookPlayerContentTest {
       .performClick()
 
     assertThat(skipLengths).containsExactly(SkipLengths(backSeconds = SKIP_BACK_S, forwardSeconds = 60))
+    // It stays open for the other side, and has its own way out.
+    composeRule.onNodeWithText(DONE_LABEL).performClick()
+    assertThat(countOfControl(skipChoiceDescription(SKIP_BACK_HEADING, 60))).isZero()
   }
 
   // ---- bookmarks -------------------------------------------------------------------------------
@@ -488,8 +511,7 @@ class BookPlayerContentTest {
   fun addingABookmarkIsOneTapAndTheListIsOfferedOnlyWhenThereIsOne() {
     show(content())
 
-    scrollTo(ADD_BOOKMARK_LABEL)
-    composeRule.onNodeWithText(ADD_BOOKMARK_LABEL).performClick()
+    openTool(ADD_BOOKMARK_LABEL)
 
     assertThat(actions).containsExactly("addBookmark")
     assertThat(countOf(bookmarksButtonLabel(0))).isZero()
@@ -571,18 +593,16 @@ class BookPlayerContentTest {
     composeRule.onAllNodes(hasText(text) and hasAnyAncestor(hasScrollAction()))
       .fetchSemanticsNodes().isNotEmpty()
 
-  /**
-   * A phone held sideways. The header is about 530dp and used to be fixed at any height, which left
-   * the list no room at all: no speed, no sleep timer, no chapters.
-   */
+  /** A phone held sideways, where a fixed header left the list no room at all. */
   @Test
   fun onAShortScreenTheHeaderScrollsAndEveryControlIsReachable() {
     show(content(), heightDp = 380)
 
     assertThat(isInTheList(STARTED_TITLE)).isTrue
     composeRule.onNodeWithContentDescription(PAUSE_LABEL).assertIsDisplayed()
-    composeRule.onNode(hasScrollAction()).performScrollToNode(hasText(SLEEP_TIMER_LABEL))
-    composeRule.onNodeWithText(SLEEP_TIMER_LABEL).assertIsDisplayed()
+    composeRule.onNode(hasScrollAction())
+      .performScrollToNode(hasContentDescription(SLEEP_TIMER_LABEL))
+    composeRule.onNodeWithContentDescription(SLEEP_TIMER_LABEL).assertIsDisplayed()
     val last = chapterRowLabel(chapters()[2])
     composeRule.onNode(hasScrollAction()).performScrollToNode(hasText(last))
     composeRule.onNodeWithText(last).assertIsDisplayed()
@@ -594,6 +614,41 @@ class BookPlayerContentTest {
 
     assertThat(isInTheList(STARTED_TITLE)).isFalse
     composeRule.onNodeWithText(STARTED_TITLE).assertIsDisplayed()
+  }
+
+  /**
+   * An ordinary phone, 411x891dp, less the bars of the system. Everything that says where the
+   * listener is, every tool, and the first chapters -- with nothing scrolled.
+   */
+  @Test
+  fun onAnOrdinaryPhoneChaptersAreOnTheScreenWithoutScrolling() {
+    show(
+      content(chapters = manyChapters, chapterCount = 40, chapterNumber = 2, bookmarks = bookmarks()),
+      heightDp = ORDINARY_PHONE_DP,
+    )
+
+    composeRule.onNodeWithText(formatRemaining(BOOK_DURATION_MS - STARTED_POSITION_MS))
+      .assertIsDisplayed()
+    composeRule.onNodeWithContentDescription(PAUSE_LABEL).assertIsDisplayed()
+    for (tool in listOf(formatSpeed(1.5f), SLEEP_TIMER_LABEL, SKIP_LENGTHS_LABEL, ADD_BOOKMARK_LABEL)) {
+      composeRule.onNodeWithContentDescription(tool).assertIsDisplayed()
+    }
+    composeRule.onNodeWithText(chapterRowLabel(manyChapters[0])).assertIsDisplayed()
+    composeRule.onNodeWithText(chapterRowLabel(manyChapters[1])).assertIsDisplayed()
+  }
+
+  /** On two lines they cost a chapter, and "Speed 1.5x" in full was all it took. */
+  @Test
+  fun onAnOrdinaryPhoneTheToolsShareOneLine() {
+    composeRule.setContent {
+      // The app's own type, whose labels are wider than the default's.
+      MuPlayTheme { Box(Modifier.requiredWidth(ORDINARY_PHONE_WIDTH_DP.dp)) { Player(content()) } }
+    }
+
+    val tops = listOf(formatSpeed(1.5f), SLEEP_TIMER_LABEL, SKIP_LENGTHS_LABEL, ADD_BOOKMARK_LABEL)
+      .map { composeRule.onNodeWithContentDescription(it).fetchSemanticsNode().positionInRoot.y }
+
+    assertThat(tops.distinct()).hasSize(1)
   }
 
   private val manyChapters = List(40) { index ->
@@ -616,14 +671,24 @@ class BookPlayerContentTest {
     composeRule.onNodeWithText(current).assertIsSelected()
   }
 
-  /** Colour alone said which chapter is playing, and TalkBack does not read colour. */
+  /** Colour alone said which chapter is playing. Not everybody sees it, and TalkBack does not read it. */
   @Test
-  fun onlyTheChapterBeingHeardIsSelected() {
+  fun onlyTheChapterBeingHeardIsMarkedAndSelected() {
     show(content())
 
     scrollTo(chapterRowLabel(chapters()[2]))
     composeRule.onNodeWithText(chapterRowLabel(chapters()[1])).assertIsSelected()
     composeRule.onAllNodes(isSelected()).assertCountEquals(1)
+    composeRule.onAllNodesWithTag(CURRENT_CHAPTER_MARK, useUnmergedTree = true).assertCountEquals(1)
+  }
+
+  @Test
+  fun aChapterRowSaysHowLongTheChapterIs() {
+    show(content())
+
+    val last = chapterRowLabel(chapters()[2])
+    scrollTo(last)
+    composeRule.onNodeWithText(last).assertTextContains(formatClock(THIRD_CHAPTER_MS))
   }
 
   @Test
@@ -653,21 +718,33 @@ class BookPlayerContentTest {
     show(content(speed = 1f), castDeviceName = SPEAKER)
 
     composeRule.onNodeWithText(playingOnLabel(SPEAKER)).assertIsDisplayed()
-    composeRule.onAllNodesWithContentDescription(FASTER_LABEL).assertCountEquals(0)
-    composeRule.onAllNodesWithText(SKIP_SILENCE_LABEL).assertCountEquals(0)
-    composeRule.onNodeWithText(SLEEP_TIMER_LABEL).assertIsDisplayed()
+    composeRule.onAllNodesWithContentDescription(formatSpeed(1f)).assertCountEquals(0)
+    composeRule.onNodeWithContentDescription(SLEEP_TIMER_LABEL).assertIsDisplayed()
   }
 
   @Test
   fun fasterAndSlowerStepFromThePlayersOwnSpeedInOppositeDirections() {
     show(content(speed = 1.5f))
+    assertThat(countOfControl(FASTER_LABEL)).isZero()
 
-    scrollToControl(FASTER_LABEL)
-    composeRule.onNodeWithText(formatSpeed(1.5f)).assertIsDisplayed()
+    openTool(formatSpeed(1.5f))
     composeRule.onNodeWithContentDescription(FASTER_LABEL).performClick()
     composeRule.onNodeWithContentDescription(SLOWER_LABEL).performClick()
 
     assertThat(speeds).containsExactly(1.5f + BookSettings.SPEED_STEP, 1.5f - BookSettings.SPEED_STEP)
+  }
+
+  /** Beside the speed, because it is about the same thing. */
+  @Test
+  fun skipSilenceIsOnePressBehindTheSpeed() {
+    show(content(speed = 1.5f))
+
+    openTool(formatSpeed(1.5f))
+    composeRule.onNodeWithText(SKIP_SILENCE_LABEL).performClick()
+    composeRule.onNodeWithText(DONE_LABEL).performClick()
+
+    assertThat(actions).containsExactly("skipSilence=true")
+    assertThat(countOf(SKIP_SILENCE_LABEL)).isZero()
   }
 
   /** Tapping a chapter seeks to *that* chapter. The third of three is tapped, not the first. */
@@ -684,59 +761,31 @@ class BookPlayerContentTest {
 
   // ---- the sleep timer -------------------------------------------------------------------------
 
-  /**
-   * The presets are behind the button rather than always on screen. They live in the same
-   * `item { }` as the button, so scrolling the button into view composes them if they exist --
-   * which is what makes this absence a real one.
-   */
   @Test
   fun theSleepTimerPresetsAreHiddenUntilTheTimerButtonIsPressed() {
     show(content())
 
-    scrollTo(SLEEP_TIMER_LABEL)
+    scrollToControl(SLEEP_TIMER_LABEL)
     assertThat(countOf(presetLabel(SleepTimerController.PRESETS.first()))).isZero()
     assertThat(countOf(END_OF_CHAPTER_LABEL)).isZero()
 
-    composeRule.onNodeWithText(SLEEP_TIMER_LABEL).performClick()
+    openTool(SLEEP_TIMER_LABEL)
 
-    // **`assertIsDisplayed`, and it used to be `assertExists`.** The weaker form was here because
-    // `SleepTimerRow` put six presets and `End of chapter` into a plain, non-scrolling `Row` that
-    // is wider than any phone, so the last of them were clipped off the right edge and could not
-    // be tapped; this file recorded that as an open question rather than answering it. The row is
-    // a `FlowRow` now and wraps, so every option is on screen and this asserts it.
-    scrollTo(END_OF_CHAPTER_LABEL)
-    composeRule.onNodeWithText(presetLabel(SleepTimerController.PRESETS.first())).assertIsDisplayed()
     composeRule.onNodeWithText(END_OF_CHAPTER_LABEL).assertIsDisplayed()
-  }
-
-  /**
-   * Every preset the **controller** defines is offered, derived from
-   * [SleepTimerController.PRESETS] rather than from a list typed out here. A second list is a
-   * second answer that drifts, and this project has lost time to exactly that.
-   */
-  @Test
-  fun everyPresetTheControllerDefinesIsOffered() {
-    show(content())
-
-    scrollTo(SLEEP_TIMER_LABEL)
-    composeRule.onNodeWithText(SLEEP_TIMER_LABEL).performClick()
-
-    scrollTo(END_OF_CHAPTER_LABEL)
+    // The controller's list and not one typed out here. Displayed, not merely composed: whether
+    // somebody half asleep can reach the last one is the question this menu exists to answer well.
     SleepTimerController.PRESETS.forEach { preset ->
-      // Displayed, not merely composed: whether a half-asleep listener can actually reach the
-      // sixth preset is the whole question this control exists to answer well.
       composeRule.onNodeWithText(presetLabel(preset)).assertIsDisplayed()
     }
   }
 
-  /** Choosing a preset asks for *that* many milliseconds, and closes the row behind it. */
+  /** Choosing a preset asks for *that* many milliseconds, and closes the menu behind it. */
   @Test
-  fun choosingAPresetAsksForThatDurationAndClosesTheRow() {
+  fun choosingAPresetAsksForThatDurationAndClosesTheMenu() {
     show(content())
 
-    scrollTo(SLEEP_TIMER_LABEL)
-    composeRule.onNodeWithText(SLEEP_TIMER_LABEL).performClick()
-    // The second preset, not the first: a row that wired every button to `PRESETS.first()` passes
+    openTool(SLEEP_TIMER_LABEL)
+    // The second preset, not the first: a menu that wired every entry to `PRESETS.first()` passes
     // a one-preset version of this test.
     val chosen = SleepTimerController.PRESETS[1]
     composeRule.onNodeWithText(presetLabel(chosen)).performClick()
@@ -749,15 +798,7 @@ class BookPlayerContentTest {
   fun choosingEndOfChapterIsADifferentRequestFromAnyDuration() {
     show(content())
 
-    scrollTo(SLEEP_TIMER_LABEL)
-    composeRule.onNodeWithText(SLEEP_TIMER_LABEL).performClick()
-    // **A real `performClick`, which this could not do before.** It used to be
-    // `performSemanticsAction(OnClick)`, because `performClick` refuses a node that is not
-    // displayed and `End of chapter` was the seventh control in a non-scrolling `Row` wider than
-    // the screen -- so the test could prove the wiring and not the reachability, and said so. The
-    // `FlowRow` wraps, so the control is on screen and a finger can land on it. This is the
-    // assertion that fails against the old layout.
-    scrollTo(END_OF_CHAPTER_LABEL)
+    openTool(SLEEP_TIMER_LABEL)
     composeRule.onNodeWithText(END_OF_CHAPTER_LABEL).performClick()
 
     assertThat(actions).containsExactly("endOfChapter")
@@ -777,7 +818,8 @@ class BookPlayerContentTest {
 
     scrollToControl(CANCEL_TIMER_LABEL)
     composeRule.onNodeWithText(formatClock(remaining)).assertIsDisplayed()
-    assertThat(countOf(SLEEP_TIMER_LABEL)).isZero()
+    composeRule.onNodeWithContentDescription("Sleep timer, 2:05 left").assertIsDisplayed()
+    assertThat(countOfControl(SLEEP_TIMER_LABEL)).isZero()
 
     composeRule.onNodeWithContentDescription(CANCEL_TIMER_LABEL).performClick()
     assertThat(actions).containsExactly("cancelTimer")
@@ -797,7 +839,7 @@ class BookPlayerContentTest {
   fun cancellingAndExtendingAreNotOfferedWhileNoTimerIsRunning() {
     show(content(sleepTimer = SleepTimerState.Off))
 
-    scrollTo(SLEEP_TIMER_LABEL)
+    scrollToControl(SLEEP_TIMER_LABEL)
     assertThat(countOfControl(CANCEL_TIMER_LABEL)).isZero()
     assertThat(countOfControl(EXTEND_TIMER_DESCRIPTION)).isZero()
   }
@@ -870,20 +912,26 @@ class BookPlayerContentTest {
     composeRule.assertEveryTapTargetIsBigEnough()
   }
 
-  /** The two rows that wrap onto several lines, open at once, and the bookmarks under them. */
+  /** The tools at their most, on two lines, with a list open under them; and each dialog. */
   @Test
-  fun theOpenedRowsDoNotFightOverTheSamePixels() {
-    show(content(bookmarks = bookmarks(), offersBookmarkUndo = true))
-
-    scrollTo(bookmarksButtonLabel(2))
-    composeRule.onNodeWithText(bookmarksButtonLabel(2)).performClick()
-    scrollTo(SKIP_LENGTHS_LABEL)
-    composeRule.onNodeWithText(SKIP_LENGTHS_LABEL).performClick()
+  fun theToolsDoNotFightOverTheSamePixels() {
+    show(
+      content(
+        bookmarks = bookmarks(),
+        offersBookmarkUndo = true,
+        sleepTimer = SleepTimerState.Running(125_000L, untilEndOfChapter = false, isFading = false),
+      ),
+    )
+    openTool(bookmarksButtonLabel(2))
     composeRule.assertEveryTapTargetIsBigEnough()
 
-    scrollTo(SLEEP_TIMER_LABEL)
-    composeRule.onNodeWithText(SLEEP_TIMER_LABEL).performClick()
+    openTool(SKIP_LENGTHS_LABEL)
     composeRule.assertEveryTapTargetIsBigEnough()
+    composeRule.onNodeWithText(DONE_LABEL).performClick()
+
+    openTool(formatSpeed(1.5f))
+    composeRule.assertEveryTapTargetIsBigEnough()
+    composeRule.onNodeWithText(DONE_LABEL).performClick()
 
     scrollTo(NOTED_BOOKMARK)
     composeRule.assertEveryTapTargetIsBigEnough()
@@ -892,6 +940,10 @@ class BookPlayerContentTest {
   private companion object {
     const val CAST = "Cast"
     const val SPEAKER = "Kitchen"
+
+    /** 891dp less a status bar with a camera in it and three navigation buttons. */
+    const val ORDINARY_PHONE_DP = 791
+    const val ORDINARY_PHONE_WIDTH_DP = 411
 
     /** Two different lengths, neither of them the default. */
     const val SKIP_BACK_S = 10
@@ -903,7 +955,7 @@ class BookPlayerContentTest {
     /** Ninety seconds in: three quarters of the first chapter, and no other ratio on this screen. */
     const val POSITION_IN_CHAPTER_MS = 90_000L
 
-    /** What `SleepTimerRow` renders for a preset. Derived from the preset, never typed out. */
+    /** What the menu says for a preset. Derived from the preset, never typed out. */
     fun presetLabel(presetMs: Long): String = "${presetMs / 60_000} min"
   }
 }

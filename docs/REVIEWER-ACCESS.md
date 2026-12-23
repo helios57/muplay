@@ -237,11 +237,11 @@ Select **"All or some functionality is restricted"** and add one instruction set
 > 4. Tap **Connect**. The button reads "Connecting…" and then the screen shows
 >    "Connected to navidrome <version>".
 > 5. The screen then asks "What is each library for?" and lists two libraries,
->    "Review Music" and "Review Audiobooks". Tap **Tag as Music** on the first row and
->    **Tag as Audiobooks** on the second. (This exists because the server protocol cannot say what
+>    "Review Music" and "Review Audiobooks", each with the two buttons "Music" and "Audiobooks".
+>    Tap **Music** for the first library and **Audiobooks** for the second. (This exists because the server protocol cannot say what
 >    a library holds; the user decides once.)
 > 6. Tap **Continue**. The app opens the library browser, with a chip per library, a
->    "Search this library" box and "Shuffle this library" / "Refresh library" buttons.
+>    "Search this library" box, a "Shuffle this library" button and a refresh button beside it.
 > 7. Tap an album's **Open**, then a track, to start playback. Audio plays, a media notification
 >    appears, and playback continues with the screen off.
 > 8. Tap the "Review Audiobooks" chip to switch libraries; "Shuffle this library" draws only from
@@ -249,8 +249,9 @@ Select **"All or some functionality is restricted"** and add one instruction set
 >
 > The app talks to no server other than the one entered here. MuPlay never sends a listening
 > position or a now-playing report anywhere. The only things it writes to the server are the ones a
-> tap asks for: a thumb up or down saves a star rating, and a thumb up adds the track to a playlist
-> named after the signed-in user. The steps above do not tap either.
+> tap asks for: a thumb up or down saves a star rating, a thumb up adds the track to a playlist
+> named after the signed-in user, and a playlist can be made, changed or deleted. The steps above do
+> none of these.
 
 <!-- reviewer-taps:end -->
 
@@ -267,7 +268,7 @@ Same form, with:
 <!-- reviewer-taps:start -->
 
 and step 2 becomes `https://demo.navidrome.org`; step 5 lists a single library, `Music Library`, so
-tap **Tag as Music** on that one row and then **Continue**. Step 8 does not apply, because the demo
+tap **Music** for that one library and then **Continue**. Step 8 does not apply, because the demo
 server has only the one library.
 
 <!-- reviewer-taps:end -->

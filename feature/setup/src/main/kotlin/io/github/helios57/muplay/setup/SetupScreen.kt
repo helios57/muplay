@@ -2,7 +2,6 @@ package io.github.helios57.muplay.setup
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -11,8 +10,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -38,7 +35,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.model.LibraryRole
-import io.github.helios57.muplay.model.MusicLibrary
 
 /**
  * The first-run setup screen: a server URL, username and password, and a Connect button that
@@ -247,68 +243,3 @@ private fun verbatim(type: KeyboardType, action: ImeAction) = KeyboardOptions(
   keyboardType = type,
   imeAction = action,
 )
-
-/**
- * One library, and the single most under-used moment in this app.
- *
- * **The two chips are where the palette is taught.** `Color.kt` spends itself on one idea -- cold
- * teal is the music voice, warm amber is the audiobook voice, and the chassis is shared -- and
- * every screen that acts on it (`PlayerScreen`, `BookshelfScreen`, `BookPlayerScreen`) is one a
- * user reaches minutes later, by which time the two colours are decoration they have to work out.
- * Here they are the *answer to the question on screen*: selecting `Tag as Audiobooks` turns that
- * chip amber, and the shelf it produces is amber for the same reason. It costs two colour
- * arguments and it is the only place in the flow where the language can be shown rather than
- * relied on.
- *
- * **The labels and the node structure are contractual.** `FirstRunJourneyTest` finds these chips
- * with `onAllNodesWithText("Tag as Music")[n]`, where `n` is a *row* index -- so each library must
- * render exactly one chip per role, and the rows must stay in `uiState.libraries` order. A card
- * per library keeps both true while fixing what a `Row` could not: a `FlowRow` **wraps**, so a
- * library called "Hörbücher und Podcasts" pushes the second chip onto a second line instead of
- * off the right edge. `SleepTimerRow` in `:feature:book` records the same fix for the same reason.
- */
-@Composable
-internal fun LibraryTagCard(library: MusicLibrary, onRoleChosen: (Int, LibraryRole) -> Unit) {
-  Surface(
-    shape = MaterialTheme.shapes.medium,
-    color = MaterialTheme.colorScheme.surfaceContainerLow,
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Column(
-      modifier = Modifier.padding(MuPlaySpacing.lg),
-      verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-    ) {
-      Text(text = library.name, style = MaterialTheme.typography.titleMedium)
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-        verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        // Labelled "Tag as Music"/"Tag as Audiobooks", not the bare "Music"/"Audiobooks" a first
-        // draft used: every card also renders the library's own name, so a bare-word chip label is
-        // indistinguishable, to both a screen reader and a black-box UI test, from the name of a
-        // library that happens to be called "Music" or "Audiobooks". A distinct label is what lets
-        // `FirstRunJourneyTest` assert on the library *name* -- its actual documented contract on
-        // server state -- without accidentally matching a chip instead (see that test's own doc).
-        FilterChip(
-          selected = library.role == LibraryRole.MUSIC,
-          onClick = { onRoleChosen(library.id, LibraryRole.MUSIC) },
-          label = { Text("Tag as Music") },
-          colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-          ),
-        )
-        FilterChip(
-          selected = library.role == LibraryRole.AUDIOBOOKS,
-          onClick = { onRoleChosen(library.id, LibraryRole.AUDIOBOOKS) },
-          label = { Text("Tag as Audiobooks") },
-          colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer,
-          ),
-        )
-      }
-    }
-  }
-}

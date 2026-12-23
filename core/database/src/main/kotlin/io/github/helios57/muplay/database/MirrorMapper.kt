@@ -38,6 +38,8 @@ object MirrorMapper {
     songCount = album.songCount,
     durationSeconds = album.durationSeconds,
     sortName = sortKey(album.name),
+    year = album.year,
+    addedAtEpochMs = album.addedAtEpochMs,
   )
 
   fun album(entity: AlbumEntity): Album = Album(
@@ -49,6 +51,8 @@ object MirrorMapper {
     coverArtId = entity.coverArtId,
     songCount = entity.songCount,
     durationSeconds = entity.durationSeconds,
+    year = entity.year,
+    addedAtEpochMs = entity.addedAtEpochMs,
   )
 
   fun songEntity(song: Song): SongEntity = SongEntity(

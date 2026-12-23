@@ -50,12 +50,10 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -750,13 +748,14 @@ class MuPlaybackServiceTest {
     val launcher = PlaybackLauncher(queueRepository(), connection)
     val slow = List(SLOW_QUEUE) { songs[it % songs.size] }
 
-    val first = launch(Dispatchers.Default) { launcher.play(slow, 0) }
-    // Long enough for the first to have begun, and much less than it needs.
-    delay(5L)
+    // Undispatched, as a tap on the main thread is: it has begun before the second is asked for.
+    // Handed to another thread it sometimes began after it, on a busy emulator, and rightly won.
+    val first = launch(start = CoroutineStart.UNDISPATCHED) { launcher.play(slow, 0) }
     launcher.play(listOf(songs[1]), 0)
     first.join()
 
-    awaitState("the second queue") { onMain { controller.isPlaying } }
+    // Not `isPlaying`: the first takes about four seconds here, and the song that plays lasts five.
+    assertThat(onMain { controller.playWhenReady }).isTrue
     assertThat(onMain { controller.mediaItemCount }).isEqualTo(1)
     assertThat(onMain { controller.currentMediaItem?.mediaId }).isEqualTo(songs[1].id)
   }

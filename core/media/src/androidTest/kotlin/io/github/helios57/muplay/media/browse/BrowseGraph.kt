@@ -509,6 +509,12 @@ class RecordingArtSource : SubsonicSource {
     songIndexesToRemove: List<Int>,
   ) = error("updatePlaylist is not used by the browse suite")
 
+  override suspend fun renamePlaylist(playlistId: String, name: String) =
+    error("renamePlaylist is not used by the browse suite")
+
+  override suspend fun deletePlaylist(playlistId: String) =
+    error("deletePlaylist is not used by the browse suite")
+
   override suspend fun capabilities(): ServerCapabilities = error("not used by the browse suite")
   /** What the server has, for [BrowseGraph.playlistRepository]'s `refresh`. */
   val playlists: MutableList<PlaylistWithSongs> = mutableListOf()

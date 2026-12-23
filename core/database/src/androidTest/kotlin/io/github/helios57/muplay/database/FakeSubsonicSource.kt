@@ -210,6 +210,19 @@ class FakeSubsonicSource : SubsonicSource {
     playlists[playlistId] = existing.copy(songs = kept + songIdsToAdd.map(::stubSong))
   }
 
+  override suspend fun renamePlaylist(playlistId: String, name: String) {
+    record("renamePlaylist($playlistId, $name)")
+    val existing = playlists[playlistId] ?: error("no such playlist: $playlistId")
+    playlists[playlistId] = existing.copy(playlist = existing.playlist.copy(name = name))
+  }
+
+  /** The second delete of one playlist is answered with code 70, as Navidrome does. */
+  override suspend fun deletePlaylist(playlistId: String) {
+    record("deletePlaylist($playlistId)")
+    playlists.remove(playlistId)
+      ?: throw io.github.helios57.muplay.network.SubsonicErrorException(70, "data not found")
+  }
+
   private fun stubSong(id: String) = Song(
     id = id,
     libraryId = 1,

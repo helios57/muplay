@@ -42,9 +42,12 @@ class PlaybackStateTest {
         PlaybackState.NOTHING_PLAYING.artist,
         PlaybackState.NOTHING_PLAYING.albumTitle,
         PlaybackState.NOTHING_PLAYING.artworkUri,
+        PlaybackState.NOTHING_PLAYING.artistId,
+        PlaybackState.NOTHING_PLAYING.albumId,
+        PlaybackState.NOTHING_PLAYING.libraryId,
       ),
-      // `containsOnlyNulls` on the list rather than five separate `isNull()` calls, so a failure
-      // names which of the five is populated instead of stopping at the first.
+      // `containsOnlyNulls` on the list rather than one `isNull()` call each, so a failure names
+      // which of them is populated instead of stopping at the first.
     ).containsOnlyNulls()
   }
 
@@ -177,6 +180,15 @@ class PlaybackStateTest {
 
     assertThat(printed).contains("artworkUri=null")
     assertThat(printed).doesNotContain("<redacted>")
+  }
+
+  @Test
+  fun `a printed playback state names the ids its links go to`() {
+    val printed = PlaybackState.NOTHING_PLAYING
+      .copy(artistId = "ar-1", albumId = "al-1", libraryId = 3)
+      .toString()
+
+    assertThat(printed).contains("artistId=ar-1", "albumId=al-1", "libraryId=3")
   }
 
 

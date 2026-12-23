@@ -4,11 +4,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
@@ -16,6 +20,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -33,9 +38,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
+import io.github.helios57.muplay.model.SleepTimerRequest
+import io.github.helios57.muplay.model.SleepTimerState
 import io.github.helios57.muplay.model.SongRating
 import io.github.helios57.muplay.media.PlaybackFailure
 import io.github.helios57.muplay.media.Repeat
@@ -71,42 +80,53 @@ class PlayerScreenTest {
   /** Long enough for a `viewModelScope` round trip on a loaded emulator, short enough to fail. */
   private val WAIT_MILLIS = 5_000L
 
-  private fun show(uiState: PlayerUiState) {
-    composeRule.setContent {
-      PlayerScreen(
-        uiState = uiState,
-        onPlayPause = { actions += "playPause" },
-        onNext = { actions += "next" },
-        onPrevious = { actions += "previous" },
-        onScrubTo = { scrubbedTo += it },
-        onScrubFinished = { actions += "scrubFinished" },
-        onRetry = { actions += "retry" },
-        onThumb = { thumbs += it },
-        onRepeat = { actions += "repeat" },
-        onOpenQueue = { actions += "openQueue" },
-      )
+  /** The screen, with every control writing its own word into [actions]. */
+  @Composable
+  private fun Player(
+    uiState: PlayerUiState,
+    castDeviceName: String? = null,
+    castButton: @Composable () -> Unit = {},
+  ) {
+    PlayerScreen(
+      uiState = uiState,
+      onBack = { actions += "back" },
+      onPlayPause = { actions += "playPause" },
+      onNext = { actions += "next" },
+      onPrevious = { actions += "previous" },
+      onScrubTo = { scrubbedTo += it },
+      onScrubFinished = { actions += "scrubFinished" },
+      onRetry = { actions += "retry" },
+      onThumb = { thumbs += it },
+      onRepeat = { actions += "repeat" },
+      onSleepTimer = { actions += "sleepTimer(${it.label})" },
+      onOpenQueue = { actions += "openQueue" },
+      onOpenAlbum = { actions += "openAlbum($it)" },
+      onOpenArtist = { libraryId, artistId -> actions += "openArtist($libraryId, $artistId)" },
+      castDeviceName = castDeviceName,
+      castButton = castButton,
+    )
+  }
+
+  private fun show(uiState: PlayerUiState) = composeRule.setContent { Player(uiState) }
+
+  /** [show], plus the two parameters `:app` supplies when casting is in the build. */
+  private fun showWithCast(uiState: PlayerUiState, castDeviceName: String?) = composeRule.setContent {
+    Player(uiState, castDeviceName) {
+      TextButton(onClick = { actions += "cast" }) { Text(CAST_SLOT_LABEL) }
     }
   }
 
-  /** [show], plus the two parameters `:app` supplies when casting is in the build. */
-  private fun showWithCast(uiState: PlayerUiState, castDeviceName: String?) {
+  /** The player in a window of a given size, and with the text as large as somebody set it. */
+  private fun showIn(uiState: PlayerUiState, width: Dp, height: Dp, fontScale: Float = 1f) =
     composeRule.setContent {
-      PlayerScreen(
-        uiState = uiState,
-        onPlayPause = { actions += "playPause" },
-        onNext = { actions += "next" },
-        onPrevious = { actions += "previous" },
-        onScrubTo = { scrubbedTo += it },
-        onScrubFinished = { actions += "scrubFinished" },
-        onRetry = { actions += "retry" },
-        onThumb = { thumbs += it },
-        onRepeat = { actions += "repeat" },
-        onOpenQueue = { actions += "openQueue" },
-        castDeviceName = castDeviceName,
-        castButton = { TextButton(onClick = { actions += "cast" }) { Text(CAST_SLOT_LABEL) } },
-      )
+      val density = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+        Box(Modifier.requiredSize(width, height).testTag("window")) { Player(uiState) }
+      }
     }
-  }
+
+  private fun boundsOf(description: String): Rect =
+    composeRule.onNodeWithContentDescription(description).fetchSemanticsNode().boundsInRoot
 
   /**
    * The seek bar, found by the semantics a `Slider` carries rather than by a test tag: a tag in
@@ -371,9 +391,16 @@ class PlayerScreenTest {
   @Test
   fun theHiltBoundScreenFollowsItsViewModelAndItsControlsReachItAgain() {
     val controls = RecordingPlaybackControls()
-    val viewModel = PlayerViewModel(controls, InMemoryRatings())
+    val sleepTimer = RecordingSleepTimer()
+    val viewModel = PlayerViewModel(controls, InMemoryRatings(), sleepTimer)
     composeRule.setContent {
-      PlayerScreen(onOpenQueue = { actions += "openQueue" }, viewModel = viewModel)
+      PlayerScreen(
+        onBack = { actions += "back" },
+        onOpenQueue = { actions += "openQueue" },
+        onOpenAlbum = { actions += "openAlbum($it)" },
+        onOpenArtist = { libraryId, artistId -> actions += "openArtist($libraryId, $artistId)" },
+        viewModel = viewModel,
+      )
     }
 
     composeRule.onNodeWithText(NOTHING_PLAYING_LABEL).assertIsDisplayed()
@@ -393,6 +420,15 @@ class PlayerScreenTest {
     composeRule.onNodeWithContentDescription(NEXT_LABEL).performClick()
     composeRule.waitUntil(WAIT_MILLIS) { controls.calls.contains("next") }
     assertThat(controls.calls).doesNotContain("previous")
+
+    composeRule.onNodeWithContentDescription(SLEEP_TIMER_LABEL).performClick()
+    composeRule.onNodeWithText("15 minutes").performClick()
+    assertThat(sleepTimer.calls).containsExactly(SleepTimerRequest.Duration(900_000L))
+    composeRule.onNodeWithContentDescription(SLEEP_TIMER_LABEL)
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "15 min left"))
+
+    composeRule.onNodeWithContentDescription(CLOSE_PLAYER_LABEL).performClick()
+    assertThat(actions).containsExactly("back")
   }
 
   /**
@@ -523,28 +559,167 @@ class PlayerScreenTest {
   }
 
   /**
-   * **The artwork is at the top of the screen, and the slack is below it.**
-   *
-   * A weighted box that *centres* its child splits the leftover height into two dead bands, so the
-   * art floats and the title sits as far from the picture it belongs to as the picture sits from
-   * the status bar. Asserted as a distance rather than as an ordering: the two bands were roughly
-   * 310px and 320px on `muplay37`, so "above is less than below" was already true of the layout
-   * this replaces and would have been a test that could not fail.
+   * The cover, the name and the controls are one group: what room there is, is around it and not in
+   * it. The hole between the cover and the name was 250dp on a tall phone.
    */
   @Test
-  fun theArtworkIsAtTheTopOfTheScreenAndTheSlackIsBelowIt() {
+  fun onATallScreenTheRoomIsAroundThePlayerAndNotInIt() {
+    showIn(content(), width = 360.dp, height = 860.dp)
+
+    val density = composeRule.density
+    val window = composeRule.onNodeWithTag("window").fetchSemanticsNode().boundsInRoot
+    val artwork = boundsOf(ARTWORK_DESCRIPTION)
+    // As wide as it can be.
+    assertThat(artwork.width).isCloseTo(with(density) { 320.dp.toPx() }, within(SAME_ROW_TOLERANCE_PX))
+    assertThat(topOf(TRACK_TITLE) - artwork.bottom)
+      .isCloseTo(with(density) { MuPlaySpacing.xl.toPx() }, within(SAME_ROW_TOLERANCE_PX))
+
+    val above = artwork.top - boundsOf(CLOSE_PLAYER_LABEL).bottom
+    val below = window.bottom - boundsOf(THUMB_UP_LABEL).bottom
+    assertThat(above).isGreaterThan(with(density) { MuPlaySpacing.xl.toPx() })
+    assertThat(above).isCloseTo(below, within(with(density) { MuPlaySpacing.lg.toPx() }))
+  }
+
+  /** The cover gives way, and nothing has to be scrolled to. */
+  @Test
+  fun onAShortScreenTheArtworkShrinksAndEveryControlIsThere() {
+    showIn(content(PLAYING.copy(repeat = Repeat.OFF)), width = 360.dp, height = 560.dp)
+
+    val window = composeRule.onNodeWithTag("window").fetchSemanticsNode().boundsInRoot
+    val artwork = boundsOf(ARTWORK_DESCRIPTION)
+    assertThat(artwork.width).isEqualTo(artwork.height)
+    assertThat(artwork.width).isLessThan(with(composeRule.density) { 320.dp.toPx() })
+    for (label in listOf(PAUSE_LABEL, QUEUE_TITLE, repeatLabel(Repeat.OFF), THUMB_UP_LABEL, SLEEP_TIMER_LABEL)) {
+      composeRule.onNodeWithContentDescription(label).assertIsDisplayed()
+      assertThat(boundsOf(label).bottom).describedAs(label).isLessThanOrEqualTo(window.bottom)
+    }
+  }
+
+  /** On a small screen with the text at its largest there is too much of it, and it scrolls. */
+  @Test
+  fun withLargeTextOnASmallScreenEverythingCanBeReached() {
+    val state = content(
+      PLAYING.copy(
+        title = "A title that needs both of the lines it is given on a phone",
+        repeat = Repeat.OFF,
+        libraryId = 1,
+        artistId = "ar-1",
+        albumId = "al-1",
+      ),
+      sleepTimer = SleepTimerState.Running(2_700_000L, untilEndOfChapter = false, isFading = false),
+      ratingFailed = true,
+    )
+    showIn(state, width = 340.dp, height = 480.dp, fontScale = 1.6f)
+
+    assertThat(boundsOf(ARTWORK_DESCRIPTION).width).isGreaterThan(0f)
+    composeRule.onNodeWithText(TRACK_ARTIST).performScrollTo().performClick()
+    composeRule.onNodeWithText(TRACK_ALBUM).performScrollTo().performClick()
+    composeRule.onNodeWithContentDescription(PAUSE_LABEL).performScrollTo().performClick()
+    composeRule.onNodeWithContentDescription(repeatLabel(Repeat.OFF)).performScrollTo().performClick()
+    composeRule.onNodeWithText(RATING_FAILED_LABEL).performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithContentDescription(SLEEP_TIMER_LABEL).performScrollTo().performClick()
+    composeRule.onNodeWithText("Turn off").performClick()
+
+    assertThat(actions).containsExactly(
+      "openArtist(1, ar-1)", "openAlbum(al-1)", "playPause", "repeat", "sleepTimer(Turn off)",
+    )
+  }
+
+  // ---- The way out, and the names that lead somewhere ----
+
+  @Test
+  fun thePlayerCanBeClosedWhateverIsPlaying() {
+    var uiState: PlayerUiState by mutableStateOf(content())
+    composeRule.setContent { Player(uiState) }
+
+    composeRule.onNodeWithContentDescription(CLOSE_PLAYER_LABEL).performClick()
+    uiState = PlayerUiState.NothingPlaying
+    composeRule.onNodeWithContentDescription(CLOSE_PLAYER_LABEL).performClick()
+
+    assertThat(actions).containsExactly("back", "back")
+  }
+
+  @Test
+  fun theArtistAndTheAlbumEachOpenTheirOwn() {
+    show(content(PLAYING.copy(libraryId = 2, artistId = "ar-1", albumId = "al-1")))
+
+    composeRule.onNodeWithText(TRACK_ARTIST).performClick()
+    composeRule.onNodeWithText(TRACK_ALBUM).performClick()
+
+    assertThat(actions).containsExactly("openArtist(2, ar-1)", "openAlbum(al-1)")
+  }
+
+  /** Two lines of text a few pixels apart, and each is as big as a finger without the other's help. */
+  @Test
+  fun theArtistAndTheAlbumAreTwoTargetsAndNotOneOverTheOther() {
+    show(content(PLAYING.copy(libraryId = 2, artistId = "ar-1", albumId = "al-1")))
+
+    for (line in listOf(TRACK_ARTIST, TRACK_ALBUM)) {
+      composeRule.onNodeWithText(line)
+        .assertHeightIsAtLeast(MuPlaySpacing.minTouchTarget)
+        .assertWidthIsAtLeast(MuPlaySpacing.minTouchTarget)
+    }
+    val artist = composeRule.onNodeWithText(TRACK_ARTIST).fetchSemanticsNode().touchBoundsInRoot
+    val album = composeRule.onNodeWithText(TRACK_ALBUM).fetchSemanticsNode().touchBoundsInRoot
+    assertThat(artist.overlaps(album)).isFalse
+  }
+
+  /** A queue saved by an earlier version knows no ids: a name then, and not a button that is dead. */
+  @Test
+  fun aNameThatLeadsNowhereIsNotAButton() {
+    show(content(PLAYING.copy(libraryId = null, artistId = "ar-1", albumId = null)))
+
+    for (line in listOf(TRACK_ARTIST, TRACK_ALBUM)) {
+      composeRule.onNodeWithText(line).assertIsDisplayed().assertHasNoClickAction()
+    }
+  }
+
+  // ---- The sleep timer ----
+
+  @Test
+  fun theMoonOffersTheTimesAndTheEndOfTheSong() {
     show(content())
 
-    val artwork = composeRule.onNodeWithContentDescription(ARTWORK_DESCRIPTION)
-      .fetchSemanticsNode().boundsInRoot
-    val above = artwork.top - screen().top
-    val below = topOf(TRACK_TITLE) - artwork.bottom
+    composeRule.onNodeWithContentDescription(SLEEP_TIMER_LABEL)
+      .assertHeightIsAtLeast(MuPlaySpacing.minTouchTarget)
+      .assertWidthIsAtLeast(MuPlaySpacing.minTouchTarget)
+      .performClick()
+    composeRule.onNodeWithText("5 more minutes").assertDoesNotExist()
+    composeRule.onNodeWithText("End of this song").performClick()
 
-    // The gap above the art is the screen's own vertical padding and nothing else.
-    val padding = with(composeRule.density) { MuPlaySpacing.xl.toPx() }
-    assertThat(above).isCloseTo(padding, within(SAME_ROW_TOLERANCE_PX))
-    // ...and the metadata block gets the room, which is the point of moving it.
-    assertThat(below).isGreaterThan(above)
+    assertThat(actions).containsExactly("sleepTimer(End of this song)")
+    // The menu has gone again.
+    composeRule.onNodeWithText("30 minutes").assertDoesNotExist()
+  }
+
+  @Test
+  fun aRunningTimerShowsWhatIsLeftAndCanBeExtendedAndTurnedOff() {
+    show(
+      content(sleepTimer = SleepTimerState.Running(2_700_000L, untilEndOfChapter = false, isFading = false)),
+    )
+
+    composeRule.onNodeWithText("45 min", useUnmergedTree = true).assertIsDisplayed()
+    val moon = composeRule.onNodeWithContentDescription(SLEEP_TIMER_LABEL)
+    moon.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "45 min left"))
+    moon.performClick()
+    composeRule.onNodeWithText("5 more minutes").performClick()
+    moon.performClick()
+    composeRule.onNodeWithText("Turn off").performClick()
+
+    assertThat(actions).containsExactly("sleepTimer(5 more minutes)", "sleepTimer(Turn off)")
+  }
+
+  /** The three of the second row hang under the three of the first. */
+  @Test
+  fun theRepeatButtonIsOnTheLeftAndTheMoonOnTheRight() {
+    show(content(PLAYING.copy(repeat = Repeat.OFF)))
+
+    val axis = screen().center.x
+    val repeat = boundsOf(repeatLabel(Repeat.OFF))
+    val moon = boundsOf(SLEEP_TIMER_LABEL)
+    assertThat(repeat.right).isLessThan(boundsOf(THUMB_DOWN_LABEL).left)
+    assertThat(moon.left).isGreaterThan(boundsOf(THUMB_UP_LABEL).right)
+    assertThat(axis - repeat.center.x).isCloseTo(moon.center.x - axis, within(SAME_ROW_TOLERANCE_PX))
   }
 
   /**
@@ -627,9 +802,8 @@ class PlayerScreenTest {
 
   /**
    * The transport row stays reachable, because that is the thing the error's height could take.
-   * `Message` brings 32dp of padding above and below plus a button, and the screen absorbs it out
-   * of the artwork's `weight(1f)` -- but "absorbs it" is a claim about layout, so it is measured
-   * rather than asserted in a comment.
+   * `Message` brings 32dp of padding above and below plus a button, and the artwork makes room for
+   * it -- but that is a claim about layout, so it is measured rather than asserted in a comment.
    */
   @Test
   fun theTransportRowIsStillOnScreenUnderAnErrorMessage() {
@@ -712,26 +886,16 @@ class PlayerScreenTest {
   fun theRepeatButtonSaysWhichModeItIsInAndReportsATap() {
     var repeat by mutableStateOf(Repeat.OFF)
     composeRule.setContent {
-      PlayerScreen(
-        uiState = content(PLAYING.copy(repeat = repeat)),
-        onPlayPause = {},
-        onNext = {},
-        onPrevious = {},
-        onScrubTo = {},
-        onScrubFinished = {},
-        onRetry = {},
-        onThumb = {},
-        onRepeat = { repeat = repeat.next() },
-        onOpenQueue = {},
-      )
+      Player(content(PLAYING.copy(repeat = repeat)))
     }
 
     for (mode in listOf(Repeat.OFF, Repeat.ALL, Repeat.ONE, Repeat.OFF)) {
       composeRule.onNodeWithContentDescription(repeatLabel(mode))
         .assertHeightIsAtLeast(48.dp)
         .performClick()
+      repeat = repeat.next()
     }
-    assertThat(repeat).isEqualTo(Repeat.ALL)
+    assertThat(actions).hasSize(4).containsOnly("repeat")
   }
 
   @Test
@@ -747,23 +911,8 @@ class PlayerScreenTest {
 
   @Test
   fun aPhoneOnItsSideShowsTheArtworkAndReachesEveryControl() {
-    composeRule.setContent {
-      // A phone's 800x360, less the bars above and below.
-      Box(Modifier.requiredSize(width = 740.dp, height = 300.dp).testTag("window")) {
-        PlayerScreen(
-          uiState = content(PLAYING.copy(repeat = Repeat.OFF)),
-          onPlayPause = { actions += "playPause" },
-          onNext = {},
-          onPrevious = {},
-          onScrubTo = {},
-          onScrubFinished = {},
-          onRetry = {},
-          onThumb = {},
-          onRepeat = { actions += "repeat" },
-          onOpenQueue = {},
-        )
-      }
-    }
+    // A phone's 800x360, less the bars above and below.
+    showIn(content(PLAYING.copy(repeat = Repeat.OFF)), width = 740.dp, height = 300.dp)
 
     val window = composeRule.onNodeWithTag("window").fetchSemanticsNode().boundsInRoot
     val artwork = composeRule.onNodeWithContentDescription(ARTWORK_DESCRIPTION).fetchSemanticsNode()

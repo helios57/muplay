@@ -1,15 +1,12 @@
 package io.github.helios57.muplay.book
 
 import android.provider.Settings
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,16 +19,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,23 +45,21 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.helios57.muplay.designsystem.component.Message
+import io.github.helios57.muplay.designsystem.component.ScreenHeader
 import io.github.helios57.muplay.designsystem.theme.BookVoice
 import io.github.helios57.muplay.designsystem.theme.MuPlayIcons
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
 import io.github.helios57.muplay.designsystem.theme.MuPlayTimecode
 import io.github.helios57.muplay.media.BookChapter
-import io.github.helios57.muplay.media.SleepTimerController
 import io.github.helios57.muplay.model.Bookmark
 import io.github.helios57.muplay.model.SkipLengths
 import io.github.helios57.muplay.model.SleepTimerRequest
-import io.github.helios57.muplay.model.SleepTimerState
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
@@ -91,8 +83,7 @@ import kotlinx.coroutines.launch
  *    and the chapter's and the book's slider. Everything that answers "where am I". Fixed where
  *    the screen is tall enough for it, and the first item of the list where it is not -- see
  *    [pinsHeader];
- *  - a **scrolling middle**: speed, sleep timer, skip lengths, bookmarks and the chapter list.
- *    Everything that is a choice;
+ *  - a **scrolling middle**: [BookTools] and the chapter list. Everything that is a choice;
  *  - a **fixed transport**: the five controls, on their own surface at the bottom of the screen,
  *    where a thumb already is.
  *
@@ -116,12 +107,11 @@ import kotlinx.coroutines.launch
  * part of the drawing, and letting the digits describe themselves would make a screen reader say
  * "Back 30 seconds, 30".
  *
- * What is deliberately still text: the speed (`Speed 1.4x` -- no glyph carries a number), the sleep
- * timer's own button (while a timer runs the button **is** the countdown), the presets, the chapter
- * counter and the clocks.
+ * What is deliberately still text: the tools, the chapter counter and the clocks.
  */
 @Composable
 fun BookPlayerScreen(
+  onBack: () -> Unit,
   modifier: Modifier = Modifier,
   castDeviceName: String? = null,
   castButton: @Composable () -> Unit = {},
@@ -130,6 +120,7 @@ fun BookPlayerScreen(
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   BookPlayerContent(
     state = state,
+    onBack = onBack,
     onPlayPause = viewModel::playPause,
     onPreviousChapter = viewModel::previousChapter,
     onNextChapter = viewModel::nextChapter,
@@ -168,6 +159,7 @@ fun BookPlayerScreen(
 @Composable
 internal fun BookPlayerContent(
   state: BookPlayerUiState,
+  onBack: () -> Unit,
   onPlayPause: () -> Unit,
   onPreviousChapter: () -> Unit,
   onNextChapter: () -> Unit,
@@ -194,159 +186,133 @@ internal fun BookPlayerContent(
   castButton: @Composable () -> Unit = {},
 ) {
   BookVoice {
-    when (state) {
-      BookPlayerUiState.NothingPlaying -> Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-      ) {
-        Message(text = NOTHING_PLAYING_LABEL)
-      }
-
-      is BookPlayerUiState.Content -> BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        state.bookmarkDraftPlace?.let { place ->
-          BookmarkDialog(place = place, onSave = onSaveBookmark, onDismiss = onDiscardBookmark)
+    Column(modifier = modifier.fillMaxSize()) {
+      ScreenHeader(
+        // The book's title stands below, larger than a header would say it.
+        title = null,
+        onBack = onBack,
+        backIcon = MuPlayIcons.ChevronDown,
+        backLabel = CLOSE_PLAYER_LABEL,
+        actions = { if (state is BookPlayerUiState.Content) castButton() },
+      )
+      when (state) {
+        BookPlayerUiState.NothingPlaying -> Box(
+          modifier = Modifier.fillMaxSize(),
+          contentAlignment = Alignment.Center,
+        ) {
+          Message(text = NOTHING_PLAYING_LABEL)
         }
-        val listState = rememberLazyListState()
-        val scope = rememberCoroutineScope()
-        var showsBookmarks by rememberSaveable { mutableStateOf(false) }
-        val header = @Composable { modifier: Modifier ->
-          Column(modifier = modifier) {
-            NowReading(
-              state = state,
-              onSeekInChapter = onSeekInChapter,
-              coverArtUrl = coverArtUrl,
-              castButton = castButton,
-            )
-            BookScrubber(state = state, onSeekBook = onSeekBook)
+
+        is BookPlayerUiState.Content -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+          state.bookmarkDraftPlace?.let { place ->
+            BookmarkDialog(place = place, onSave = onSaveBookmark, onDismiss = onDiscardBookmark)
           }
-        }
-        val headerIsPinned = pinsHeader(maxHeight.value, LocalDensity.current.fontScale)
-
-        Column {
-          if (headerIsPinned) header(Modifier.padding(horizontal = MuPlaySpacing.gutter))
-
-          LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(
-              start = MuPlaySpacing.gutter,
-              end = MuPlaySpacing.gutter,
-              bottom = MuPlaySpacing.md,
-            ),
-          ) {
-            // **First in the list, above everything, and inside the scrolling region.**
-            //
-            // The transport row below is pinned outside this `LazyColumn`, so putting the message
-            // here costs it no height and cannot push it off a short screen -- the failure mode
-            // `LibraryScreen` was fixed for in this same batch. First rather than anywhere else
-            // because a listener whose book has stopped is looking at the top of the screen.
-            state.failure?.let { failure ->
-              item(key = "failure") {
-                // **No `onRetry`.** `Message`'s retry parameter is nullable precisely so a caller
-                // can say "there is nothing useful to add here", and this is that case: the
-                // transport row three inches below is permanently on screen and its play button
-                // already re-prepares the player. A second "Try again" would be two affordances
-                // for one action, and the one further from the thumb.
-                Message(text = failure.message())
-              }
+          val listState = rememberLazyListState()
+          val scope = rememberCoroutineScope()
+          var showsBookmarks by rememberSaveable { mutableStateOf(false) }
+          val header = @Composable { modifier: Modifier ->
+            Column(modifier = modifier) {
+              NowReading(state = state, onSeekInChapter = onSeekInChapter, coverArtUrl = coverArtUrl)
+              BookScrubber(state = state, onSeekBook = onSeekBook)
             }
-            if (!headerIsPinned) item(key = "header") { header(Modifier) }
-            if (castDeviceName == null) {
-              item(key = "speed") {
-                SpeedStepper(
-                  speed = state.speed,
+          }
+          val headerIsPinned = pinsHeader(maxHeight.value, LocalDensity.current.fontScale)
+
+          Column {
+            if (headerIsPinned) header(Modifier.padding(horizontal = MuPlaySpacing.gutter))
+
+            LazyColumn(
+              state = listState,
+              modifier = Modifier.weight(1f),
+              contentPadding = PaddingValues(
+                start = MuPlaySpacing.gutter,
+                end = MuPlaySpacing.gutter,
+                bottom = MuPlaySpacing.md,
+              ),
+            ) {
+              // First, because a listener whose book has stopped looks at the top. In the list, so
+              // that on a short screen it takes no height from the transport.
+              state.failure?.let { failure ->
+                item(key = "failure") {
+                  // No `onRetry`: the play button below is on screen for good and does it already.
+                  Message(text = failure.message())
+                }
+              }
+              if (!headerIsPinned) item(key = "header") { header(Modifier) }
+              item(key = "tools") {
+                BookTools(
+                  state = state,
+                  canChangeSpeed = castDeviceName == null,
                   onSpeed = onSpeed,
-                  modifier = Modifier.fillMaxWidth().padding(bottom = MuPlaySpacing.md),
+                  onSkipSilence = onSkipSilence,
+                  onSleepPreset = onSleepPreset,
+                  onEndOfChapter = onEndOfChapter,
+                  onCancelTimer = onCancelTimer,
+                  onExtendTimer = onExtendTimer,
+                  onSkipLengths = onSkipLengths,
+                  onAddBookmark = onAddBookmark,
+                  onToggleBookmarks = { showsBookmarks = !showsBookmarks },
                 )
               }
-              item(key = "silence") {
-                SkipSilenceRow(checked = state.skipSilence, onCheckedChange = onSkipSilence)
+              if (castDeviceName != null) {
+                item(key = "speaker") {
+                  Text(
+                    text = playingOnLabel(castDeviceName),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = MuPlaySpacing.xs),
+                  )
+                }
               }
-            } else {
-              item(key = "speaker") {
-                Text(
-                  text = playingOnLabel(castDeviceName),
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(bottom = MuPlaySpacing.md),
+              if (state.offersBookmarkUndo) {
+                item(key = "undo") { BookmarkUndoRow(onUndoDeleteBookmark) }
+              }
+              if (showsBookmarks) {
+                bookmarkItems(
+                  rows = state.bookmarks,
+                  onOpen = onBookmark,
+                  onDelete = onDeleteBookmark,
                 )
               }
-            }
-            item(key = "timer") {
-              SleepTimerRow(
-                timer = state.sleepTimer,
-                onPreset = onSleepPreset,
-                onEndOfChapter = onEndOfChapter,
-                onCancel = onCancelTimer,
-                onExtend = onExtendTimer,
-                modifier = Modifier.padding(bottom = MuPlaySpacing.sm),
-              )
-            }
-            item(key = "skips") {
-              SkipLengthsRow(
-                lengths = state.skipLengths,
-                onLengths = onSkipLengths,
-                modifier = Modifier.padding(bottom = MuPlaySpacing.sm),
-              )
-            }
-            item(key = "bookmarks") {
-              BookmarkButtons(
-                count = state.bookmarks.size,
-                onAdd = onAddBookmark,
-                onToggleList = { showsBookmarks = !showsBookmarks },
-              )
-            }
-            if (state.offersBookmarkUndo) {
-              item(key = "undo") { BookmarkUndoRow(onUndoDeleteBookmark) }
-            }
-            if (showsBookmarks) {
-              bookmarkItems(
-                rows = state.bookmarks,
-                onOpen = onBookmark,
-                onDelete = onDeleteBookmark,
-              )
-            }
-            // Last, and nothing may go under them: `chapterItemIndex` counts from the end.
-            if (state.chapters.isNotEmpty()) {
-              item(key = "chapters") {
-                ChaptersHeader(
-                  showsCurrent = state.currentChapter != null,
-                  onShowCurrent = {
-                    scope.launch {
-                      listState.scrollToItem(
-                        chapterItemIndex(
-                          totalItems = listState.layoutInfo.totalItemsCount,
-                          chapterCount = state.chapterCount,
-                          chapterNumber = state.chapterNumber,
-                        ),
-                      )
-                    }
-                  },
+              // Last, and nothing may go under them: `chapterItemIndex` counts from the end.
+              if (state.chapters.isNotEmpty()) {
+                item(key = "chapters") {
+                  ChaptersHeader(
+                    showsCurrent = state.currentChapter != null,
+                    onShowCurrent = {
+                      scope.launch {
+                        listState.scrollToItem(
+                          chapterItemIndex(
+                            totalItems = listState.layoutInfo.totalItemsCount,
+                            chapterCount = state.chapterCount,
+                            chapterNumber = state.chapterNumber,
+                          ),
+                        )
+                      }
+                    },
+                  )
+                }
+              }
+              items(state.chapters, key = { it.index }) { chapter ->
+                ChapterRow(
+                  chapter = chapter,
+                  // `chapterNumber` is one-based, `BookChapter.index` is not.
+                  isCurrent = chapter.index == state.chapterNumber - 1,
+                  onClick = { onChapter(chapter) },
                 )
               }
             }
-            items(state.chapters, key = { it.index }) { chapter ->
-              ChapterRow(
-                chapter = chapter,
-                // `chapterNumber` is one-based, `BookChapter.index` is not -- `chapterRowLabel`
-                // makes the same `+ 1` for the same reason. Lighting the row a listener is inside
-                // is what makes a pinned list worth pinning: it answers "which one is this" without
-                // a wait.
-                isCurrent = chapter.index == state.chapterNumber - 1,
-                onClick = { onChapter(chapter) },
-              )
-            }
-          }
 
-          Transport(
-            isPlaying = state.isPlaying,
-            hasFailed = state.failure != null,
-            skipLengths = state.skipLengths,
-            onPlayPause = onPlayPause,
-            onPreviousChapter = onPreviousChapter,
-            onNextChapter = onNextChapter,
-            onNudge = onNudge,
-          )
+            Transport(
+              isPlaying = state.isPlaying,
+              hasFailed = state.failure != null,
+              skipLengths = state.skipLengths,
+              onPlayPause = onPlayPause,
+              onPreviousChapter = onPreviousChapter,
+              onNextChapter = onNextChapter,
+              onNudge = onNudge,
+            )
+          }
         }
       }
     }
@@ -372,50 +338,55 @@ private fun NowReading(
   state: BookPlayerUiState.Content,
   onSeekInChapter: (BookChapter?, Long) -> Unit,
   coverArtUrl: suspend (String, Int) -> String,
-  castButton: @Composable () -> Unit,
 ) {
   Column(
-    modifier = Modifier.fillMaxWidth().padding(top = MuPlaySpacing.lg),
+    modifier = Modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
   ) {
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    // Side by side and not one above the other: a cover the width of the screen left no room for a
+    // chapter.
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.lg),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
       BookCover(
         coverArtId = state.coverArtId,
         sizePx = COVER_PLAYER_PX,
         contentDescription = BOOK_COVER_LABEL,
         urlProvider = coverArtUrl,
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.medium,
         modifier = Modifier.size(COVER_PLAYER_DP.dp),
       )
-      Box(modifier = Modifier.align(Alignment.TopEnd)) { castButton() }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.xs)) {
-      Text(
-        text = state.bookTitle,
-        style = MaterialTheme.typography.titleLarge,
-        maxLines = TITLE_LINES,
-        overflow = TextOverflow.Ellipsis,
-        // The screen's subject, so TalkBack's "next heading" lands on it.
-        modifier = Modifier.semantics { heading() },
-      )
-      // The chapter is the audiobook voice: the shelf, this line and "how much is left" are
-      // the three places a listener looks, and they are the three things lit in `tertiary`.
-      Text(
-        text = state.chapterTitle,
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.tertiary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      // Only once chapters are known. "Chapter 0 of 0" on a book whose extraction has not
-      // returned is worse than saying nothing.
-      if (state.chapterCount > 0) {
+      Column(
+        verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.xs),
+        modifier = Modifier.weight(1f),
+      ) {
         Text(
-          text = chapterCounterLabel(state.chapterNumber, state.chapterCount),
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          text = state.bookTitle,
+          style = MaterialTheme.typography.titleLarge,
+          maxLines = TITLE_LINES,
+          overflow = TextOverflow.Ellipsis,
+          // The screen's subject, so TalkBack's "next heading" lands on it.
+          modifier = Modifier.semantics { heading() },
         )
+        // The chapter is the audiobook voice: the shelf, this line and "how much is left" are
+        // the three places a listener looks, and they are the three things lit in `tertiary`.
+        Text(
+          text = state.chapterTitle,
+          style = MaterialTheme.typography.bodyLarge,
+          color = MaterialTheme.colorScheme.tertiary,
+          maxLines = TITLE_LINES,
+          overflow = TextOverflow.Ellipsis,
+        )
+        // Only once chapters are known. "Chapter 0 of 0" on a book whose extraction has not
+        // returned is worse than saying nothing.
+        if (state.chapterCount > 0) {
+          Text(
+            text = chapterCounterLabel(state.chapterNumber, state.chapterCount),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
       }
     }
 
@@ -700,227 +671,12 @@ private fun NudgeButton(icon: ImageVector, label: String, seconds: Int, onClick:
       Icon(icon, contentDescription = label, modifier = Modifier.size(NUDGE_GLYPH_DP.dp))
       Text(
         text = seconds.toString(),
-        style = MaterialTheme.typography.labelSmall,
+        // Part of the drawing, so not in sp: large text ran into its ring. As in the mini player.
+        style = MaterialTheme.typography.labelSmall.copy(
+          fontSize = with(LocalDensity.current) { NUDGE_SECONDS_DP.dp.toSp() },
+        ),
         modifier = Modifier.clearAndSetSemantics { },
       )
-    }
-  }
-}
-
-/**
- * One chapter, at least [MuPlaySpacing.minTouchTarget] tall.
- *
- * The row used to be a bare `Text` with 12dp of vertical padding, which measures about 44dp -- under
- * the 48dp Android's own accessibility guidance and Material's `minimumInteractiveComponentSize`
- * both name, on a list somebody scrolls in the dark. `heightIn` is outside `clickable` so the
- * ripple and the hit rectangle are the tall one, not the text's own box.
- */
-@Composable
-private fun ChapterRow(chapter: BookChapter, isCurrent: Boolean, onClick: () -> Unit) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .heightIn(min = MuPlaySpacing.minTouchTarget)
-      .clickable(onClick = onClick)
-      // The colour below says it to somebody who can see it. This says it to TalkBack.
-      .semantics { if (isCurrent) selected = true }
-      .padding(vertical = MuPlaySpacing.xs),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Text(
-      text = chapterRowLabel(chapter),
-      style = MaterialTheme.typography.bodyMedium,
-      color = if (isCurrent) {
-        MaterialTheme.colorScheme.tertiary
-      } else {
-        MaterialTheme.colorScheme.onSurface
-      },
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-  }
-}
-
-/**
- * The sleep timer, and **the layout defect an earlier pass came here to fix.**
- *
- * `SleepTimerRow` used to put the six presets and `End of chapter` into a plain, non-scrolling
- * `Row`. Seven controls is wider than any phone, so the last of them were clipped off the right
- * edge and could not be tapped at all. `BookPlayerContentTest` recorded that in its own prose --
- * it asserted `assertExists` rather than `assertIsDisplayed`, and reached `End of chapter` through
- * `performSemanticsAction(OnClick)` because `performClick` refuses a node that is not displayed,
- * with a comment saying the answer on a real phone was "very likely no". It was: on `muplay37`
- * (411dp wide) the row needs about 560dp.
- *
- * A `FlowRow` fixes it by **wrapping** rather than by scrolling, and the difference matters here.
- * A horizontally scrolling row hides options behind a gesture nobody knows to make; wrapping shows
- * a half-asleep listener all seven at once, which is the entire job of this control. Those tests
- * now assert `assertIsDisplayed` and use a real `performClick`, so they fail against the old
- * layout and pass against this one.
- *
- * Chips rather than buttons, and Material's chips are 32dp tall -- but `Surface`'s
- * `minimumInteractiveComponentSize` still gives each one a 48dp touch target, which is why the
- * vertical spacing below is [MuPlaySpacing.md] rather than [MuPlaySpacing.sm]: at 8dp the
- * neighbouring rows' touch targets would overlap.
- *
- * [animateContentSize] on the container, not on the `FlowRow`: the `FlowRow` does not *resize* when
- * the presets appear, it stops existing, and it is this column that grows and shrinks around it.
- * The animation is skipped entirely under reduced motion -- see [motionEnabled].
- */
-@Composable
-private fun SleepTimerRow(
-  timer: SleepTimerState,
-  onPreset: (Long) -> Unit,
-  onEndOfChapter: () -> Unit,
-  onCancel: () -> Unit,
-  onExtend: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  var open by rememberSaveable { mutableStateOf(false) }
-  Column(
-    modifier = modifier.then(if (motionEnabled()) Modifier.animateContentSize() else Modifier),
-    verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
-  ) {
-    Row(
-      horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      // While a timer runs the button **is** the countdown, so how long is left is visible without
-      // opening anything -- which is the whole affordance for somebody half asleep.
-      OutlinedButton(onClick = { open = !open }) {
-        Icon(
-          MuPlayIcons.Moon,
-          contentDescription = null,
-          modifier = Modifier.size(INLINE_GLYPH_DP.dp),
-        )
-        Text(
-          text = if (timer is SleepTimerState.Running) formatClock(timer.remainingMs) else SLEEP_TIMER_LABEL,
-          modifier = Modifier.padding(start = MuPlaySpacing.sm),
-        )
-      }
-      if (timer is SleepTimerState.Running) {
-        // Both beside the countdown and neither behind it: this is pressed by somebody who heard
-        // the voice begin to fade and is not asleep yet.
-        TextButton(
-          onClick = onExtend,
-          modifier = Modifier.semantics { contentDescription = EXTEND_TIMER_DESCRIPTION },
-        ) {
-          Text(EXTEND_TIMER_LABEL)
-        }
-        IconButton(onClick = onCancel) {
-          Icon(MuPlayIcons.Close, contentDescription = CANCEL_TIMER_LABEL)
-        }
-      }
-    }
-    if (open) {
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-        verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        // `SleepTimerController.PRESETS`, not a list typed out here: the controller owns what a
-        // preset is, and a second list is a second answer that drifts.
-        SleepTimerController.PRESETS.forEach { preset ->
-          SuggestionChip(
-            onClick = {
-              onPreset(preset)
-              open = false
-            },
-            label = { Text("${preset / 60_000} min") },
-          )
-        }
-        SuggestionChip(
-          onClick = {
-            onEndOfChapter()
-            open = false
-          },
-          label = { Text(END_OF_CHAPTER_LABEL) },
-        )
-      }
-    }
-  }
-}
-
-/**
- * How far the two skip buttons go. Behind a button, as the sleep timer's choices are: it is set
- * once and then left alone.
- */
-@Composable
-private fun SkipLengthsRow(
-  lengths: SkipLengths,
-  onLengths: (SkipLengths) -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  var open by rememberSaveable { mutableStateOf(false) }
-  Column(
-    modifier = modifier.then(if (motionEnabled()) Modifier.animateContentSize() else Modifier),
-    verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-  ) {
-    OutlinedButton(onClick = { open = !open }) {
-      Icon(
-        MuPlayIcons.RotateForward,
-        contentDescription = null,
-        modifier = Modifier.size(INLINE_GLYPH_DP.dp),
-      )
-      Text(SKIP_LENGTHS_LABEL, modifier = Modifier.padding(start = MuPlaySpacing.sm))
-    }
-    if (open) {
-      SkipChoices(SKIP_BACK_HEADING, lengths.backSeconds) {
-        onLengths(lengths.copy(backSeconds = it))
-      }
-      SkipChoices(SKIP_FORWARD_HEADING, lengths.forwardSeconds) {
-        onLengths(lengths.copy(forwardSeconds = it))
-      }
-    }
-  }
-}
-
-/** Stays open after a choice, unlike the timer's: there are two of these to set. */
-@Composable
-private fun SkipChoices(heading: String, chosen: Int, onChoose: (Int) -> Unit) {
-  Text(
-    text = heading,
-    style = MaterialTheme.typography.labelMedium,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-  )
-  FlowRow(
-    horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-    // `md`, for the reason [SleepTimerRow] gives.
-    verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.md),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    SkipLengths.CHOICES.forEach { seconds ->
-      FilterChip(
-        selected = seconds == chosen,
-        onClick = { onChoose(seconds) },
-        label = { Text(skipChoiceLabel(seconds)) },
-        colors = bookChipColors(),
-        modifier = Modifier.semantics {
-          contentDescription = skipChoiceDescription(heading, seconds)
-        },
-      )
-    }
-  }
-}
-
-/** Mark this place, and see the places already marked. */
-@Composable
-private fun BookmarkButtons(count: Int, onAdd: () -> Unit, onToggleList: () -> Unit) {
-  FlowRow(
-    horizontalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-    verticalArrangement = Arrangement.spacedBy(MuPlaySpacing.sm),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    OutlinedButton(onClick = onAdd) {
-      Icon(
-        MuPlayIcons.Plus,
-        contentDescription = null,
-        modifier = Modifier.size(INLINE_GLYPH_DP.dp),
-      )
-      Text(ADD_BOOKMARK_LABEL, modifier = Modifier.padding(start = MuPlaySpacing.sm))
-    }
-    if (count > 0) {
-      TextButton(onClick = onToggleList) { Text(bookmarksButtonLabel(count)) }
     }
   }
 }
@@ -979,14 +735,13 @@ private fun motionEnabled(): Boolean {
   }
 }
 
-/** The biggest cover this app asks for; it fills most of the header. */
-private const val COVER_PLAYER_PX = 512
-private const val COVER_PLAYER_DP = 180
+private const val COVER_PLAYER_PX = 384
+private const val COVER_PLAYER_DP = 112
 private const val TITLE_LINES = 2
 private const val PRIMARY_GLYPH_DP = 32
 private const val CHAPTER_GLYPH_DP = 26
 private const val NUDGE_GLYPH_DP = 34
-private const val INLINE_GLYPH_DP = 18
+private const val NUDGE_SECONDS_DP = 11
 
 /** The play/pause pinch: how long, and how far in. Short enough to read as one press. */
 private const val GLYPH_DIP_MS = 180

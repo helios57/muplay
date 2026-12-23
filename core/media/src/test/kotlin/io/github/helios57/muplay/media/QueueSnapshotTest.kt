@@ -104,4 +104,51 @@ class QueueSnapshotTest {
     // whole queue and scrolls the list -- so it is refused here rather than absorbed there.
     assertThat(queue(size = 3).canMove(from = 1, to = 1)).isFalse
   }
+
+  // ---- how long it still plays, and what may be shuffled ------------------------------------------
+
+  private fun timed(vararg durationsMs: Long, currentIndex: Int = 0) = QueueSnapshot(
+    items = durationsMs.mapIndexed { index, ms -> QueueItem("track-$index", "Track $index", null, durationMs = ms) },
+    currentIndex = currentIndex,
+  )
+
+  @Test
+  fun `what is left is the rest of this track and all of the next ones`() {
+    assertThat(timed(100_000L, 200_000L, 40_000L, currentIndex = 1).leftMs(positionMs = 50_000L))
+      .isEqualTo(150_000L + 40_000L)
+  }
+
+  @Test
+  fun `a position past the end of the track takes nothing off the tracks that follow`() {
+    assertThat(timed(100_000L, 40_000L).leftMs(positionMs = 100_400L)).isEqualTo(40_000L)
+  }
+
+  @Test
+  fun `a queue with a track of unknown length does not say how long it is`() {
+    assertThat(timed(100_000L, 0L).leftMs(positionMs = 0L)).isNull()
+    // One already played does not matter.
+    assertThat(timed(0L, 40_000L, currentIndex = 1).leftMs(positionMs = 0L)).isEqualTo(40_000L)
+  }
+
+  @Test
+  fun `an empty queue has no time left to tell`() {
+    assertThat(QueueSnapshot.EMPTY.leftMs(positionMs = 0L)).isNull()
+  }
+
+  @Test
+  fun `what comes next can be shuffled from two songs on`() {
+    assertThat(queue(size = 3, currentIndex = 0).canShuffleNext).isTrue
+    assertThat(queue(size = 3, currentIndex = 1).canShuffleNext).isFalse
+    assertThat(QueueSnapshot.EMPTY.canShuffleNext).isFalse
+  }
+
+  @Test
+  fun `a book is never shuffled`() {
+    val book = QueueSnapshot(
+      items = List(4) { QueueItem("part-$it", "Part $it", null, isBook = true) },
+      currentIndex = 0,
+    )
+
+    assertThat(book.canShuffleNext).isFalse
+  }
 }

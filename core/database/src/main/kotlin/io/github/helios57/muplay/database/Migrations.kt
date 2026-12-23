@@ -226,3 +226,20 @@ val MIGRATION_12_13 = object : Migration(12, 13) {
     db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_bookId` ON `bookmarks` (`bookId`)")
   }
 }
+
+/**
+ * 13 -> 14: `albums.year` and `albums.addedAtEpochMs`, which the album list is sorted by, and
+ * `playlists.readOnly`.
+ *
+ * Only the server knows the first two, so the sync watermark is cleared for the reason
+ * [MIGRATION_7_8] gives. That is one more full read of the library, and it writes the albums only:
+ * nothing about a song has changed. The playlists are listed again on every visit to their tab.
+ */
+val MIGRATION_13_14 = object : Migration(13, 14) {
+  override fun migrate(db: SupportSQLiteDatabase) {
+    db.execSQL("ALTER TABLE `albums` ADD COLUMN `year` INTEGER")
+    db.execSQL("ALTER TABLE `albums` ADD COLUMN `addedAtEpochMs` INTEGER")
+    db.execSQL("ALTER TABLE `playlists` ADD COLUMN `readOnly` INTEGER NOT NULL DEFAULT 0")
+    db.execSQL("DELETE FROM `sync_watermark`")
+  }
+}

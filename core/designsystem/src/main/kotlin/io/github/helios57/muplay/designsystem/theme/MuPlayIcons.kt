@@ -90,6 +90,21 @@ object MuPlayIcons {
     arrowHead(GAP_END_DEG, clockwise = true)
   }
 
+  /** Round and to the start again: ask the server. */
+  val Refresh: ImageVector = stroked("MuPlayRefresh") {
+    arc(REFRESH_START_DEG, REFRESH_SWEEP_DEG)
+    moveTo(19.4f, 4.2f)
+    lineTo(19.4f, 8.8f)
+    lineTo(14.8f, 8.8f)
+  }
+
+  /** In a menu: this is the one that is chosen. */
+  val Check: ImageVector = stroked("MuPlayCheck") {
+    moveTo(5f, 12.5f)
+    lineTo(10f, 17.5f)
+    lineTo(19f, 7f)
+  }
+
   /** The `Slower` half of the speed stepper. */
   val Minus: ImageVector = stroked("MuPlayMinus") {
     moveTo(5.5f, 12f)
@@ -389,6 +404,55 @@ object MuPlayIcons {
     bar(6.5f, 6.5f, 17.5f, 17.5f)
   }
 
+  /** Puts a player away: it came up over a screen, and goes back down. */
+  val ChevronDown: ImageVector = stroked("MuPlayChevronDown") {
+    moveTo(5f, 9f)
+    lineTo(12f, 16f)
+    lineTo(19f, 9f)
+  }
+
+  /** Two lines to hold a row by while it is dragged. */
+  val DragHandle: ImageVector = stroked("MuPlayDragHandle") {
+    moveTo(5f, 9.5f)
+    lineTo(19f, 9.5f)
+    moveTo(5f, 14.5f)
+    lineTo(19f, 14.5f)
+  }
+
+  /** Three dots: more to do with this. */
+  val More: ImageVector = solid("MuPlayMore") {
+    bar(10.8f, 4.8f, 13.2f, 7.2f)
+    bar(10.8f, 10.8f, 13.2f, 13.2f)
+    bar(10.8f, 16.8f, 13.2f, 19.2f)
+  }
+
+  /** Three lines getting shorter: in which order. */
+  val Sort: ImageVector = stroked("MuPlaySort") {
+    moveTo(4f, 7f)
+    lineTo(20f, 7f)
+    moveTo(4f, 12f)
+    lineTo(14.5f, 12f)
+    moveTo(4f, 17f)
+    lineTo(9f, 17f)
+  }
+
+  /** Three bars of different height: the row that is playing. */
+  val NowPlaying: ImageVector = solid("MuPlayNowPlaying") {
+    bar(5f, 10f, 8f, 19f)
+    bar(10.5f, 5f, 13.5f, 19f)
+    bar(16f, 12.5f, 19f, 19f)
+  }
+
+  /** A ribbon: this place in the book. */
+  val Bookmark: ImageVector = stroked("MuPlayBookmark") {
+    moveTo(6.5f, 4f)
+    lineTo(17.5f, 4f)
+    lineTo(17.5f, 20f)
+    lineTo(12f, 15.8f)
+    lineTo(6.5f, 20f)
+    close()
+  }
+
   // ---- Construction ----
 
   private fun builder(name: String) = ImageVector.Builder(
@@ -506,6 +570,9 @@ object MuPlayIcons {
   private const val STROKE_WIDTH = 2f
   private const val FULL_TURN = 360f
   private const val HALF_TURN = 180f
+  /** Clockwise, and up to the corner of the arrow, which is on the ring. */
+  private const val REFRESH_START_DEG = 26.6f
+  private const val REFRESH_SWEEP_DEG = 310f
   private const val ARC_SEGMENTS = 36
 
   /** The nudge ring, and the gap at the top of it the two arrowheads sit either side of. */

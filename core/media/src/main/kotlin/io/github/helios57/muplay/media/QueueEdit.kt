@@ -23,4 +23,10 @@ sealed interface QueueEdit {
 
   /** Nothing was queued, because everything that was asked for belongs to an audiobook. */
   data object OnlyBooks : QueueEdit
+
+  /** One row was taken out. [QueueEditor.undo] takes [undo] and puts it back. */
+  data class Removed(val title: String, val undo: QueueUndo) : QueueEdit
+
+  /** Everything but the playing track was taken out. */
+  data class Cleared(val trackCount: Int, val undo: QueueUndo) : QueueEdit
 }

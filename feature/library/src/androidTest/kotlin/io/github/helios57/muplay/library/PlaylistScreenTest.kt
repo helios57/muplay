@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -22,13 +23,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.helios57.muplay.database.OfflinePlaylist
 import io.github.helios57.muplay.database.StoredPlaylists
 import io.github.helios57.muplay.database.SyncFailure
+import io.github.helios57.muplay.designsystem.component.ADD_ALL_TO_PLAYLIST_LABEL
 import io.github.helios57.muplay.designsystem.component.ADD_ALL_TO_QUEUE_LABEL
+import io.github.helios57.muplay.designsystem.component.ADD_TO_PLAYLIST_LABEL
 import io.github.helios57.muplay.designsystem.component.ADD_TO_QUEUE_LABEL
+import io.github.helios57.muplay.designsystem.component.ALL_SONGS_MENU_LABEL
+import io.github.helios57.muplay.designsystem.component.BACK_LABEL
 import io.github.helios57.muplay.designsystem.component.FAST_SCROLL_BAR_TAG
 import io.github.helios57.muplay.designsystem.component.PLAY_ALL_NEXT_LABEL
 import io.github.helios57.muplay.designsystem.component.PLAY_NEXT_LABEL
-import io.github.helios57.muplay.designsystem.component.QUEUE_ALL_MENU_LABEL
-import io.github.helios57.muplay.designsystem.component.QUEUE_MENU_LABEL
+import io.github.helios57.muplay.designsystem.component.SONG_MENU_LABEL
 import io.github.helios57.muplay.media.DownloadActivity
 import io.github.helios57.muplay.media.StallCause
 import io.github.helios57.muplay.model.LibraryRole
@@ -48,9 +52,8 @@ import org.junit.runner.RunWith
 /**
  * The two playlist screens, composed against states built by hand.
  *
- * No `:app` journey can draw either of them with anything on it: the shared CI Navidrome is seeded
- * with **no playlists**, and creating one would change a container every other lane is using. Which
- * state is shown when is held on the fast tier by `PlaylistsContentTest` and
+ * The shared CI Navidrome is seeded with **no playlists**. The one journey that makes some takes them
+ * away again, so what needs many of them, or a server that is away, is here. Which state is shown when is held on the fast tier by `PlaylistsContentTest` and
  * `PlaylistViewModelsTest`; what is only visible here is that each row's callbacks carry that row's
  * own index, and that a list already on the screen stays where it was scrolled to.
  */
@@ -61,6 +64,9 @@ class PlaylistScreenTest {
   val composeRule = createComposeRule()
 
   private val actions = mutableListOf<String>()
+
+  /** The song the player has. */
+  private var playing: String? = null
 
   // ---- The list ---------------------------------------------------------------------------------
 
@@ -77,7 +83,7 @@ class PlaylistScreenTest {
   fun aKeptPlaylistSaysSoBesideItsTrackCount() {
     showList(content(1).copy(kept = mapOf("p0" to OfflinePlaylist(playlist(0), total = 2, downloaded = 2))))
 
-    composeRule.onNodeWithText("${trackCountLabel(2)} · $KEPT_LABEL").assertIsDisplayed()
+    composeRule.onNodeWithText("${trackCountLabel(2)} · 2 min · $KEPT_LABEL").assertIsDisplayed()
   }
 
   /** The point of storing them: a server that is away costs a line of text, not the list. */
@@ -133,6 +139,16 @@ class PlaylistScreenTest {
   }
 
   @Test
+  fun aNewPlaylistIsOfferedOverTheListAndWhereThereIsNone() {
+    showList(content(0).copy(emptyReason = PlaylistsEmptyReason.NoneAtAll))
+
+    composeRule.onNodeWithText(NO_PLAYLISTS_LABEL).assertIsDisplayed()
+    composeRule.onNodeWithText(NEW_PLAYLIST_LABEL).performClick()
+
+    assertThat(actions).containsExactly("new")
+  }
+
+  @Test
   fun theFootOfTheRailScrollsToTheLastPlaylist() {
     showList(content(LIST_WITH_A_RAIL))
     composeRule.onNodeWithText(playlistName(LIST_WITH_A_RAIL - 1)).assertDoesNotExist()
@@ -179,25 +195,84 @@ class PlaylistScreenTest {
     showPlaylist(PlaylistUiState.Content(playlist(0), listOf(song(0), song(1), song(0))))
 
     composeRule.onAllNodesWithText("Song 0")[1].performClick()
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[1].performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[1].performClick()
     composeRule.onNodeWithText(PLAY_NEXT_LABEL).performClick()
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[2].performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[2].performClick()
     composeRule.onNodeWithText(ADD_TO_QUEUE_LABEL).performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[1].performClick()
+    composeRule.onNodeWithText(ADD_TO_PLAYLIST_LABEL).performClick()
 
-    assertThat(actions).containsExactly("play(2)", "playNext(1)", "addToQueue(2)")
+    assertThat(actions).containsExactly("play(2)", "playNext(1)", "addToQueue(2)", "toPlaylist([s1])")
   }
 
   @Test
   fun theWholePlaylistIsShuffledAndQueuedByItsOwnControls() {
     showPlaylist(PlaylistUiState.Content(playlist(0), listOf(song(0))))
 
-    composeRule.onNodeWithText(SHUFFLE_FOLDER_LABEL).performClick()
-    composeRule.onNodeWithContentDescription(QUEUE_ALL_MENU_LABEL).performClick()
+    composeRule.onNodeWithText(SHUFFLE_ALL_LABEL).performClick()
+    composeRule.onNodeWithContentDescription(ALL_SONGS_MENU_LABEL).performClick()
     composeRule.onNodeWithText(PLAY_ALL_NEXT_LABEL).performClick()
-    composeRule.onNodeWithContentDescription(QUEUE_ALL_MENU_LABEL).performClick()
+    composeRule.onNodeWithContentDescription(ALL_SONGS_MENU_LABEL).performClick()
     composeRule.onNodeWithText(ADD_ALL_TO_QUEUE_LABEL).performClick()
+    composeRule.onNodeWithContentDescription(ALL_SONGS_MENU_LABEL).performClick()
+    composeRule.onNodeWithText(ADD_ALL_TO_PLAYLIST_LABEL).performClick()
+    composeRule.onNodeWithText(PLAY_ALL_LABEL).performClick()
+    composeRule.onNodeWithContentDescription(BACK_LABEL).performClick()
 
-    assertThat(actions).containsExactly("shuffle", "playAllNext", "addAllToQueue")
+    assertThat(actions)
+      .containsExactly("shuffle", "playAllNext", "addAllToQueue", "toPlaylist([s0])", "playAll", "back")
+  }
+
+  /** The same song twice: it is the row that was tapped that goes, and not the first of its name. */
+  @Test
+  fun theOwnerCanTakeASongOutRenameItAndDeleteIt() {
+    showPlaylist(
+      PlaylistUiState.Content(playlist(0), listOf(song(0), song(1), song(0)), canEdit = true),
+    )
+
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[2].performClick()
+    composeRule.onNodeWithText(REMOVE_FROM_PLAYLIST_LABEL).performClick()
+    composeRule.onNodeWithContentDescription(ALL_SONGS_MENU_LABEL).performClick()
+    composeRule.onNodeWithText(RENAME_PLAYLIST_LABEL).performClick()
+    composeRule.onNodeWithContentDescription(ALL_SONGS_MENU_LABEL).performClick()
+    composeRule.onNodeWithText(DELETE_PLAYLIST_LABEL).performClick()
+
+    assertThat(actions).containsExactly("removeSong(p0, 2, s0)", "rename(p0)", "delete(p0)")
+  }
+
+  @Test
+  fun somebodyElsesPlaylistOffersNoneOfThat() {
+    showPlaylist(PlaylistUiState.Content(playlist(0), listOf(song(0))))
+
+    composeRule.onNodeWithContentDescription(SONG_MENU_LABEL).performClick()
+    composeRule.onNodeWithText(ADD_TO_QUEUE_LABEL).assertIsDisplayed()
+    composeRule.onNodeWithText(REMOVE_FROM_PLAYLIST_LABEL).assertDoesNotExist()
+    composeRule.onNodeWithText(ADD_TO_QUEUE_LABEL).performClick()
+    composeRule.onNodeWithContentDescription(ALL_SONGS_MENU_LABEL).performClick()
+    composeRule.onNodeWithText(ADD_ALL_TO_QUEUE_LABEL).assertIsDisplayed()
+    composeRule.onNodeWithText(RENAME_PLAYLIST_LABEL).assertDoesNotExist()
+    composeRule.onNodeWithText(DELETE_PLAYLIST_LABEL).assertDoesNotExist()
+  }
+
+  /** An empty one is still theirs to rename or to delete, and says how songs get into it. */
+  @Test
+  fun anEmptyPlaylistCanStillBeDeletedByItsOwner() {
+    showPlaylist(PlaylistUiState.Content(playlist(0), emptyList(), canEdit = true))
+
+    composeRule.onNodeWithText(EMPTY_PLAYLIST_LABEL).assertIsDisplayed()
+    composeRule.onNodeWithContentDescription(ALL_SONGS_MENU_LABEL).performClick()
+    composeRule.onNodeWithText(ADD_ALL_TO_QUEUE_LABEL).assertDoesNotExist()
+    composeRule.onNodeWithText(DELETE_PLAYLIST_LABEL).performClick()
+
+    assertThat(actions).containsExactly("delete(p0)")
+  }
+
+  @Test
+  fun theSongThatIsPlayingIsMarked() {
+    playing = "s1"
+    showPlaylist(PlaylistUiState.Content(playlist(0), listOf(song(0), song(1))))
+
+    composeRule.onNode(hasContentDescription(PLAYING_NOW_LABEL) and hasText("Song 1")).assertIsDisplayed()
   }
 
   @Test
@@ -234,8 +309,8 @@ class PlaylistScreenTest {
     showPlaylist(PlaylistUiState.Content(playlist(0), emptyList(), fromKept = true))
 
     composeRule.onNodeWithText(KEPT_COPY_NOTICE).assertIsDisplayed()
-    composeRule.onNodeWithText(EMPTY_PLAYLIST_LABEL).assertIsDisplayed()
-    composeRule.onNodeWithText(SHUFFLE_FOLDER_LABEL).assertDoesNotExist()
+    composeRule.onNodeWithText(EMPTY_FOREIGN_PLAYLIST_LABEL).assertIsDisplayed()
+    composeRule.onNodeWithText(SHUFFLE_ALL_LABEL).assertDoesNotExist()
   }
 
   @Test
@@ -244,8 +319,9 @@ class PlaylistScreenTest {
 
     composeRule.onNodeWithText("Could not reach the server.").assertIsDisplayed()
     composeRule.onNodeWithText(RETRY_LABEL).performClick()
+    composeRule.onNodeWithContentDescription(BACK_LABEL).performClick()
 
-    assertThat(actions).containsExactly("retry")
+    assertThat(actions).containsExactly("retry", "back")
   }
 
   @Test
@@ -270,7 +346,11 @@ class PlaylistScreenTest {
     val source = StoredPlaylistSource(playlist(0), songs = List(2, ::song))
     val viewModel = PlaylistsViewModel(source)
     composeRule.setContent {
-      PlaylistsScreen(onOpenPlaylist = { actions += "open($it)" }, viewModel = viewModel)
+      PlaylistsScreen(
+        onOpenPlaylist = { actions += "open($it)" },
+        onNewPlaylist = { actions += "new" },
+        viewModel = viewModel,
+      )
     }
 
     composeRule.onNodeWithText(playlistName(0)).performClick()
@@ -286,20 +366,30 @@ class PlaylistScreenTest {
   fun aPlaylistAsksItsViewModel() {
     val source = StoredPlaylistSource(playlist(0), songs = List(3, ::song))
     val viewModel = PlaylistViewModel(source)
+    val editor = PlaylistEditViewModel(NoPlaylistEdits)
+    val playing = NowPlayingViewModel(MutableStateFlow(null))
     composeRule.setContent {
-      PlaylistScreen("p0", onOpenPlayer = { actions += "player" }, viewModel = viewModel)
+      PlaylistScreen(
+        playlistId = "p0",
+        onBack = { actions += "back" },
+        onOpenPlayer = { actions += "player" },
+        onAddToPlaylist = { songs -> actions += "toPlaylist(${songs.map { it.id }})" },
+        editor = editor,
+        viewModel = viewModel,
+        playing = playing,
+      )
     }
     composeRule.onNodeWithText("Song 1").assertIsDisplayed()
 
     composeRule.onNodeWithText("Song 1").performClick()
     assertThat(actions).containsExactly("player")
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[2].performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[2].performClick()
     composeRule.onNodeWithText(PLAY_NEXT_LABEL).performClick()
-    composeRule.onAllNodesWithContentDescription(QUEUE_MENU_LABEL)[0].performClick()
+    composeRule.onAllNodesWithContentDescription(SONG_MENU_LABEL)[0].performClick()
     composeRule.onNodeWithText(ADD_TO_QUEUE_LABEL).performClick()
-    composeRule.onNodeWithContentDescription(QUEUE_ALL_MENU_LABEL).performClick()
+    composeRule.onNodeWithContentDescription(ALL_SONGS_MENU_LABEL).performClick()
     composeRule.onNodeWithText(PLAY_ALL_NEXT_LABEL).performClick()
-    composeRule.onNodeWithContentDescription(QUEUE_ALL_MENU_LABEL).performClick()
+    composeRule.onNodeWithContentDescription(ALL_SONGS_MENU_LABEL).performClick()
     composeRule.onNodeWithText(ADD_ALL_TO_QUEUE_LABEL).performClick()
     composeRule.onNodeWithText(KEEP_OFFLINE_LABEL).performClick()
     composeRule.onNodeWithText(RETRY_LABEL).performClick()
@@ -330,6 +420,7 @@ class PlaylistScreenTest {
   private fun list(uiState: PlaylistsUiState) = PlaylistsScreen(
     uiState = uiState,
     onOpenPlaylist = { actions += "open($it)" },
+    onNewPlaylist = { actions += "new" },
     onLibrarySelected = { actions += "library($it)" },
     onRetry = { actions += "retry" },
   )
@@ -337,16 +428,28 @@ class PlaylistScreenTest {
   @Composable
   private fun playlistScreen(uiState: PlaylistUiState) = PlaylistScreen(
     uiState = uiState,
-    onSongClick = { actions += "play($it)" },
-    onSongPlayNext = { actions += "playNext($it)" },
-    onSongAddToQueue = { actions += "addToQueue($it)" },
-    onShuffle = { actions += "shuffle" },
-    onPlayAllNext = { actions += "playAllNext" },
-    onAddAllToQueue = { actions += "addAllToQueue" },
-    onKeepOffline = { actions += "keep" },
-    onRemoveOffline = { actions += "remove" },
-    onRetryDownloads = { actions += "retryDownloads" },
-    onRetry = { actions += "retry" },
+    playingSongId = playing,
+    actions = PlaylistActions(
+      onBack = { actions += "back" },
+      onPlay = { actions += "playAll" },
+      onShuffle = { actions += "shuffle" },
+      onPlayAllNext = { actions += "playAllNext" },
+      onAddAllToQueue = { actions += "addAllToQueue" },
+      onAddAllToPlaylist = { songs -> actions += "toPlaylist(${songs.map { it.id }})" },
+      onRename = { actions += "rename(${it.id})" },
+      onDelete = { actions += "delete(${it.id})" },
+      onRemoveSong = { playlist, position, song -> actions += "removeSong(${playlist.id}, $position, ${song.id})" },
+      onKeepOffline = { actions += "keep" },
+      onRemoveOffline = { actions += "remove" },
+      onRetryDownloads = { actions += "retryDownloads" },
+      onRetry = { actions += "retry" },
+      songs = SongActions(
+        onClick = { actions += "play($it)" },
+        onPlayNext = { actions += "playNext($it)" },
+        onAddToQueue = { actions += "addToQueue($it)" },
+        onAddToPlaylist = { actions += "toPlaylist([${it.id}])" },
+      ),
+    ),
   )
 
   private fun content(count: Int) = PlaylistsUiState.Content(
@@ -435,6 +538,20 @@ private class StoredPlaylistSource(private val playlist: Playlist, private val s
   override fun resumeDownloads() {
     calls += "resume"
   }
+
+  override suspend fun username(): String? = null
+}
+
+/** Changing playlists is `PlaylistEditDialogsTest`'s. */
+private object NoPlaylistEdits : PlaylistEditSource {
+  override fun stored() = flowOf(StoredPlaylists(emptyList(), emptyMap()))
+  override suspend fun username(): String? = null
+  override suspend fun refresh() = Unit
+  override suspend fun create(name: String, songs: List<Song>) = error("not asked here")
+  override suspend fun add(playlist: Playlist, songs: List<Song>): Int = error("not asked here")
+  override suspend fun removeSong(playlist: Playlist, position: Int, song: Song) = error("not asked here")
+  override suspend fun rename(playlist: Playlist, name: String) = error("not asked here")
+  override suspend fun delete(playlist: Playlist) = error("not asked here")
 }
 
 /** Clear of `FAST_SCROLL_MIN_ITEMS`, and inside the letters `A`..`X`. */

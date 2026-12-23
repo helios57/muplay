@@ -17,6 +17,10 @@ data class Album(
   val coverArtId: String?,
   val songCount: Int,
   val durationSeconds: Int,
+  /** The year on the record, or null when its files do not say. */
+  val year: Int? = null,
+  /** When the server first saw it, or null from a server that sends nothing readable. */
+  val addedAtEpochMs: Long? = null,
 )
 
 /** One album together with its tracks, as returned by `getAlbum`. */

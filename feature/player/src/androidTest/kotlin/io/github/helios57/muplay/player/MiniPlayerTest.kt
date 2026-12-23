@@ -1,14 +1,23 @@
 package io.github.helios57.muplay.player
 
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -17,8 +26,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.unit.Density
+import androidx.media3.common.MediaMetadata
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.helios57.muplay.designsystem.theme.MuPlaySpacing
+import io.github.helios57.muplay.designsystem.theme.MuPlayTheme
 import io.github.helios57.muplay.media.PlaybackFailure
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
@@ -47,6 +59,8 @@ class MiniPlayerTest {
         uiState = uiState,
         onOpenPlayer = { actions += "open" },
         onPlayPause = { actions += "playPause" },
+        onNext = { actions += "next" },
+        onSkipBack = { actions += "skipBack" },
       )
     }
   }
@@ -145,7 +159,7 @@ class MiniPlayerTest {
   @Test
   fun theHiltBoundBarAppearsOnlyOncePlaybackStartsAndItsButtonReachesTheViewModel() {
     val controls = RecordingPlaybackControls()
-    val viewModel = PlayerViewModel(controls, InMemoryRatings())
+    val viewModel = PlayerViewModel(controls, InMemoryRatings(), RecordingSleepTimer())
     composeRule.setContent { MiniPlayer(onOpenPlayer = { actions += "open" }, viewModel = viewModel) }
 
     composeRule.onNodeWithContentDescription(MINI_PLAYER_LABEL).assertDoesNotExist()
@@ -231,6 +245,8 @@ class MiniPlayerTest {
         uiState = uiState,
         onOpenPlayer = { actions += "open" },
         onPlayPause = { actions += "playPause" },
+        onNext = { actions += "next" },
+        onSkipBack = { actions += "skipBack" },
       )
     }
 
@@ -327,5 +343,106 @@ class MiniPlayerTest {
 
     composeRule.onNodeWithText(TRACK_ARTIST).assertIsDisplayed()
     composeRule.onNodeWithContentDescription(PLAY_LABEL).assertIsDisplayed()
+  }
+
+  // ---- The second button ----
+
+  private val aBook = PLAYING.copy(mediaType = MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER)
+
+  @Test
+  fun forMusicTheSecondButtonIsNext() {
+    show(content())
+
+    composeRule.onNodeWithContentDescription(NEXT_LABEL).assertIsEnabled().performClick()
+
+    // And neither opens the player nor stops it.
+    assertThat(actions).containsExactly("next")
+    composeRule.onNodeWithContentDescription(skipBackLabel(30)).assertDoesNotExist()
+  }
+
+  @Test
+  fun afterTheLastSongThereIsNoNext() {
+    show(content(PLAYING.copy(hasNext = false)))
+
+    composeRule.onNodeWithContentDescription(NEXT_LABEL).assertIsNotEnabled()
+  }
+
+  @Test
+  fun forABookItGoesBackAsFarAsTheListenerSetIt() {
+    show(content(aBook, skipBackSeconds = 15))
+
+    composeRule.onNodeWithContentDescription("Back 15 seconds").performClick()
+
+    assertThat(actions).containsExactly("skipBack")
+    composeRule.onNodeWithContentDescription(NEXT_LABEL).assertDoesNotExist()
+  }
+
+  /** The button that is used most is the last one, in the corner, for a book as for a song. */
+  @Test
+  fun playStaysInTheCornerAndTheButtonsDoNotOverlap() {
+    var uiState by mutableStateOf(content())
+    composeRule.setContent {
+      MiniPlayer(uiState = uiState, onOpenPlayer = {}, onPlayPause = {}, onNext = {}, onSkipBack = {})
+    }
+
+    for ((state, other) in listOf(content() to NEXT_LABEL, content(aBook) to skipBackLabel(30))) {
+      uiState = state
+      val play = composeRule.onNodeWithContentDescription(PAUSE_LABEL)
+        .assertWidthIsAtLeast(MuPlaySpacing.minTouchTarget).fetchSemanticsNode().touchBoundsInRoot
+      val second = composeRule.onNodeWithContentDescription(other)
+        .assertWidthIsAtLeast(MuPlaySpacing.minTouchTarget)
+        .assertHeightIsAtLeast(MuPlaySpacing.minTouchTarget).fetchSemanticsNode().touchBoundsInRoot
+      assertThat(second.right).describedAs(other).isLessThanOrEqualTo(play.left)
+      composeRule.onNodeWithContentDescription(MINI_PLAYER_LABEL)
+        .assertHeightIsEqualTo(MuPlaySpacing.minTouchTarget + MuPlaySpacing.xs + MuPlaySpacing.xs)
+    }
+  }
+
+  @Test
+  fun thePlayButtonOfABookIsInTheColourOfBooks() {
+    var uiState by mutableStateOf(content())
+    var scheme: ColorScheme? = null
+    composeRule.setContent {
+      MuPlayTheme {
+        scheme = MaterialTheme.colorScheme
+        MiniPlayer(uiState = uiState, onOpenPlayer = {}, onPlayPause = {}, onNext = {}, onSkipBack = {})
+      }
+    }
+    val colors = checkNotNull(scheme)
+    assertThat(colors.secondaryContainer).isNotEqualTo(colors.tertiaryContainer)
+
+    assertThat(playButtonColour()).isEqualTo(colors.secondaryContainer.toArgb())
+    uiState = content(aBook)
+    assertThat(playButtonColour()).isEqualTo(colors.tertiaryContainer.toArgb())
+  }
+
+  /** Beside the glyph: halfway down, an eighth of the way in. */
+  private fun playButtonColour(): Int {
+    val button = composeRule.onNodeWithContentDescription(PAUSE_LABEL).captureToImage().asAndroidBitmap()
+    return button.getPixel(button.width / 8, button.height / 2)
+  }
+
+  /** With large text the bar grows a little instead of cutting the names off. */
+  @Test
+  fun withLargeTextBothLinesAndBothButtonsFit() {
+    composeRule.setContent {
+      val density = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.6f)) {
+        MiniPlayer(uiState = content(aBook), onOpenPlayer = {}, onPlayPause = {}, onNext = {}, onSkipBack = {})
+      }
+    }
+
+    val bar = composeRule.onNodeWithContentDescription(MINI_PLAYER_LABEL).fetchSemanticsNode().boundsInRoot
+    // A book's two lines: the book, and the part of it.
+    for (line in listOf(TRACK_ALBUM, TRACK_TITLE)) {
+      val text = composeRule.onNodeWithText(line, useUnmergedTree = true).assertIsDisplayed()
+        .fetchSemanticsNode()
+      assertThat(text.boundsInRoot.height).describedAs(line).isEqualTo(text.size.height.toFloat())
+      assertThat(text.boundsInRoot.bottom).describedAs(line).isLessThanOrEqualTo(bar.bottom)
+    }
+    for (control in listOf(PAUSE_LABEL, skipBackLabel(30))) {
+      composeRule.onNodeWithContentDescription(control).assertIsDisplayed()
+        .assertWidthIsAtLeast(MuPlaySpacing.minTouchTarget)
+    }
   }
 }

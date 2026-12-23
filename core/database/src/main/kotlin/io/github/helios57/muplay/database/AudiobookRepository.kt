@@ -259,7 +259,7 @@ class AudiobookRepository @Inject constructor(
         mediaProgressDao.clear(listOf(file.id))
         continue
       }
-      val atTheEnd = row.positionMs >= file.durationSeconds * 1_000L - END_TOLERANCE_MS
+      val atTheEnd = BookFinish.isAtEnd(row.positionMs, file)
       mediaProgressDao.upsert(
         row.copy(isFinished = false, positionMs = if (atTheEnd) 0L else row.positionMs),
       )
@@ -308,9 +308,6 @@ class AudiobookRepository @Inject constructor(
   }
 
   companion object {
-    /** A position this close to a file's end counts as "at the end" for [markUnfinished]. */
-    private const val END_TOLERANCE_MS = 1_000L
-
     /** SQLite before Android 11 refuses a statement with more than 999 variables. */
     private const val MAX_IDS_PER_QUERY = 900
 

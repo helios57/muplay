@@ -9,11 +9,13 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.helios57.muplay.designsystem.component.BACK_LABEL
 import io.github.helios57.muplay.integrations.IntegrationService
 import io.github.helios57.muplay.integrations.RequestStatus
 import io.github.helios57.muplay.integrations.requests.RequestCandidate
@@ -47,11 +49,13 @@ class RequestsScreenTest {
   private val requested = mutableListOf<RequestCandidate>()
   private val forgotten = mutableListOf<String>()
   private val opened = mutableListOf<String>()
+  private var backs = 0
 
   private fun show(uiState: RequestsUiState) {
     composeRule.setContent {
       RequestsScreen(
         uiState = uiState,
+        onBack = { backs++ },
         onQueryChange = { queries += it },
         onRequest = { requested += it },
         onForget = { forgotten += it },
@@ -78,16 +82,19 @@ class RequestsScreenTest {
   // ---- the severability contract -----------------------------------------------------------
 
   /**
-   * **Nothing at all** -- not an empty list, not a "no requests yet" card, not a prompt to set a
+   * **Nothing but the way back** -- not an empty list, not a "no requests yet" card, not a prompt to set a
    * service up. A user who runs neither service must see no degradation and no dead UI, and the one
    * affordance that turns the feature on is a settings row rather than this screen.
    *
-   * Everything this screen draws lives inside the `requests:root` list, so its absence is the whole
-   * assertion.
+   * Everything else this screen draws lives inside the `requests:root` list, so its absence is the
+   * whole assertion.
    */
   @Test
-  fun nothingConfiguredRendersNothingAtAll() {
+  fun nothingConfiguredRendersNothingButTheWayBack() {
     show(RequestsUiState.NotConfigured)
+
+    composeRule.onNodeWithContentDescription(BACK_LABEL).performClick()
+    assertThat(backs).isEqualTo(1)
 
     composeRule.onNodeWithTag(ROOT).assertDoesNotExist()
     composeRule.onNodeWithTag(SEARCH).assertDoesNotExist()
@@ -95,7 +102,7 @@ class RequestsScreenTest {
   }
 
   /**
-   * The other half of [nothingConfiguredRendersNothingAtAll], and the reason that one is evidence.
+   * The other half of [nothingConfiguredRendersNothingButTheWayBack], and the reason that one is evidence.
    *
    * [ROOT] is this test's own copy of the tag `RequestsScreen` writes. A copied string that is only
    * ever asserted **absent** passes for two different reasons -- the screen drew nothing, or the
@@ -108,6 +115,7 @@ class RequestsScreenTest {
     show(ready(services = setOf(IntegrationService.LIDARR)))
 
     composeRule.onNodeWithTag(ROOT).assertIsDisplayed()
+    composeRule.onNodeWithText(REQUESTS_TITLE).assertIsDisplayed()
   }
 
   // ---- searching -----------------------------------------------------------------------------

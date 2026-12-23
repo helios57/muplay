@@ -5,5 +5,9 @@
     <service
         android:name="io.github.helios57.muplay.media.OneSessionService"
         android:exported="false" />
+    <!-- The session QueueEditorTest edits, over a player that has nothing to play. -->
+    <service
+        android:name="io.github.helios57.muplay.media.QueueOnlyService"
+        android:exported="false" />
   </application>
 </manifest>

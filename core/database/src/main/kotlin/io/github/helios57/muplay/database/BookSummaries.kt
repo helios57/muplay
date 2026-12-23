@@ -119,6 +119,7 @@ internal object BookSummaries {
       isFinished = isFinished,
       // `0` is `BookSummary`'s own "never opened"; see its declaration.
       lastPlayedAtEpochMs = currentProgress?.lastPlayedAtEpochMs ?: 0L,
+      keepsPlace = BookFinish.keepsPlace(ordered, progress),
     )
   }
 
