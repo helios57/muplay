@@ -19,14 +19,13 @@ import com.atlassian.oai.validator.model.SimpleResponse
  *
  * Scope boundary, deliberate rather than an oversight: [assertValid] always sends
  * `Content-Type: application/json` and can only validate a response the spec itself describes with
- * an `application/json` media type. Seven of the vendored spec's 87 paths — `/rest/download`,
- * `/rest/getAvatar`, `/rest/getCaptions`, `/rest/getCoverArt`, `/rest/getTranscodeStream`,
- * `/rest/hls.m3u8`, `/rest/stream` — declare no `application/json` response at all (binary media,
- * `application/octet-stream`, `text/plain`, `application/vnd.apple.mpegurl`, ...). Those endpoints
- * are not JSON-fixture-shaped in the first place, so there is nothing for a JSON-fixture oracle
- * like this one to validate against for them regardless of this class's own choices; a fixture test
- * for one of those endpoints needs a different kind of oracle (e.g. asserting the raw byte stream
- * or content headers), not this one.
+ * an `application/json` media type. Seven of the vendored spec's 87 paths answer with a file and not
+ * with JSON. Two of them, `/rest/getCaptions` and `/rest/getTranscodeStream`, declare no
+ * `application/json` response at all. The other five — `/rest/download`, `/rest/getAvatar`,
+ * `/rest/getCoverArt`, `/rest/hls.m3u8`, `/rest/stream` — declare one since the refresh of
+ * 2026-12-23, for the *error* document only. So a recorded error of those five can be validated
+ * here; what they answer when it works cannot, and needs a different kind of oracle (e.g. asserting
+ * the raw byte stream or content headers).
  */
 object OpenApiFixtureValidator {
 
@@ -36,7 +35,7 @@ object OpenApiFixtureValidator {
    * The one parsed [OpenApiInteractionValidator] for the whole JVM, built on first access to
    * [assertValid] and reused by every call after that.
    *
-   * Parsing the 453 KB spec is the expensive part of every call; a validator per module or per
+   * Parsing the 458 KB spec is the expensive part of every call; a validator per module or per
    * assertion would multiply that cost across the whole fixture suite and put the tier 1 PR gate
    * budget at risk. `by lazy` (the default `SYNCHRONIZED` mode) gives thread-safe, run-once
    * initialization the same way a Java "initialization-on-demand holder" class would, but with one

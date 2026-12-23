@@ -57,6 +57,9 @@ jobs:
           # report NO DRIFT; anything else on day one means the fetch is wrong rather than that
           # upstream moved.
           #
+          # Refreshed 2026-12-23 from the same URL: 458,267 bytes, still 1.16.1 and 87 paths, now
+          # 198 schemas (video details, and a JSON error document for the binary endpoints).
+          #
           # Two URLs guessed on the way to this one both 404 and are recorded so nobody retries
           # them: `raw.githubusercontent.com/opensubsonic/open-subsonic-api/main/static/
           # open-subsonic-api.json`, and the same path without `static/`.
