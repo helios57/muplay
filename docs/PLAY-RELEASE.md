@@ -404,15 +404,17 @@ things to add to it:
   exact string -- so this is the stacked-dialog shape from the email-list trap above, and
   exact-match-then-take-the-last-enabled clicks the right one both times.
 
-### 300 and 302 went to the internal track, 2026-10-14 and 2026-12-23
+### 300, 302 and 303 went to the internal track, 2026-10-14 and 2026-12-23
 
 The app has moved to another developer account of the owner's. The app signing key and the opt-in
 link came with it unchanged. The browser profile on this machine is signed in to the *old* account,
 which lists no apps: that is the move, not a lost app. Another agent session with access to the new
-account did the upload of 302, so what follows is its report from the console, not measured here.
+account did the uploads of 302 and 303, so what follows is its report from the console, not measured here.
 
 `302 (0.3.2)`, published 2026-12-23 13:20, *Für interne Tester verfügbar*, API 26 or higher, target
 SDK 36. The bundle is the one from the workflow artifact `muplay-v0.3.2`. 301 was never uploaded.
+
+`303 (0.3.3)` followed the same day at 19:40, from `muplay-v0.3.3`, by the same route.
 
 - `mapping.txt` needs no upload of its own: the bundle carries the same file as `proguard.map`
   under `BUNDLE-METADATA`.
