@@ -65,8 +65,8 @@ import kotlinx.coroutines.withContext
  * is the only thread a `Player` may be read from. That rule is why `gainDb` is a **parameter** of
  * [write] rather than something it reads: an earlier draft read `player.currentMediaItem` inside
  * the `withContext` below and two device tests failed with
- * `IllegalStateException: Player is accessed on the wrong thread`. The database work then runs on [Dispatchers.IO] under [ProgressGate]'s lock, and both halves of that
- * matter:
+ * `IllegalStateException: Player is accessed on the wrong thread`. The database work then runs on [writes], a lane of
+ * [Dispatchers.IO], under [ProgressGate]'s lock, and both halves of that matter:
  *
  *  * the **lock** makes the read-modify-write atomic against itself. Without it, a ticker that has
  *    read `isFinished = false` and suspended can be overtaken by the `STATE_ENDED` write and then
@@ -75,7 +75,8 @@ import kotlinx.coroutines.withContext
  *    interleaving.
  *  * the **dispatcher** is what stops [flushBlocking] deadlocking on that lock. `onDestroy` runs on
  *    the main thread; a lock held by a coroutine that needs the main thread to resume could never
- *    be released while `runBlocking` is holding it.
+ *    be released while `runBlocking` is holding it. It is one lane and not the whole pool so that
+ *    writes land in the order they were asked for.
  *
  * No test in this plan discriminates the lock -- a deterministic interleaving test would need a
  * seam into Room's dispatcher that does not exist here -- and that is recorded rather than papered
@@ -109,6 +110,15 @@ class ProgressWriter(
    * the whole of what Plan 6's `attach` needs from this plan.
    */
   private var player: Player = player
+
+  /**
+   * One write at a time and **in the order they were asked for**. The lock in [gate] gives only the
+   * first half: on a pool of threads the second of two writes can get to it first. A seek followed
+   * by a pause is two writes for one row, the place that was left and the place gone to, and the
+   * wrong one won often enough to lose a listener's jump. [lastPlace] then says the new place is
+   * stored, so no tick repairs it while the book is paused.
+   */
+  private val writes = Dispatchers.IO.limitedParallelism(1)
 
   /** Where the player stood when it was last looked at, and when that was. */
   private data class Place(val mediaId: String, val positionMs: Long)
@@ -255,7 +265,7 @@ class ProgressWriter(
    * every persistence point above is a thin wrapper over it.
    *
    * [gainDb] is **passed in rather than read here**, and that is not a style choice. This body runs
-   * on [Dispatchers.IO]; a `Player` may only be read from the thread it was built on, and reading
+   * on [writes]; a `Player` may only be read from the thread it was built on, and reading
    * `player.currentMediaItem` from inside this function throws `IllegalStateException: Player is
    * accessed on the wrong thread` -- measured on `muplay37`, in two tests, on the first run after
    * the gain stamp was added. So every caller reads it on the thread its callback arrived on, the
@@ -272,7 +282,7 @@ class ProgressWriter(
     gainDb: Float?,
     atEpochMs: Long = clock.millis(),
   ) {
-    withContext(Dispatchers.IO) {
+    withContext(writes) {
       gate.writing(mediaId) {
         val existing = dao.find(mediaId)
         dao.upsert(

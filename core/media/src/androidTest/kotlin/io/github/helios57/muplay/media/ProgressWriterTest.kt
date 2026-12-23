@@ -27,6 +27,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.assertj.core.api.Assertions.assertThat
@@ -643,6 +645,33 @@ class ProgressWriterTest {
     harness.onMain { subject.stop() }
   }
 
+  /**
+   * A seek writes the place that was left, and the pause right behind it the place it went to. The
+   * two went to a pool of threads, where the first could land last: one red in CI on 2026-12-23, and
+   * a listener's jump lost for as long as the book stayed paused. Hence many rounds and not one.
+   *
+   * The listener is added by hand because `start()` would add the ticker, which never ends.
+   */
+  @Test
+  fun aPauseRightAfterASeekAlwaysKeepsThePlaceTheSeekWentTo() {
+    val harness = preparedButNotPlaying(songs[0])
+    val subject = ProgressWriter(harness.player, dao, clock, scope)
+    harness.onMain { harness.player.addListener(subject) }
+
+    val lost = (1..SEEK_AND_PAUSE_ROUNDS).filter { round ->
+      val place = 1_000L + round
+      harness.onMain {
+        harness.player.seekTo(place)
+        subject.onIsPlayingChanged(false)
+      }
+      runBlocking { scope.coroutineContext.job.children.toList().joinAll() }
+      row("ticked").positionMs != place
+    }
+
+    assertThat(lost).describedAs("rounds in which the place that was left won").isEmpty()
+    harness.onMain { harness.player.removeListener(subject) }
+  }
+
   @Test
   fun aQueueRestoredWithoutBeingPlayedDoesNotMoveThePlace() {
     // The service loads the last queue on a cold start, at the *rewound* place. Writing that back
@@ -1173,5 +1202,7 @@ class ProgressWriterTest {
     const val ABSENCE_WINDOW_MS = 1_000L
 
     const val POLL_MS = 50L
+
+    const val SEEK_AND_PAUSE_ROUNDS = 500
   }
 }
