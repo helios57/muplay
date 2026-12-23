@@ -404,6 +404,20 @@ things to add to it:
   exact string -- so this is the stacked-dialog shape from the email-list trap above, and
   exact-match-then-take-the-last-enabled clicks the right one both times.
 
+### 300 and 302 went to the internal track, 2026-10-14 and 2026-12-23
+
+The app has moved to another developer account of the owner's. The app signing key and the opt-in
+link came with it unchanged. The browser profile on this machine is signed in to the *old* account,
+which lists no apps: that is the move, not a lost app. Another agent session with access to the new
+account did the upload of 302, so what follows is its report from the console, not measured here.
+
+`302 (0.3.2)`, published 2026-12-23 13:20, *Für interne Tester verfügbar*, API 26 or higher, target
+SDK 36. The bundle is the one from the workflow artifact `muplay-v0.3.2`. 301 was never uploaded.
+
+- `mapping.txt` needs no upload of its own: the bundle carries the same file as `proguard.map`
+  under `BUNDLE-METADATA`.
+- The review page warns that the bundle has native code without debug symbols. It does not block.
+
 ### The two channels really are one certificate — measured 2026-09-08
 
 The argument for replacing Google's generated app signing key was that a GitHub-released APK and a
