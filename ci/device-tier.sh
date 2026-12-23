@@ -32,10 +32,13 @@ modules() {
     sed -e 's|^\./||' -e 's|/src/androidTest$||' -e 's|/|:|g' -e 's|^|:|' | sort
 }
 
+# So that qemu stays under about 9 GB in each: at 10 it met the 13 GB limit of the container.
 shards() {
   case "$1" in
     :app) echo 5 ;;
-    :core:media | :feature:book | :feature:library) echo 2 ;;
+    :feature:player) echo 4 ;;
+    :feature:book | :feature:library) echo 3 ;;
+    :core:media | :feature:requests) echo 2 ;;
     *) echo 1 ;;
   esac
 }
