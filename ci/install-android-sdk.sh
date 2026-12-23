@@ -43,9 +43,12 @@ packages=("platform-tools" "platforms;android-$API" "build-tools;36.0.0")
 "$sdkmanager" "${packages[@]}" > "$tmp/install.log" 2>&1 || { tail -20 "$tmp/install.log" >&2; exit 1; }
 
 if [ "${1:-}" = --emulator ]; then
-  # The system image pulls in the newest emulator as a dependency. The pinned one replaces it.
+  # The system image pulls in the newest emulator as a dependency. The pinned one replaces it,
+  # but its zip has no package.xml, and without one avdmanager says the emulator is not installed.
+  cp "$ANDROID_HOME/emulator/package.xml" "$tmp/package.xml"
   rm -rf "$ANDROID_HOME/emulator"
   fetch "https://dl.google.com/android/repository/emulator-linux_x64-$EMULATOR_BUILD.zip" "$tmp/emulator.zip"
   unzip -q "$tmp/emulator.zip" -d "$ANDROID_HOME"
+  cp "$tmp/package.xml" "$ANDROID_HOME/emulator/package.xml"
 fi
 echo "installed in $ANDROID_HOME: ${packages[*]}"

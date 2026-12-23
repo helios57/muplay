@@ -11,8 +11,8 @@ compose=(docker compose -p "muplay-$JOB_CONTAINER" -f navidrome.compose.yml -f n
 case "${1:-}" in
   up)
     "${compose[@]}" create
-    "${compose[@]}" cp fixtures/Music navidrome:/music
-    "${compose[@]}" cp fixtures/Audiobooks navidrome:/audiobooks
+    "${compose[@]}" cp fixtures/Music/. navidrome:/music
+    "${compose[@]}" cp fixtures/Audiobooks/. navidrome:/audiobooks
     "${compose[@]}" up -d --wait
     ;;
   down) "${compose[@]}" down -v ;;
