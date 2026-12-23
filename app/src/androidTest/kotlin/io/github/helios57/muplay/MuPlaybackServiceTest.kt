@@ -918,7 +918,7 @@ class MuPlaybackServiceTest {
       controller.shuffleModeEnabled = true
     }
     awaitState("the pause") { onMain { !controller.isPlaying } }
-    val leftAt = onMain { controller.currentPosition }
+    val leftAt = settledPosition()
 
     onMain {
       connection.release()
@@ -1294,18 +1294,21 @@ class MuPlaybackServiceTest {
   /**
    * Stops the service and waits until it is gone. Anything still bound to it keeps it alive, and a
    * test about its second life then runs in its first one and passes.
+   *
+   * It is stopped again for as long as it is there: Media3 calls `startForegroundService` on itself
+   * for every notification it posts, and the one for a pause just before arrives after a single stop.
    */
   @Suppress("DEPRECATION") // Still answers for an app's own services, which is all this asks.
   private fun stopTheService() {
-    context.stopService(Intent(context, MuPlaybackService::class.java))
     val services = context.getSystemService(ActivityManager::class.java)
     try {
       awaitState("the service to be gone") {
+        context.stopService(Intent(context, MuPlaybackService::class.java))
         services.getRunningServices(Int.MAX_VALUE)
           .none { it.service.className == MuPlaybackService::class.java.name }
       }
     } catch (stillThere: AssertionError) {
-      // It stays for as long as somebody is bound, and only the system knows who that is.
+      // Somebody is bound or starts it again, and only the system knows who that is.
       throw AssertionError("${stillThere.message}\n${shell("dumpsys activity services ${context.packageName}")}")
     }
   }
@@ -1337,6 +1340,24 @@ class MuPlaybackServiceTest {
         "state=${onMain { controller.playbackState }} isPlaying=${onMain { controller.isPlaying }} " +
         "error=${onMain { controller.playerError }}",
     )
+  }
+
+  /**
+   * Where a paused player really stands. For a moment after the pause it still corrects itself by
+   * what the audio output had left to play: 1334 ms and then 1483 ms, measured.
+   */
+  private fun settledPosition(): Long {
+    var position = onMain { controller.currentPosition }
+    var since = System.currentTimeMillis()
+    awaitState("the position to settle") {
+      val now = onMain { controller.currentPosition }
+      if (now != position) {
+        position = now
+        since = System.currentTimeMillis()
+      }
+      System.currentTimeMillis() - since >= SETTLED_MS
+    }
+    return position
   }
 
   private fun awaitState(description: String, condition: () -> Boolean) {
@@ -1460,6 +1481,9 @@ class MuPlaybackServiceTest {
      */
     const val FASTER = 1.5f
     const val POLL_MS = 50L
+
+    /** Longer than a paused player goes on correcting its position. */
+    const val SETTLED_MS = 1_000L
 
     /**
      * The countdown the wiring test sets. Long enough that the halfway control is a real reading

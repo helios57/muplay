@@ -2544,3 +2544,19 @@ stays set on the AVD), so an app of ours that hangs shows no dialog there either
 
 A test that starts "the first of two" on another thread does not know which began first. Under load
 the second did, and rightly won. `launch(start = CoroutineStart.UNDISPATCHED)` is what a tap is.
+
+## A Media3 service starts itself again after `stopService`, and a paused player still moves
+
+Measured 2026-12-23, one red in about twenty runs of `aPausedQueueComesBackAtTheSecondItWasLeftAt...`,
+twice for reasons that looked like the app and were not.
+
+- **"The service never went away."** `dumpsys activity services <package>` settled it: no binding was
+  held (`hasBound=false`), but `startRequested=true`. `MediaNotificationManager` calls
+  `startForegroundService` on its own service for **every** notification it posts, and the one for a
+  pause arrives some 200 ms after it. A single `stopService` before that is undone. Stop it again
+  until it is gone. An open binding is the other reason, and then the dump names who holds it.
+- **"It came back 284 ms off."** A player goes on correcting its position after the pause, by what the
+  audio output had left: 1334 ms, then 1483 ms. Read a position to compare with once it stands still.
+
+A device build in CI needs a 4 GB Gradle heap (`mergeExtDexDebugAndroidTest` ran out at 2 GB), and
+`ci/device-tier.sh` splits a suite so that qemu stays under about 9 GB of the container's 13.
