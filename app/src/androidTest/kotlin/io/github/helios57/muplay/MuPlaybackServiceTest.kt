@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.service.notification.StatusBarNotification
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -1298,10 +1299,20 @@ class MuPlaybackServiceTest {
   private fun stopTheService() {
     context.stopService(Intent(context, MuPlaybackService::class.java))
     val services = context.getSystemService(ActivityManager::class.java)
-    awaitState("the service to be gone") {
-      services.getRunningServices(Int.MAX_VALUE)
-        .none { it.service.className == MuPlaybackService::class.java.name }
+    try {
+      awaitState("the service to be gone") {
+        services.getRunningServices(Int.MAX_VALUE)
+          .none { it.service.className == MuPlaybackService::class.java.name }
+      }
+    } catch (stillThere: AssertionError) {
+      // It stays for as long as somebody is bound, and only the system knows who that is.
+      throw AssertionError("${stillThere.message}\n${shell("dumpsys activity services ${context.packageName}")}")
     }
+  }
+
+  private fun shell(command: String): String {
+    val output = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+    return ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().use { it.readText() }
   }
 
   private fun <T> onMain(block: () -> T): T {

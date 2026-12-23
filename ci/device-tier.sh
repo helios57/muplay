@@ -132,7 +132,8 @@ run_shard() {
 }
 
 echo "== building ${selected[*]}"
-./gradlew "${selected[@]/%/:assembleDebugAndroidTest}" :app:assembleDebug
+# Several dex merges at once do not fit the 2 GB of `gradle.properties`, and nothing else runs yet.
+./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" "${selected[@]/%/:assembleDebugAndroidTest}" :app:assembleDebug
 ./gradlew --stop > /dev/null
 
 create_avd

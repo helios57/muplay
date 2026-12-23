@@ -64,7 +64,10 @@ jobs:
       # The *whole* coverage table, against merged JVM and instrumented data, which only exists
       # here. `pr.yml` enforces the part that needs no device.
       - name: Coverage gate
-        run: docker exec "muplay-device-$(cat /etc/hostname)" ./gradlew jacocoTestReport jacocoTestCoverageVerification
+        run: |
+          docker exec "muplay-device-$(cat /etc/hostname)" ./gradlew \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" \
+            jacocoTestReport jacocoTestCoverageVerification
 
       - name: Stop the containers
         if: always()
