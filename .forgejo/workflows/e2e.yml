@@ -1,0 +1,82 @@
+name: E2E
+
+# Tier 2, the only tier that runs the app itself: the real debug APK on a real emulator, against
+# the same pinned Navidrome the live tests use. It is also the only source of *instrumented*
+# coverage, so the whole coverage table is enforced here.
+#
+# It runs on Forgejo, not on GitHub, which is a mirror (see CLAUDE.md). A GitHub runner has 15 GB of
+# RAM, and the emulator outgrows that part-way through.
+#
+# The runner's job container has no /dev/kvm, and `container.options: --device` is accepted there
+# and has no effect. So the tier runs in a container beside the job, which dockerd does give the
+# device. `--volumes-from` carries the checkout into it (a bind mount would come up empty) and
+# `--network container:` gives both one localhost, where Navidrome answers too.
+#
+# What runs is `ci/device-tier.sh`, which finds the modules in the tree. Read its header for what a
+# red means and for why the emulator is restarted between suites.
+on:
+  pull_request:
+    paths-ignore: ["docs/**", "play/**", "**.md"]
+  push:
+    branches: [master]
+    paths-ignore: ["docs/**", "play/**", "**.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The dockerd beside the job, on its bridge's gateway. There is no socket.
+  DOCKER_HOST: tcp://172.17.0.1:2375
+
+jobs:
+  device:
+    # The disk-backed pool: it has room for the system image, and it runs one job at a time.
+    runs-on: bigdisk
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the device container
+        run: |
+          docker build -f ci/Dockerfile.device -t muplay-device ci
+          self="$(cat /etc/hostname)"
+          # 13 GB, below the pool's own 16: running out ends this container and not the dockerd
+          # that other projects' jobs use too. Gradle's downloads stay in a volume between runs.
+          docker run -d --name "muplay-device-$self" --init \
+            --volumes-from "$self" --network "container:$self" --device /dev/kvm \
+            --memory 13g --memory-swap 13g -v muplay-gradle:/root/.gradle \
+            -e CI=true -e GRADLE_OPTS=-Dorg.gradle.workers.max=6 \
+            -w "$PWD" muplay-device sleep infinity
+          docker exec "muplay-device-$self" emulator -accel-check
+
+      - name: Start Navidrome
+        run: ./ci/navidrome-in-job.sh up
+
+      - name: Configure libraries
+        # Names the two libraries "Music" and "Audiobooks", which is what the journeys look for.
+        run: ./ci/configure-libraries.sh
+
+      - name: Instrumented tests, every module
+        run: docker exec "muplay-device-$(cat /etc/hostname)" ./ci/device-tier.sh
+
+      # The *whole* coverage table, against merged JVM and instrumented data, which only exists
+      # here. `pr.yml` enforces the part that needs no device.
+      - name: Coverage gate
+        run: docker exec "muplay-device-$(cat /etc/hostname)" ./gradlew jacocoTestReport jacocoTestCoverageVerification
+
+      - name: Stop the containers
+        if: always()
+        run: |
+          docker rm -f "muplay-device-$(cat /etc/hostname)" || true
+          ./ci/navidrome-in-job.sh down
+
+      - name: Upload reports
+        if: failure()
+        uses: forgejo/upload-artifact@v4
+        with:
+          name: e2e-reports
+          path: |
+            **/build/outputs/androidTest-results/**
+            **/build/reports/jacoco/**

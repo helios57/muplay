@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Debug-only manifest overlay. The one thing it adds is cleartext HTTP, which the Tier 2 emulator
-  journey (.github/workflows/e2e.yml, FirstRunJourneyTest) needs: the local Navidrome container
+  journey (.forgejo/workflows/e2e.yml, FirstRunJourneyTest) needs: the local Navidrome container
   from ci/navidrome.compose.yml serves plain HTTP on port 4533, reached from the emulator over
   `adb reverse tcp:4533 tcp:4533` as http://localhost:4533.
 

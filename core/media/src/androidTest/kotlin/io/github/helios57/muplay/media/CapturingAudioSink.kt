@@ -13,7 +13,7 @@ import java.nio.ByteBuffer
 /**
  * Captures every PCM frame the decoder produced, upstream of the `AudioTrack`.
  *
- * Upstream matters: the CI emulator boots with `-no-audio` (`.github/workflows/e2e.yml`), and this
+ * Upstream matters: the CI emulator boots with `-no-audio` (`.forgejo/workflows/e2e.yml`), and this
  * measurement must not depend on a sound card existing. The `TeeAudioProcessor` this backs sits
  * inside the `DefaultAudioSink`'s processor chain, *after* Media3's own `TrimmingAudioProcessor` --
  * which is the processor that applies the encoder delay and padding read from an MP3's Xing/LAME

@@ -19,7 +19,7 @@
 #   java.net.ConnectException: Failed to connect to localhost/127.0.0.1:4533
 #
 # -- immediately, on every request, while `curl http://localhost:4533/ping` on the host answers 200.
-# `.github/workflows/e2e.yml` runs this too, so CI and local runs face the same device state.
+# `ci/device-tier.sh` runs this too, so CI and local runs face the same device state.
 #
 # --- The emulator this expects to be talking to ------------------------------------------------
 #
@@ -29,7 +29,7 @@
 #       -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot \
 #       -feature Minigbm -prop qemu.hardware.gralloc=minigbm
 #
-# `.github/workflows/e2e.yml` passes the same list as `emulator-options`. The last two switch the
+# `ci/device-tier.sh` passes the same list. The last two switch the
 # guest from the goldfish ("ranchu") gralloc implementation to minigbm, and without them this
 # emulator + system-image pair cannot run an instrumented UI test at all:
 #
@@ -62,16 +62,12 @@ set -euo pipefail
 
 readonly NAVIDROME_PORT=4533
 
-# The AVD coordinates, and the only copy of them outside `.github/workflows/e2e.yml`'s own job
-# `env:` block. `ConventionTest`'s "the emulator coordinates in e2e yml and prepare-emulator sh
-# cannot drift apart" reads both files and fails the build if they disagree, and also asserts the
-# workflow's `android-emulator-runner` inputs actually read that `env:` block rather than
-# hardcoding a literal beside it -- the same kind of mechanism `LIVE_NAVIDROME_TEST_TASK_NAME`
-# gets, rather than a comment asking for hand-sync.
+# The AVD coordinates, and the only copy of them. `ci/install-android-sdk.sh` installs the image
+# and `ci/device-tier.sh` creates the AVD from the values below, and `ConventionTest`'s "the emulator
+# coordinates are declared in prepare-emulator sh and nowhere else" holds both to that.
 #
-# `37.0`, not `37`: `reactivecircus/android-emulator-runner` interpolates its `api-level` verbatim
-# into `platforms;android-<level>` and `system-images;android-<level>;<target>;<arch>`, and there
-# is no `android-37` package -- API 36 has a bare alias, API 37 does not (only 37.0, 37.1 and
+# `37.0`, not `37`: the level goes verbatim into `platforms;android-<level>` and
+# `system-images;android-<level>;<target>;<arch>`, and there is no `android-37` package -- API 36 has a bare alias, API 37 does not (only 37.0, 37.1 and
 # 37.2-beta*). `api-level: 37` shipped once and could not create an AVD at all.
 readonly EMULATOR_API_LEVEL=37.0
 readonly EMULATOR_TARGET=google_apis

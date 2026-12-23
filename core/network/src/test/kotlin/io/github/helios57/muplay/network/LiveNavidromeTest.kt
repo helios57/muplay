@@ -34,11 +34,11 @@ import org.junit.jupiter.api.Test
  * `@Tag("live")`: excluded from the default `test`/`testDebugUnitTest` task (see
  * `Testing.kt`'s `configureJUnit5`, which calls `excludeTags("live")` project-wide) — this class
  * needs a real container listening on `localhost:4533`, which is not true for a plain
- * `./gradlew test` in a developer's inner loop, nor in this repo's static-analysis or
- * unit+integration CI jobs. Only the dedicated `liveNavidromeTest` Gradle task (root
+ * `./gradlew test` in a developer's inner loop, nor in
+ * the other steps of the CI job. Only the dedicated `liveNavidromeTest` Gradle task (root
  * `build.gradle.kts`, registered against `:core:network` only) includes it, run by the
- * `live-navidrome` job in `.github/workflows/pr.yml` after that job starts the container via
- * `docker compose -f ci/navidrome.compose.yml up -d --wait` and runs `ci/configure-libraries.sh`.
+ * job in `.forgejo/workflows/pr.yml` after `ci/navidrome-in-job.sh up` has started the container
+ * and `ci/configure-libraries.sh` has named its libraries.
  *
  * Credentials, port and seeded content match those two files exactly:
  * `ND_DEVAUTOCREATEADMINPASSWORD=testpass` (there is no `ND_DEFAULTADMINPASSWORD` — see

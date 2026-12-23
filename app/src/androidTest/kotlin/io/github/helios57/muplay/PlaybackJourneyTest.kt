@@ -80,7 +80,7 @@ import org.junit.runner.RunWith
  * Preconditions this test cannot establish for itself — the container being up,
  * `adb reverse tcp:4533 tcp:4533`, and the emulator's `-feature Minigbm -prop
  * qemu.hardware.gralloc=minigbm` boot flags — are all handled by `ci/prepare-emulator.sh`, which
- * `.github/workflows/e2e.yml` runs and which a local run must run too. A missing `adb reverse`
+ * `.forgejo/workflows/e2e.yml` runs and which a local run must run too. A missing `adb reverse`
  * does **not** fail loudly: the app's connect attempt times out silently, and this suite then dies
  * in [reachLibraryScreen]'s first `waitUntil`, naming nothing.
  *

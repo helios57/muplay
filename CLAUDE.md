@@ -13,6 +13,20 @@ public mirror, which is where releases and the APK go and where strangers read t
     origin   https://forgejo.lu-mi.ch/helios157/muplay.git   (private, default branch `master`)
     github   git@github.com:helios57/muplay.git              (public mirror)
 
+**The tests run on Forgejo** (`.forgejo/workflows/`, since 2026-12-23), and GitHub runs only
+`release.yml` on a `v*` tag, because the signing secrets are there. Forgejo stops reading
+`.github/workflows` as soon as `.forgejo/workflows` exists. What the runners there do differently:
+
+- `runs-on: bigdisk`, one job at a time and shared with other projects. `ubuntu-latest` keeps
+  docker's files in a small RAM disk everybody uses; no Android build belongs there.
+- No Android SDK in the image: `ci/install-android-sdk.sh`.
+- No docker socket. `DOCKER_HOST=tcp://172.17.0.1:2375`, and that dockerd runs *beside* the job: a
+  bind mount from the checkout comes up **empty without an error**, and a published port is not on
+  the job's localhost. `ci/navidrome-in-job.sh` copies the fixtures in and joins the job's network.
+- `container.options: --device` is accepted and ignored. A sibling container started with
+  `docker run --device /dev/kvm --volumes-from <job>` has it; `e2e.yml` does that.
+- `actions/upload-artifact@v4` and later refuse to run; use `forgejo/upload-artifact@v4`.
+
 **Push to `origin`.** A Forgejo push-mirror with `sync_on_commit` forwards every push to GitHub
 within seconds, so the mirror needs nothing from you. Pushing straight to `github` is not
 forbidden and is how this repository was run until now, but it puts the mirror ahead of its
@@ -146,8 +160,8 @@ row about twenty minutes in with
 
 part-way through the fifth of twelve suites, no failing test in the log and 83 GB free on disk.
 It died *later* each run as the earlier suites warmed up, which is what climbing into a ceiling
-looks like rather than a timeout. `ci/ci-memory-sampler.sh` is in that job to turn the inference
-into an observation; read its header before removing it.
+looks like rather than a timeout. The device tier runs on Forgejo now, and
+`ci/device-tier.sh` restarts the emulator between suites and prints its size after each one.
 
 So when sizing a runner for the device tier, budget from the ratio and not from `hw.ramSize`:
 **~32 GB of RAM for a 4 GB AVD**, plus the Gradle and Kotlin daemons. And on this host, `free -h`
@@ -623,7 +637,9 @@ act on — a merge gate, a floor measurement, a falsification — and let the ca
 speed up ordinary iteration. If a failure names a path outside your own tree,
 suspect this before you suspect your change.
 
-## The emulator job's module list is hand-written, and it silently omitted two
+## The emulator job's module list was hand-written, and it silently omitted two
+
+*(`ci/device-tier.sh` finds the modules itself since 2026-12-23. The lesson is why.)*
 
 Plan 3 Task 10 measured that `.github/workflows/e2e.yml` ran
 `:core:database`, `:core:media` and `:app` — and **not** `:feature:player`'s 24

@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test
  *
  * `@Tag("live")`, so it is excluded from every ordinary `test` task (`Testing.kt`'s
  * `configureJUnit5` calls `excludeTags("live")` project-wide) and included only by
- * `:core:cast:liveNavidromeTest`, which the `live-navidrome` job in `.github/workflows/pr.yml`
+ * `:core:cast:liveNavidromeTest`, which the `live-navidrome` job in `.forgejo/workflows/pr.yml`
  * runs after starting the container and running `ci/configure-libraries.sh`.
  *
  * What this class is for, and what `MediaProxyServerTest` cannot do: every assertion there is

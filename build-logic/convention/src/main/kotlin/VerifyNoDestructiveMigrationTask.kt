@@ -21,7 +21,7 @@ import org.gradle.api.tasks.TaskAction
  * after successive re-reviews found the earlier ones were not enough on their own:
  *
  * 1. This task must actually run in CI on every PR, not merely exist and be reachable by name --
- *    see the explicit step in `.github/workflows/pr.yml`.
+ *    see the explicit step in `.forgejo/workflows/pr.yml`.
  * 2. Because the call site is legitimate and required throughout the rest of this plan (see the
  *    comment at its one call site, `DataModule.provideDatabase`), a task that ran in CI and simply
  *    failed on the call's presence would fail every PR from the moment it was added -- so passing

@@ -22,8 +22,8 @@ internal const val LIVE_NAVIDROME_TEST_TASK_NAME = "liveNavidromeTest"
  *
  * Every ordinary `Test` task excludes tests tagged `"live"` (`core/network`'s
  * `LiveNavidromeTest`, so far): those need a real Navidrome container listening on
- * `localhost:4533`, which is not true for a plain `./gradlew test` in a developer's inner loop, in
- * the static-analysis job, or in the unit+integration job (`.github/workflows/pr.yml`). Only the
+ * `localhost:4533`, which is not true for a plain `./gradlew test` in a developer's inner loop, or
+ * in the other steps of the CI job (`.forgejo/workflows/pr.yml`). Only the
  * dedicated [LIVE_NAVIDROME_TEST_TASK_NAME] task (root `build.gradle.kts`, `:core:network`-only)
  * includes them — see that task's own comment for why a separate task, rather than a `-P` flag or
  * a profile, is what draws this line.

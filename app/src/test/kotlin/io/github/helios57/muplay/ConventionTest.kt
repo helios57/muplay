@@ -363,27 +363,14 @@ class ConventionTest {
   }
 
   @Test
-  fun `the emulator coordinates in e2e yml and prepare-emulator sh cannot drift apart`() {
-    // Tier 2's AVD is named by three strings that must agree in two files: the job `env:` block in
-    // .github/workflows/e2e.yml (which the `reactivecircus/android-emulator-runner` step reads)
-    // and `ci/prepare-emulator.sh`'s own `readonly` declarations (which it checks the *running*
-    // device against). Nothing but this test stops them drifting -- and the drift is not
-    // hypothetical: this gate shipped once with `api-level: 37` while the script's own header
-    // already said `system-images;android-37.0;...`. There is no `platforms;android-37` or
-    // `system-images;android-37;google_apis;x86_64` package (API 36 has a bare alias, API 37 does
-    // not), so the job could not create an AVD at all -- a required gate that had never run.
-    //
-    // Same shape as the LIVE_NAVIDROME_TEST_TASK_NAME assertion above, for the same reason: a
-    // comment asking two files to be kept in sync is not a mechanism.
-    val workflow = File(repoRoot(), ".github/workflows/e2e.yml").readText()
-    val script = File(repoRoot(), "ci/prepare-emulator.sh").readText()
+  fun `the emulator coordinates are declared in prepare-emulator sh and nowhere else`() {
+    // `ci/prepare-emulator.sh` checks the *running* device against these, so whatever installs the
+    // system image and creates the AVD has to use the same ones. They were once written down twice,
+    // and this gate shipped with `api-level: 37`, for which Google publishes no package.
+    val declaring = File(repoRoot(), "ci/prepare-emulator.sh").readText()
+    val readers = listOf("ci/install-android-sdk.sh", "ci/device-tier.sh")
+      .associateWith { File(repoRoot(), it).readText() }
 
-    // `EMULATOR_RAM_MB` and `EMULATOR_DATA_PARTITION` joined the list after Tier 2's 99th
-    // consecutive failure. They are the AVD's *hardware*, which nothing here had ever named, and
-    // leaving them to `avdmanager`'s defaults is what made this job unable to boot a guest at all
-    // -- so they are exactly the kind of coordinate this test exists to hold. `prepare-emulator.sh`
-    // checks the running device against both, so they need the same anti-drift mechanism as the
-    // three above rather than a comment.
     listOf(
       "EMULATOR_API_LEVEL",
       "EMULATOR_TARGET",
@@ -392,51 +379,36 @@ class ConventionTest {
       "EMULATOR_DATA_PARTITION",
       "EMULATOR_PROFILE",
     ).forEach { name ->
-      val fromWorkflow = Regex("""^\s*$name:\s*"?([^"\s#]+)"?\s*$""", RegexOption.MULTILINE)
-        .find(workflow)?.groupValues?.get(1)
-      val fromScript = Regex("""^readonly $name=([^\s#]+)\s*$""", RegexOption.MULTILINE)
-        .find(script)?.groupValues?.get(1)
-
-      // A pattern that stops matching either declaration must fail here too, not silently compare
-      // two nulls as equal -- the same principle as the very first test in this class.
-      assertThat(fromWorkflow).describedAs("$name in .github/workflows/e2e.yml").isNotNull()
-      assertThat(fromScript).describedAs("$name in ci/prepare-emulator.sh").isNotNull()
-      assertThat(fromWorkflow).describedAs("$name: e2e.yml vs ci/prepare-emulator.sh")
-        .isEqualTo(fromScript)
+      assertThat(Regex("""^readonly $name=[^\s#]+\s*$""", RegexOption.MULTILINE).findAll(declaring).count())
+        .describedAs("declarations of $name in ci/prepare-emulator.sh")
+        .isEqualTo(1)
+      assertThat(readers.getValue("ci/device-tier.sh"))
+        .describedAs("ci/device-tier.sh must create the AVD from $name")
+        .contains("coordinate $name)")
+      readers.forEach { (path, script) ->
+        assertThat(Regex("""^\s*(?:readonly |export )?$name=""", RegexOption.MULTILINE).containsMatchIn(script))
+          .describedAs("$path declares its own $name")
+          .isFalse()
+      }
     }
-
-    // ...and the action's own inputs must actually read those variables. Without this the `env:`
-    // block above could sit there agreeing with the script perfectly while the step it is supposed
-    // to feed passes a hardcoded literal, which is precisely the defect this test exists to catch.
-    //
-    // Whole-line matches, not `contains`: `system-image-api-level: ${{ env.EMULATOR_API_LEVEL }}`
-    // *contains* the string `api-level: ${{ env.EMULATOR_API_LEVEL }}`, so a substring assertion
-    // passes a workflow whose `api-level:` was replaced by a literal. Confirmed by injection --
-    // the substring form did exactly that.
-    mapOf(
-      "api-level" to "EMULATOR_API_LEVEL",
-      "system-image-api-level" to "EMULATOR_API_LEVEL",
-      "target" to "EMULATOR_TARGET",
-      "arch" to "EMULATOR_ARCH",
-      // No counterpart in prepare-emulator.sh -- an emulator build id is not something a booted
-      // device reports -- so this one is only held to reading the job `env:`, which is what keeps
-      // the workflow's preflight check and the action's own download pointed at the same value.
-      "emulator-build" to "EMULATOR_BUILD",
-      // The action writes these two into the AVD's `config.ini` as `hw.ramSize` and
-      // `disk.dataPartition.size`. Held here for the same reason as the rest: the `env:` block
-      // could agree with the script perfectly while the step that builds the AVD ignored it.
-      "ram-size" to "EMULATOR_RAM_MB",
-      "disk-size" to "EMULATOR_DATA_PARTITION",
-      "profile" to "EMULATOR_PROFILE",
-    ).forEach { (input, variable) ->
-      val line = Regex(
-        """^\s*${Regex.escape(input)}:\s*\$\{\{\s*env\.$variable\s*\}\}\s*$""",
-        RegexOption.MULTILINE,
-      )
-      assertThat(line.containsMatchIn(workflow))
-        .describedAs("e2e.yml must pass `$input:` as \${'$'}{{ env.$variable }}, not a literal")
-        .isTrue()
+    listOf("EMULATOR_API_LEVEL", "EMULATOR_TARGET", "EMULATOR_ARCH").forEach { name ->
+      assertThat(readers.getValue("ci/install-android-sdk.sh"))
+        .describedAs("ci/install-android-sdk.sh must install the image of $name")
+        .contains("coordinate $name)")
     }
+  }
+
+  /**
+   * GitHub is a mirror. Its one workflow makes the public release; every test runs on Forgejo, which
+   * stops reading `.github/workflows` the moment `.forgejo/workflows` exists. A test workflow that
+   * slips back into `.github` would run on a machine the emulator does not fit on, and nowhere else.
+   */
+  @Test
+  fun `only the release workflow is left to the GitHub mirror`() {
+    assertThat(File(repoRoot(), ".github/workflows").list().orEmpty().toList())
+      .containsExactly("release.yml")
+    assertThat(File(repoRoot(), ".forgejo/workflows").list().orEmpty().toList())
+      .contains("pr.yml", "e2e.yml")
   }
 
   /**
@@ -463,9 +435,9 @@ class ConventionTest {
    * **Every module that has instrumented tests is named in the one job that runs them.**
    *
    * A module can grow a `src/androidTest` source set, fill it with tests, wire coverage floors to
-   * the data they produce, and have not one of them ever run in CI -- because the emulator job's
-   * `script:` block is a hand-written list of Gradle task paths and nothing checks it against the
-   * repository. That is not hypothetical: `:feature:player` gained 24 instrumented tests in Plan 3
+   * the data they produce, and have not one of them ever run in CI. The emulator job's list of
+   * Gradle task paths used to be written by hand; `ci/device-tier.sh` finds the modules now, and this
+   * holds what it finds against this class's own scan. It is not hypothetical: `:feature:player` gained 24 instrumented tests in Plan 3
    * Task 9 (the positional assertions that are the only thing between a title/artist swap and a
    * green build, plus two that dump the whole semantics tree and require it to carry neither an
    * auth token nor a salt) and Task 10 found that no CI job had ever run any of them.
@@ -475,13 +447,12 @@ class ConventionTest {
    * module's `requiresInstrumentedData` floors on its own, so the gate stayed green over 24 tests
    * that never ran. A test suite and the coverage it happens to produce are different things.
    *
-   * Whole-word matching on `:<path>:connectedDebugAndroidTest`, and the discovered module list is
-   * asserted non-empty first, so a scan that found nothing cannot report success -- the failure
+   * The discovered module list is asserted non-empty first, so a scan that found nothing cannot report success -- the failure
    * mode this project has now recorded five times.
    */
   @Test
   fun `every module with instrumented tests is run by the emulator job`() {
-    val workflowFile = File(repoRoot(), ".github/workflows/e2e.yml")
+    val workflowFile = File(repoRoot(), ".forgejo/workflows/e2e.yml")
     val workflow = workflowFile.readText()
 
     val modulesWithDeviceTests = moduleBuildFiles()
@@ -497,36 +468,25 @@ class ConventionTest {
     // this test while the whole journey tier went unrun.
     assertThat(modulesWithDeviceTests).contains(":app", ":core:media")
 
-    // **Every** such line, not `singleOrNull`. It was `singleOrNull` while this job had one
-    // emulator step; Plan 5 Task 8 added a second (a Wear OS image, with its own
-    // `./gradlew :wear:connectedDebugAndroidTest`), and `singleOrNull` over two matches returns
-    // null -- so the rule would have failed with "must have exactly one line" while the thing it
-    // guards was in fact correct. Comment lines are dropped for the same reason `gradleTaskTokens`
-    // drops them: the prose around these steps names the task.
-    //
-    // The vacuity guard is unchanged in force, only in wording: a scan that found no invoking line
-    // at all must fail here rather than report every module missing (or, worse, none).
-    val scriptLines = workflow.lines()
+    // Asked, not read: the script finds the modules itself, and this is the list it would run.
+    val process = ProcessBuilder("bash", "ci/device-tier.sh", "--list")
+      .directory(repoRoot())
+      .redirectErrorStream(true)
+      .start()
+    val listed = process.inputStream.bufferedReader().readLines()
+    assertThat(process.waitFor()).describedAs("exit status of ci/device-tier.sh --list: $listed").isZero()
+    assertThat(listed).containsExactlyInAnyOrderElementsOf(modulesWithDeviceTests)
+
+    // And the job runs all of it: the script with no arguments, on a line of its own.
+    val commands = workflow.lines()
       .filterNot { it.trimStart().startsWith("#") }
-      .filter { it.contains("connectedDebugAndroidTest") }
-    assertThat(scriptLines)
-      .describedAs(
-        "${workflowFile.path} must have at least one line invoking connectedDebugAndroidTest; " +
-          "this test cannot check a list it cannot find",
-      )
-      .isNotEmpty()
-
-    val missing = modulesWithDeviceTests.filterNot { module ->
-      scriptLines.any { it.contains("$module:connectedDebugAndroidTest") }
-    }
-    assertThat(missing)
-      .describedAs(
-        "${workflowFile.path}'s emulator script does not run these modules' instrumented tests, " +
-          "so they exist and never execute in CI",
-      )
-      .isEmpty()
+      .filter { it.contains("device-tier.sh") }
+    assertThat(commands)
+      .describedAs("${workflowFile.path} must run ci/device-tier.sh once, with no module named")
+      .singleElement()
+      .asString()
+      .endsWith("./ci/device-tier.sh")
   }
-
 
   /**
    * **Every module with instrumented tests has those sources compiled by the fast tier.**
@@ -719,7 +679,7 @@ class ConventionTest {
 
   @Test
   fun `every module with instrumented tests is compiled by the fast tier`() {
-    val workflowFile = File(repoRoot(), ".github/workflows/pr.yml")
+    val workflowFile = File(repoRoot(), ".forgejo/workflows/pr.yml")
     val workflow = workflowFile.readText()
 
     val modulesWithDeviceTests = moduleBuildFiles()
@@ -754,7 +714,7 @@ class ConventionTest {
 
   @Test
   fun `pr yml still runs the destructive-migration gate, unqualified`() {
-    val workflowFile = File(repoRoot(), ".github/workflows/pr.yml")
+    val workflowFile = File(repoRoot(), ".forgejo/workflows/pr.yml")
     val workflow = workflowFile.readText()
 
     // The bare task name, not module-qualified: AndroidRoomConventionPlugin registers this task
@@ -2273,6 +2233,11 @@ class ConventionTest {
   // ------------------------------------------------------------------------------------------
 
   /** The workflow a tag push runs. Named once, for both rules below. */
+  /** Forgejo's and GitHub's, since either can run a gate and either could leak a key. */
+  private fun workflowFiles(): List<File> = listOf(".forgejo/workflows", ".github/workflows")
+    .flatMap { File(repoRoot(), it).listFiles().orEmpty().toList() }
+    .filter { it.extension == "yml" }
+
   private fun releaseWorkflow(): File = File(repoRoot(), ".github/workflows/release.yml")
 
   /** The exact declaration `RELEASE_CHECK_EXCLUSIONS` is written as, named once. */
@@ -2457,7 +2422,7 @@ class ConventionTest {
       .isEmpty()
 
     // No workflow may carry key material inline, in any file. A PEM block is what that looks like.
-    val workflows = File(root, ".github/workflows").listFiles().orEmpty().filter { it.extension == "yml" }
+    val workflows = workflowFiles()
     assertThat(workflows).describedAs("workflow files").isNotEmpty()
     assertThat(workflows.filter { it.readText().contains("-----BEGIN") }.map { it.name })
       .describedAs("a PEM block in a workflow file is key material committed to this repository")
@@ -2515,7 +2480,7 @@ class ConventionTest {
       .describedAs("build-logic modules with a src/test source set")
       .isNotEmpty()
 
-    val workflows = File(root, ".github/workflows").listFiles().orEmpty().filter { it.extension == "yml" }
+    val workflows = workflowFiles()
     assertThat(workflows).describedAs("workflow files").isNotEmpty()
     // Comments stripped by `gradleTaskTokens`, and load-bearing here too: the step added for this
     // rule explains at length what lives in `build-logic`'s test source set, naming it.

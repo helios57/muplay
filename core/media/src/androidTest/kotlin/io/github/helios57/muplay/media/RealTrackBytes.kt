@@ -13,7 +13,7 @@ import okhttp3.Request
  *
  * Not a fixture copied into `src/androidTest/assets`: `ci/seed-fixtures.sh` builds those four
  * files and `ci/fixtures.md5` pins them, and a second copy is a second thing to keep in sync that
- * nothing checks. `.github/workflows/e2e.yml` starts the container and `ci/prepare-emulator.sh`
+ * nothing checks. `.forgejo/workflows/e2e.yml` starts the container and `ci/prepare-emulator.sh`
  * sets up `adb reverse tcp:4533 tcp:4533`, so `http://localhost:4533` reaches it from the guest.
  *
  * One helper for the whole module rather than a private copy per test class: two ways to fetch the

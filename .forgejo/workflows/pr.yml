@@ -1,26 +1,39 @@
-name: PR
+name: Checks
 
-# Triggers on `master` — this repository's actual default branch (`git branch -a` / GitHub both
-# confirm it). The Java implementation's version of this file triggered on `main`, a branch that
-# does not exist here, so it silently never ran on any push — a gate that cannot fire is worse than
-# no gate. Do not "fix" this back to `main` without first checking the default branch again.
+# Everything that needs no emulator. The emulator tier is `e2e.yml`.
+#
+# Both run on Forgejo, not on GitHub: `github.com/helios57/muplay` is a mirror, and the only
+# workflow left there is `release.yml`, which makes the public release from a tag. As long as this
+# directory exists Forgejo reads no workflow from `.github/`.
+#
+# `master` is this repository's default branch. A trigger on `main` never fires here.
 on:
   pull_request:
   push:
     branches: [master]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Read by `ci/install-android-sdk.sh` and by the Android Gradle plugin. The image has no SDK.
+  ANDROID_HOME: /opt/android-sdk
+  # The runner's machine has 48 processors and the pool 16 GB of memory. One worker for each
+  # processor would not fit.
+  GRADLE_OPTS: -Dorg.gradle.workers.max=6
+  # The dockerd beside the job, on its bridge's gateway. There is no socket.
+  DOCKER_HOST: tcp://172.17.0.1:2375
+
 jobs:
-  # Fast, cheap build-hygiene checks first: `ConventionTest` guards the build itself (no module
-  # configuring android/kotlin blocks directly, no mock framework on any classpath, no kapt — see
-  # its own doc), and `lint` is AGP's own static analysis across every Android module. Neither
-  # needs a JVM test run or a container, so this is the cheapest possible thing to fail on.
-  static-analysis:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  # One job, where GitHub had five. The pool runs one job at a time, so five would each fetch the
+  # SDK and warm Gradle up again, one after another. Cheapest gate first.
+  checks:
+    # The disk-backed pool. The other one keeps docker's files in RAM and shares it with every
+    # project here, and a build of thirteen modules does not belong there.
+    runs-on: bigdisk
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
@@ -28,6 +41,9 @@ jobs:
           distribution: zulu
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
+
+      - name: Android SDK
+        run: ./ci/install-android-sdk.sh
 
       - name: Convention rules
         run: ./gradlew :app:testDebugUnitTest --tests '*ConventionTest*'
@@ -129,81 +145,6 @@ jobs:
         # a second hardcoded line here that someone has to remember to add.
         run: ./gradlew verifyReleaseNoDestructiveMigration
 
-      - name: Upload reports
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: static-analysis-reports
-          path: |
-            **/build/reports/tests/**
-            **/build/reports/lint-results*
-
-  # The release variant's own gates, on every PR — not only on the tag that ships.
-  #
-  # This is Plan 8's whole defect class stated as a job. `check` compiles the release variant and
-  # verifies its merged manifest, and until Task 7 that was the entire release-side coverage: nothing
-  # looked at the artifact. `releaseCheck` runs `verifyReleaseArtifact` over the `.aab` that
-  # `bundleRelease` just produced — proving from the zip that R8 renamed this application's classes,
-  # that no type only a `src/debug` source set declares reached the release program, that the
-  # manifest inside the upload permits no cleartext and is not debuggable, and that every 64-bit
-  # native library tolerates a 16 KB memory page — plus `verifyReleaseManifest` and
-  # `verifyReleaseVersion`, which `check` already runs.
-  #
-  # **Its own job, with its own timeout, deliberately.** `bundleRelease` from cold measured 4 m 33 s
-  # on a 24-core host: putting it in `static-analysis` would blow that job's 10-minute budget, and
-  # the first thing a gate that flakes on its own time limit gets is disabled. Two gates the release
-  # workflow runs are *not* here — `verifyReleaseSigned` needs the upload key and `verifyReleaseTag`
-  # needs the tag, and neither exists on a PR. See `RELEASE_CHECK_EXCLUSIONS` in ReleaseGates.kt and
-  # `ConventionTest`'s `every release gate is run by releaseCheck or by the release workflow`, which
-  # is what stops an excluded gate from quietly running nowhere.
-  #
-  # Unsigned, and that is correct: no key material reaches a pull-request build, including one from
-  # a fork. `releaseSigningConfig` produces no signing config when the environment is empty, so this
-  # job builds and verifies an unsigned bundle. The signature is a property of the release pipeline,
-  # and `.github/workflows/release.yml` is where it is proven.
-  release-gates:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
-        with:
-          distribution: zulu
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
-
-      - name: Release gates
-        run: ./gradlew :app:releaseCheck
-
-      - name: Upload reports
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-gate-reports
-          path: |
-            app/build/reports/release/**
-            **/build/reports/lint-results*
-
-  # Every JVM test across every module (`./gradlew test` — the lifecycle task every module,
-  # Android or plain java-library, exposes; for the Android modules it already resolves to exactly
-  # `testDebugUnitTest`, so this one task covers all six modules with no per-module enumeration to
-  # keep in sync). `LiveNavidromeTest` (core/network) is excluded here — it is tagged "live" and
-  # needs the real container the `live-navidrome` job below starts; see `Testing.kt`'s
-  # `configureJUnit5`.
-  #
-  # Plus the half of the coverage table this tier can honestly evaluate — see the step's own
-  # comment below for where the line falls and why.
-  unit-integration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
-        with:
-          distribution: zulu
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
-
       - name: Unit tests
         run: ./gradlew test
 
@@ -218,36 +159,10 @@ jobs:
         # `:feature:setup`'s `SetupScreenKt`) exist over `@Composable` code, which only executes
         # inside a real composition, so with no instrumented data they measure ~0% and would fail
         # every run here. Those are enforced by `jacocoTestCoverageVerification` in
-        # `.github/workflows/e2e.yml`, which is required to merge exactly like this workflow. The
+        # `e2e.yml`. The
         # task below says out loud, per module, how many floors it enforced and how many it left
         # to that one — a tier that skipped half the table silently would be worse than no gate.
         run: ./gradlew jacocoJvmCoverageVerification
-
-      - name: Upload reports
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: unit-integration-reports
-          path: |
-            **/build/reports/tests/**
-            **/build/reports/jacoco/**
-
-  # Runs LiveNavidromeTest (core/network) against a real, pinned deluan/navidrome:0.63.2 container
-  # — not a fixture, not MockWebServer. Docker is not an emulator: the container starts in 5-11s
-  # (measured), well inside this job's own 10-minute budget, so anything whose subject is genuinely
-  # Navidrome's own behaviour (does a wrong password actually get rejected? do the two libraries
-  # ci/configure-libraries.sh wires up actually come back with those names?) is proven here, live,
-  # rather than deferred to Task 8's emulator tier or left resting on a captured-fixture stand-in.
-  live-navidrome:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
-        with:
-          distribution: zulu
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
 
       - name: Verify audio fixtures
         # `ci/fixtures.md5` is written by `ci/seed-fixtures.sh` and, until this step existed, read
@@ -274,7 +189,7 @@ jobs:
           ./ci/probe-chapters.sh --check
 
       - name: Start Navidrome
-        run: docker compose -f ci/navidrome.compose.yml up -d --wait
+        run: ./ci/navidrome-in-job.sh up
 
       - name: Configure libraries
         # Library 1 is pinned to its mount path and cannot be renamed-by-repointing or deleted —
@@ -291,45 +206,15 @@ jobs:
 
       - name: Stop Navidrome
         if: always()
-        run: docker compose -f ci/navidrome.compose.yml down -v
+        run: ./ci/navidrome-in-job.sh down
+
+      - name: Release gates
+        run: ./gradlew :app:releaseCheck
 
       - name: Upload reports
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: forgejo/upload-artifact@v4
         with:
-          name: live-navidrome-reports
+          name: check-reports
           path: |
-            core/network/build/reports/tests/liveNavidromeTest/**
-            core/cast/build/reports/tests/liveNavidromeTest/**
-
-  # "Contract": this job proves the *oracle* is sound -- `OpenApiFixtureValidator` and its own test
-  # suite, both of which live entirely in :core:testing, over inline JSON of its own. Isolated from
-  # the much larger unit+integration run so a drift in the vendored spec's meaning is visible as
-  # its own failing gate rather than buried in a 70-plus-test run across five other modules.
-  #
-  # It validates **no committed fixture**, and an earlier version of this comment said it did
-  # ("every fixture validated against the vendored OpenSubsonic OpenAPI spec") while contradicting
-  # itself two sentences later. All eight fixture validations are `assertValid` calls in
-  # `core/network/.../SubsonicClientTest.kt`, which the `unit-integration` job above runs -- so
-  # they are genuinely checked on every PR, just not here. If `:core:network`'s tests were ever
-  # disabled, the job named `contract` would still be green.
-  contract:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
-        with:
-          distribution: zulu
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
-
-      - name: OpenAPI oracle self-tests
-        run: ./gradlew :core:testing:test
-
-      - name: Upload reports
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: contract-reports
-          path: core/testing/build/reports/tests/**
+            **/build/reports/**

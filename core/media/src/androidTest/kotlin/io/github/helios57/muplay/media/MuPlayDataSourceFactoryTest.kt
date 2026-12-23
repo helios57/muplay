@@ -29,7 +29,7 @@ import org.junit.runner.RunWith
  * The bytes come from the **live Navidrome container** rather than from a fixture copied into this
  * module's assets: `ci/fixtures.md5` already pins those files and `ci/seed-fixtures.sh` already
  * builds them, and a second copy in `src/androidTest/assets` is a second thing to keep in sync
- * that nothing checks. `.github/workflows/e2e.yml` starts the container and
+ * that nothing checks. `.forgejo/workflows/e2e.yml` starts the container and
  * `ci/prepare-emulator.sh` sets up `adb reverse tcp:4533 tcp:4533` before any connected test runs,
  * so `http://localhost:4533` reaches it from inside the emulator.
  *

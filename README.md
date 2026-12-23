@@ -97,16 +97,19 @@ Requires JDK 21 and the Android SDK (`compileSdk 37`).
 
 ### The merge gate — two tiers, both required
 
-Both must be green to merge. Neither is nightly and neither is advisory.
+Both must be green to merge. Neither is nightly and neither is advisory. They run
+on the project's own Forgejo; GitHub is a mirror, and its one workflow makes the
+releases.
 
-- **Tier 1** ([`pr.yml`](.github/workflows/pr.yml)) — under ten minutes, no
+- **Tier 1** ([`pr.yml`](.forgejo/workflows/pr.yml)) — under ten minutes, no
   emulator: convention rules, Android Lint, the release-manifest check, every JVM
   test, the coverage floors that need no device, the OpenAPI oracle's own
   self-tests, and `LiveNavidromeTest` against a pinned Navidrome container. (The
   committed response fixtures are validated against the vendored spec too, by
-  `:core:network`'s own tests rather than by the `contract` job.)
-- **Tier 2** ([`e2e.yml`](.github/workflows/e2e.yml)) — the first-run journey on
-  a real API 37 emulator against that same real container, plus the rest of the
+  `:core:network`'s own tests.)
+- **Tier 2** ([`e2e.yml`](.forgejo/workflows/e2e.yml)) — every module's
+  instrumented tests on a real API 37 emulator against that same real container
+  ([`ci/device-tier.sh`](ci/device-tier.sh)), plus the rest of the
   coverage table: the floors over `@Composable` code, which only a real
   composition can exercise.
 

@@ -146,7 +146,7 @@ dependencies {
   // `MuPlayApplicationTest`) are plain file and reflection scans.
   testImplementation(libs.coroutines.test)
 
-  // Tier 2 (.github/workflows/e2e.yml): FirstRunJourneyTest drives the real app on a real
+  // Tier 2 (.forgejo/workflows/e2e.yml): FirstRunJourneyTest drives the real app on a real
   // emulator against a real Navidrome container. `compose-ui-test-junit4` supplies
   // `createAndroidComposeRule` and the finder/assertion API; `androidx-test-ext` supplies the
   // `AndroidJUnit4` runner class the test is annotated with, and `androidx-test-runner` the

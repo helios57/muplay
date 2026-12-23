@@ -40,7 +40,7 @@ import org.junit.runner.RunWith
  * journey is the same kind of contract on the server's own authentication behaviour.
  *
  * **Preconditions this test cannot establish for itself**, all handled by `ci/prepare-emulator.sh`
- * (which `.github/workflows/e2e.yml` runs, and which a local run must run too):
+ * (which `.forgejo/workflows/e2e.yml` runs, and which a local run must run too):
  *
  * 1. The container is up and seeded (`docker compose -f ci/navidrome.compose.yml up -d --wait`
  *    then `ci/configure-libraries.sh`).

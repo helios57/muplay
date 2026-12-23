@@ -371,9 +371,9 @@ private fun Project.debugClassesFileTree(commonExtension: CommonExtension): Prov
  * `./gradlew jacocoTestReport` with no emulator run behind it still works — it just measures the
  * JVM half. That is also the line the coverage *gate* is split along: `jacocoTestCoverageVerification`
  * evaluates the whole floor table and therefore runs in the one CI job that has both halves
- * (`.github/workflows/e2e.yml`), while `jacocoJvmCoverageVerification` evaluates the subset that
+ * (`.forgejo/workflows/e2e.yml`), while `jacocoJvmCoverageVerification` evaluates the subset that
  * needs no device — over JVM execution data only, never this merged set — and runs in
- * `.github/workflows/pr.yml` and in `check`. Both tasks are configured from root
+ * `.forgejo/workflows/pr.yml` and in `check`. Both tasks are configured from root
  * `build.gradle.kts`; see `coverageFloors` there.
  */
 private fun Project.mergedExecutionData(debugUnitTest: Provider<Test>): List<Provider<out Any>> {
@@ -399,7 +399,7 @@ private const val CONNECTED_TEST_TASK_NAME = "connectedDebugAndroidTest"
  * ':app:jacocoTestReport' uses this output of task ':app:connectedDebugAndroidTest' without
  * declaring an explicit or implicit dependency" — reproduced directly, which is how this function
  * came to exist. Splitting the two into separate invocations dodges it, and
- * `.github/workflows/e2e.yml` does run them as separate steps, but a gate that only works when
+ * `.forgejo/workflows/e2e.yml` does run them as separate steps, but a gate that only works when
  * nobody combines the commands is a trap, not a design.
  *
  * `mustRunAfter`, which Gradle's own message lists as a valid resolution, is the right one of the

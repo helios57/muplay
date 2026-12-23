@@ -1,0 +1,11 @@
+# For a job on the Forgejo runners, on top of `navidrome.compose.yml`.
+#
+# There, dockerd runs beside the job and not around it. A published port is not on the job's
+# localhost, and a bind mount is looked up in dockerd's own file system: it comes up empty, with no
+# error. So the server joins the job container's network, and `ci/navidrome-in-job.sh` copies the
+# library in.
+services:
+  navidrome:
+    network_mode: "container:${JOB_CONTAINER:?the id of the job container}"
+    ports: !reset []
+    volumes: !reset []

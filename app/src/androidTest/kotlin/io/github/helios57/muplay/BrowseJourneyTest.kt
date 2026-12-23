@@ -26,7 +26,7 @@ import org.junit.runner.RunWith
  * (library 2). The preconditions this test cannot establish for itself — the container being up,
  * `adb reverse tcp:4533 tcp:4533`, and the emulator's `-feature Minigbm -prop
  * qemu.hardware.gralloc=minigbm` boot flags — are all handled by `ci/prepare-emulator.sh`, which
- * `.github/workflows/e2e.yml` runs and which a local run must run too. See
+ * `.forgejo/workflows/e2e.yml` runs and which a local run must run too. See
  * `FirstRunJourneyTest`'s own documentation for what each one costs when it is missing.
  *
  * `JourneyNavigation.kt`'s shared [reachLibraryScreen] makes every test here independent of which

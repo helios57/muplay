@@ -89,14 +89,14 @@ data class CoverageFloor(
 
 /**
  * The task that enforces only the floors a plain JVM test run can measure — Tier 1's coverage
- * gate (`.github/workflows/pr.yml`), and part of `check`. Registered below, alongside the
+ * gate (`.forgejo/workflows/pr.yml`), and part of `check`. Registered below, alongside the
  * `jacocoTestCoverageVerification` task it is a strict subset of.
  */
 val JVM_COVERAGE_VERIFICATION_TASK_NAME = "jacocoJvmCoverageVerification"
 
 /**
  * The task that enforces the *whole* table, against merged JVM + instrumented execution data —
- * Tier 2's coverage gate (`.github/workflows/e2e.yml`). Registered by the `java`/`kotlin.jvm` +
+ * Tier 2's coverage gate (`.forgejo/workflows/e2e.yml`). Registered by the `java`/`kotlin.jvm` +
  * `jacoco` plugin combination for JVM modules and by `Jacoco.kt` for Android ones; named here
  * only so the two tasks' relationship is expressed rather than spelled out twice.
  */
@@ -150,10 +150,10 @@ fun isEnforceableWithoutAnEmulator(floor: CoverageFloor): Boolean = !floor.requi
 /**
  * Coverage floors, keyed by project path. Enforced by two tasks, one a strict subset of the other:
  * `jacocoTestCoverageVerification` evaluates **every** entry against merged JVM + instrumented
- * execution data (Tier 2 — the "Coverage gate" step in `.github/workflows/e2e.yml`), and
+ * execution data (Tier 2 — the "Coverage gate" step in `.forgejo/workflows/e2e.yml`), and
  * [JVM_COVERAGE_VERIFICATION_TASK_NAME] evaluates only the entries
  * [isEnforceableWithoutAnEmulator] selects, against JVM execution data alone (Tier 1 — the
- * "Coverage gate (JVM floors)" step in `.github/workflows/pr.yml`, and `check`). See `Jacoco.kt`
+ * "Coverage gate (JVM floors)" step in `.forgejo/workflows/pr.yml`, and `check`). See `Jacoco.kt`
  * in build-logic for the mechanism this table supplies the numbers for: which
  * classes/execution-data a module's task reads is decided there; whether a given module has a
  * floor at all, and what it is, is decided here, once, rather than once per module.
@@ -5041,7 +5041,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //
     //   - Three instrumented suites exist -- `BookshelfContentTest`, `BookContentTest` and
     //     `BookPlayerContentTest` -- over the stateless halves of the three screens, and this
-    //     module is on `.github/workflows/e2e.yml`'s emulator line and `pr.yml`'s
+    //     module is on `.forgejo/workflows/e2e.yml`'s emulator line and `pr.yml`'s
     //     androidTest-compile line (both re-checked at this commit, not inherited from the note
     //     that first claimed them).
     //   - **They were executed for the first time on 2026-08-31 and are 42/42 green.**
@@ -7839,7 +7839,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     // still green. Both sibling modules found exactly that in their own wiring at 0/1.
     //
     // **This floor is only enforced by the emulator job, so `:integrations:requests` has to be on
-    // that job's command line** in `.github/workflows/e2e.yml`. `ConventionTest`'s `every module
+    // that job's command line** in `.forgejo/workflows/e2e.yml`. `ConventionTest`'s `every module
     // with instrumented tests is run by the emulator job` is what checks that, and it was falsified
     // first: without the entry it fails with `Expecting empty but was: [":integrations:requests"]`.
     // Note the failure mode it exists for -- a module missing from that line has its instrumented
@@ -8031,7 +8031,7 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
     //
     //   - Three instrumented suites exist -- `RequestsScreenTest`, `IntegrationsScreenTest` and
     //     `IntegrationsSectionContentTest` -- over the stateless halves of the three surfaces, and
-    //     this module is on `.github/workflows/e2e.yml`'s emulator line and `pr.yml`'s
+    //     this module is on `.forgejo/workflows/e2e.yml`'s emulator line and `pr.yml`'s
     //     androidTest-compile line (both re-checked at this commit).
     //   - **They have now been executed, and they are 42/42 green.** Twice, on 2026-08-31, on the
     //     shared `muplay37` emulator. The first of those runs found and fixed a real product
@@ -8887,7 +8887,7 @@ subprojects {
       reportTaskName = FULL_COVERAGE_REPORT_TASK_NAME,
       evaluatedFloors = jvmFloors,
       deferredTo = "`$FULL_COVERAGE_VERIFICATION_TASK_NAME`, which needs the instrumented " +
-        "execution data only the emulator journey produces (.github/workflows/e2e.yml)",
+        "execution data only the emulator journey produces (.forgejo/workflows/e2e.yml)",
       // Runs the per-class checks itself now, so it has no caveat to add either.
       perClassChecksRunBy = null,
     )
@@ -8902,8 +8902,8 @@ subprojects {
 // `:core:network`'s `LiveNavidromeTest` and `:core:cast`'s `LiveNavidromeProxyTest` need a real
 // Navidrome container listening on
 // localhost:4533 (see ci/navidrome.compose.yml, ci/configure-libraries.sh) — not true for a plain
-// `./gradlew test` in a developer's inner loop, nor for this repo's static-analysis or
-// unit+integration CI jobs. `Testing.kt`'s `configureJUnit5` already excludes anything tagged
+// `./gradlew test` in a developer's inner loop, nor for the other steps of the CI
+// job. `Testing.kt`'s `configureJUnit5` already excludes anything tagged
 // `"live"` from every ordinary `Test` task project-wide; this is the one task that does the
 // opposite — includes *only* `"live"`-tagged tests — and it is registered for exactly the
 // modules that have such a test. Registered here, not in
@@ -8943,7 +8943,7 @@ listOf(":core:network", ":core:cast").forEach { livePath ->
         group = "verification"
         description = "Runs the \"live\"-tagged tests in $livePath (and only those) against a " +
           "real Navidrome container on localhost:4533 -- see ci/navidrome.compose.yml. Run by the " +
-          "live-navidrome job in .github/workflows/pr.yml, after that job starts the container " +
+          "job in .forgejo/workflows/pr.yml, after that job starts the container " +
           "and runs ci/configure-libraries.sh."
 
         testClassesDirs = testSourceSet.output.classesDirs
@@ -8987,7 +8987,7 @@ listOf(":core:network", ":core:cast").forEach { livePath ->
 }
 
 // `:app`'s `ConventionTest` guards the build by *reading files* — every module build file, every
-// build-logic source, the version catalogue, `.github/workflows/e2e.yml` and
+// build-logic source, the version catalogue, `.forgejo/workflows/e2e.yml` and
 // `ci/prepare-emulator.sh`. None of those are inputs of the task that runs it, so Gradle had no
 // reason to re-run it when one of them changed: editing a workflow and running
 // `./gradlew :app:testDebugUnitTest --tests '*ConventionTest*'` reported UP-TO-DATE and passed,
@@ -9020,6 +9020,7 @@ project(":app") {
         include("build-logic/**/*.kt")
         include("build-logic/**/*.kts")
         include("gradle/libs.versions.toml")
+        include(".forgejo/workflows/*.yml")
         include(".github/workflows/*.yml")
         include("ci/*.sh")
         exclude("**/build/**")

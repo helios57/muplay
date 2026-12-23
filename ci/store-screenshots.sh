@@ -112,7 +112,7 @@ echo "${0##*/}: assembling (no device needed, so no lock held)"
 
 # --- The emulator's own preconditions ------------------------------------------------------------
 # adb reverse, the boot check and the graphics-flag check all live in this one script, which
-# `.github/workflows/e2e.yml` runs too. Run unconditionally, including for `--server`: the port
+# `.forgejo/workflows/e2e.yml` runs too. Run unconditionally, including for `--server`: the port
 # forward is then unused, but the boot check and the minigbm check decide whether an instrumented
 # UI test can run on this emulator at all, and those are wanted either way.
 # `prepare-emulator.sh` calls a bare `adb`, and adb is not on PATH on this host -- so put the SDK's

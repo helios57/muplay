@@ -58,7 +58,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
  *
  * MuPlay talks to a public HTTPS Navidrome in production; the *debug* build talks to a plain-HTTP
  * container on `localhost:4533` (Tier 2's emulator journey — see `app/src/debug/AndroidManifest.xml`
- * and `.github/workflows/e2e.yml`), which is why `usesCleartextTraffic` exists in this repository at
+ * and `.forgejo/workflows/e2e.yml`), which is why `usesCleartextTraffic` exists in this repository at
  * all. `networkSecurityConfig` has no legitimate user in this repo today — no manifest references
  * it — but Plan 6 (casting) adds an on-device HTTP proxy and LAN renderers that speak plain HTTP,
  * which is precisely the feature whose author reaches for `networkSecurityConfig` to scope
@@ -100,7 +100,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
  * `onVariants` with no selector, not a `withBuildType("release")` one: the release-only
  * expectation moved into `forbiddenAttributes`'s own value rather than staying in the selector,
  * so the debug variant gets a `verifyDebugManifest` of its own. The release task's name is
- * unchanged, so `.github/workflows/pr.yml`'s "Release manifest" step still works — it now
+ * unchanged, so `.forgejo/workflows/pr.yml`'s "Release manifest" step still works — it now
  * names both.
  */
 private fun Project.configureMergedManifestVerification(muplay: MuPlayApplicationExtension) {

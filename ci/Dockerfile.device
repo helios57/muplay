@@ -1,0 +1,19 @@
+# The container the device tier runs in on Forgejo: a JDK, the Android SDK, the emulator and what
+# its headless build links against. Built by the job itself from these three files, so nothing is
+# published anywhere; the runner's docker keeps the layers between runs.
+#
+#   docker build -f ci/Dockerfile.device -t muplay-device ci
+FROM eclipse-temurin:21-jdk-noble
+
+ENV ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk
+ENV PATH=$PATH:/opt/android-sdk/platform-tools:/opt/android-sdk/emulator:/opt/android-sdk/cmdline-tools/latest/bin
+
+RUN apt-get update -qq \
+  && apt-get install -y -qq --no-install-recommends \
+       curl ffmpeg git procps python3 unzip util-linux \
+       libasound2t64 libdbus-1-3 libgl1 libnss3 libpulse0 libx11-xcb1 libxcb-cursor0 \
+       libxcomposite1 libxcursor1 libxdamage1 libxi6 libxkbcommon-x11-0 libxkbfile1 libxtst6 \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY prepare-emulator.sh install-android-sdk.sh /ci/
+RUN /ci/install-android-sdk.sh --emulator
