@@ -52,6 +52,10 @@ same for the new one, starting with *Create app*. Its first version is 0.4.0 (40
 
 - Nothing on a phone carries over by itself: login, audiobook positions, bookmarks, kept songs.
 - The signing secrets keep their `MUPLAY_KEY*` names.
+- **The Play app exists since 2026-12-24**, app ID `4973147505119856764`, free, en-US. The key page offered
+  *same key as another app in this account*; with MuPlay chosen it shows `97:D1:B2:C6:…:F5:E6` and
+  Google's generated key is gone, so PEPK was not needed. Reported by the session that drove the console.
+- Automatic protection (installer check) is off, because the same APK is published on GitHub.
 - Swissreg, EUIPO and the USPTO had no trademark "Nitrosonic" on that day.
 
 ---
