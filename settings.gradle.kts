@@ -15,7 +15,7 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "MuPlay"
+rootProject.name = "Nitrosonic"
 
 include(":app")
 include(":core:model")

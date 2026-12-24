@@ -18,7 +18,7 @@ import org.gradle.api.tasks.TaskAction
  *
  * The tag arrives in an environment variable, and an environment-variable gate is the shape this
  * project has recorded four times as *a check that returns the same falsey answer for "no" and for
- * "I cannot tell"*. So an unset [MUPLAY_RELEASE_TAG_ENV] is a failure, not a skip. The cost of that
+ * "I cannot tell"*. So an unset [NITROSONIC_RELEASE_TAG_ENV] is a failure, not a skip. The cost of that
  * choice is that this task is useless on a developer's machine, which is why it is one of the two
  * gates [RELEASE_CHECK_EXCLUSIONS] keeps out of `releaseCheck` — and `ConventionTest`'s
  * `every release gate is run by releaseCheck or by the release workflow` is what makes the
@@ -40,9 +40,9 @@ abstract class VerifyReleaseTagTask : DefaultTask() {
     val expected = "$RELEASE_TAG_PREFIX$versionName"
     if (tag.isBlank()) {
       throw GradleException(
-        "$MUPLAY_RELEASE_TAG_ENV is not set, so there is no tag to hold against " +
+        "$NITROSONIC_RELEASE_TAG_ENV is not set, so there is no tag to hold against " +
           "versionName $versionName. This task exists to be run by the release workflow, which " +
-          "sets it from github.ref_name; run it by hand with $MUPLAY_RELEASE_TAG_ENV=$expected.",
+          "sets it from github.ref_name; run it by hand with $NITROSONIC_RELEASE_TAG_ENV=$expected.",
       )
     }
     if (tag != expected) {
@@ -58,7 +58,7 @@ abstract class VerifyReleaseTagTask : DefaultTask() {
 }
 
 /** The environment variable the release workflow puts `github.ref_name` into. */
-internal const val MUPLAY_RELEASE_TAG_ENV = "MUPLAY_RELEASE_TAG"
+internal const val NITROSONIC_RELEASE_TAG_ENV = "NITROSONIC_RELEASE_TAG"
 
 /** Tags are `v` + the version name: `v0.2.0`. */
 internal const val RELEASE_TAG_PREFIX = "v"

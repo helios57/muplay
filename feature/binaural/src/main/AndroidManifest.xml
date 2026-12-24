@@ -8,7 +8,7 @@
 
   <application>
     <service
-        android:name="io.github.helios57.muplay.waves.BinauralService"
+        android:name="io.github.helios57.nitrosonic.waves.BinauralService"
         android:exported="false"
         android:foregroundServiceType="mediaPlayback" />
   </application>

@@ -1,16 +1,16 @@
 plugins {
-  id("muplay.android.library")
-  id("muplay.android.compose")
-  id("muplay.android.hilt")
+  id("nitrosonic.android.library")
+  id("nitrosonic.android.compose")
+  id("nitrosonic.android.hilt")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.library"
+  namespace = "io.github.helios57.nitrosonic.library"
 }
 
 dependencies {
   implementation(project(":core:model"))
-  // The design system: `MuPlaySpacing`/`MuPlayShapes`/`Type.kt` and the shared `Message`. Added in
+  // The design system: `NitrosonicSpacing`/`NitrosonicShapes`/`Type.kt` and the shared `Message`. Added in
   // the design pass -- until then this screen wrote `16.dp` by hand and said "loading" with a bare
   // top-left `Text`, which is exactly the drift a shared system exists to stop.
   implementation(project(":core:designsystem"))

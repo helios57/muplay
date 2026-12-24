@@ -23,7 +23,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-readonly AVD=muplay-ci
+readonly AVD=nitrosonic-ci
 readonly MAX_QEMU_MB=5000
 readonly BOOT_SECONDS=300
 

@@ -1,5 +1,5 @@
 plugins {
-  id("muplay.jvm.library")
+  id("nitrosonic.jvm.library")
 }
 
 dependencies {

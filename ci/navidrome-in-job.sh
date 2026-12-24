@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 
 export JOB_CONTAINER="${JOB_CONTAINER:-$(cat /etc/hostname)}"
 # Named after the job container, because several jobs share one dockerd.
-compose=(docker compose -p "muplay-$JOB_CONTAINER" -f navidrome.compose.yml -f navidrome.job.yml)
+compose=(docker compose -p "nitrosonic-$JOB_CONTAINER" -f navidrome.compose.yml -f navidrome.job.yml)
 
 case "${1:-}" in
   up)

@@ -13,7 +13,7 @@ defect class this project is built against.
 | Is all user data encrypted in transit? | **Yes** — with one declared exception, below |
 | Do you provide a way for users to request data deletion? | **Yes** — uninstalling removes everything; there is no server-side copy to delete |
 
-MuPlay has no backend. Data the user enters stays on the device or goes to a server the user
+Nitrosonic has no backend. Data the user enters stays on the device or goes to a server the user
 operates. Under Play's definitions this is **not** collection or sharing, because it is neither
 transmitted off the device to the developer nor to a third party the developer chose.
 
@@ -25,7 +25,7 @@ this is checkable in `gradle/libs.versions.toml` and worth re-checking whenever 
 added.
 
 **No listening history leaves the device.** The Subsonic protocol offers `scrobble`, `nowPlaying`,
-`savePlayQueue` and `createBookmark`. MuPlay declares none of them. The endpoints it declares are
+`savePlayQueue` and `createBookmark`. Nitrosonic declares none of them. The endpoints it declares are
 the reads `ping`, `search3`, `getMusicFolders`, `getAlbumList2`, `getAlbum`, `getPlaylist`,
 `getPlaylists`, `getRandomSongs`, `getScanStatus` and `getOpenSubsonicExtensions`, plus stream and
 cover-art URLs, and exactly four writes: `setRating`, `createPlaylist`, `updatePlaylist` and
@@ -49,7 +49,7 @@ in the AndroidKeystore, one key per service, and the credential types carry a re
 so a key cannot reach a log line by accident. A convention rule fails the build if anything in the
 integrations modules writes to a log at all.
 
-**Encrypted in transit — with one declared exception.** MuPlay refuses cleartext HTTP in release
+**Encrypted in transit — with one declared exception.** Nitrosonic refuses cleartext HTTP in release
 builds; the allowance exists only in debug builds, for developers testing against a local server,
 and is enforced both in code and by a build rule. **If Play asks whether all data is encrypted in
 transit, the honest answer accounts for self-hosted users who point the app at a plain-HTTP address

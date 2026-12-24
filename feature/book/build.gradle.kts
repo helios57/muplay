@@ -1,11 +1,11 @@
 plugins {
-  id("muplay.android.library")
-  id("muplay.android.compose")
-  id("muplay.android.hilt")
+  id("nitrosonic.android.library")
+  id("nitrosonic.android.compose")
+  id("nitrosonic.android.hilt")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.book"
+  namespace = "io.github.helios57.nitrosonic.book"
 }
 
 dependencies {
@@ -20,13 +20,13 @@ dependencies {
   // playback through exactly one type, the same way `:feature:library` does, and it renders
   // nothing Media3 hands back.
   implementation(project(":core:media"))
-  // The palette, the type scale, the spacing grid and `MuPlayIcons` -- the transport glyphs these
+  // The palette, the type scale, the spacing grid and `NitrosonicIcons` -- the transport glyphs these
   // three screens draw. A `:core:` module, so this is not the feature-to-feature edge
   // `settings.gradle.kts` forbids; `:feature:player` takes the same edge for the same reason.
   implementation(project(":core:designsystem"))
 
   // The three screens. Copied from `:feature:library`, which is this module's model in every
-  // other respect too -- the Compose BOM arrives with `muplay.android.compose`, so none of these
+  // other respect too -- the Compose BOM arrives with `nitrosonic.android.compose`, so none of these
   // carries a version of its own.
   //
   // `coil.compose` is here for `BookCover`, which is this module's own and deliberately not

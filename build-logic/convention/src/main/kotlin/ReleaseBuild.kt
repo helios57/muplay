@@ -82,7 +82,7 @@ private fun Project.releaseSigningConfig(extension: ApplicationExtension): ApkSi
     // Naming the path is safe and is the only useful thing to say: a keystore configured but
     // missing is otherwise reported by AGP as an unsigned build, hundreds of lines later.
     logger.warn(
-      "MuPlay release signing: ${material.source} names a keystore at ${material.storeFile}, " +
+      "Nitrosonic release signing: ${material.source} names a keystore at ${material.storeFile}, " +
         "which does not exist. The release variant will be built UNSIGNED.",
     )
     return null
@@ -190,7 +190,7 @@ private fun Project.signingMaterialFromPropertiesFile(): SigningMaterial? {
  * ABI and density splits stay on (AGP's default): they are pure download-size wins with no
  * behavioural consequence. The **language** split is turned off deliberately. With it on, Play
  * installs only the device's current locale, and an app that later offers an in-app language
- * picker finds the strings for every other language simply absent on the device. MuPlay ships one
+ * picker finds the strings for every other language simply absent on the device. Nitrosonic ships one
  * language today, so this costs nothing now and removes a failure that would otherwise appear for
  * the first time in a store build, on somebody else's phone, after localisation lands.
  */

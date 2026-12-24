@@ -219,7 +219,7 @@ private val generatedCodeExcludes = listOf(
   "**/Dagger*.*",
   "**/dagger/hilt/**",
   "**/hilt_aggregated_deps/**",
-  // Room's KSP output. `MuPlayDatabase_Impl` and every `<Dao>_Impl` land inside this module's
+  // Room's KSP output. `NitrosonicDatabase_Impl` and every `<Dao>_Impl` land inside this module's
   // own namespace package, so `debugClassesFileTree`'s namespace-scoped include picks them up
   // and no existing pattern removes them. They are generated code by exactly the same argument
   // the Hilt patterns above rest on: gating them would be gating Room's code generator, and
@@ -293,11 +293,11 @@ private fun Project.debugClassesFileTree(commonExtension: CommonExtension): Prov
   // `namespace` (a library's `namespace` only determines its generated `R`/`BuildConfig` package,
   // not where its own Kotlin/Java sources must live) — verified against `:app`, `:feature:setup`
   // and `:core:designsystem`, where namespace and package do match, but the *first*
-  // `muplay.android.library` consumer with source code living outside its own namespace package
+  // `nitrosonic.android.library` consumer with source code living outside its own namespace package
   // should check this include pattern still finds it, rather than assuming this comment's
   // confidence carries over untested.
   val ownPackagePath = requireNotNull(commonExtension.namespace) {
-    "muplay.android.application/library requires `android.namespace` to be set before " +
+    "nitrosonic.android.application/library requires `android.namespace` to be set before " +
       "jacocoTestReport/jacocoTestCoverageVerification can scope its own-code include pattern to it"
   }.replace('.', '/')
   // Hilt-generated classes still land inside this same namespace (Dagger's generated components,
@@ -308,9 +308,9 @@ private fun Project.debugClassesFileTree(commonExtension: CommonExtension): Prov
     .exclude(generatedCodeExcludes)
 
   // Not always `transformDebugClassesWithAsm`: Hilt's Gradle plugin rewrites a Hilt-annotated
-  // module's classes via a bytecode transform (e.g. `MuPlayApplication`'s superclass, `Application`
-  // -> its generated `Hilt_MuPlayApplication`) that only runs, and only registers this task, when
-  // the Hilt Gradle plugin is applied. Three modules apply `muplay.android.hilt`: `:app`,
+  // module's classes via a bytecode transform (e.g. `NitrosonicApplication`'s superclass, `Application`
+  // -> its generated `Hilt_NitrosonicApplication`) that only runs, and only registers this task, when
+  // the Hilt Gradle plugin is applied. Three modules apply `nitrosonic.android.hilt`: `:app`,
   // `:core:database` (already true at Task 8's own merge base, not something this task changed),
   // and `:feature:setup` as of Plan 2 Task 8 itself (its `SetupViewModel` moved onto Hilt
   // constructor injection). Of the four Android modules this function (`configureAndroidJacocoReport`)

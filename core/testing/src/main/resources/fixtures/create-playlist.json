@@ -7,7 +7,7 @@
         "openSubsonic": true,
         "playlist": {
             "id": "bJTBFhbXLNOYkAPuhl8G8E",
-            "name": "muplay-probe-fixture",
+            "name": "nitrosonic-probe-fixture",
             "songCount": 1,
             "duration": 5,
             "owner": "admin",

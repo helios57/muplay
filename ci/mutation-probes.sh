@@ -153,161 +153,161 @@ import glob, html, pathlib, re, shutil, subprocess, sys
 
 FILTER = sys.argv[1] if len(sys.argv) > 1 else ""
 
-CLIENT = "core/network/src/main/kotlin/io/github/helios57/muplay/network/SubsonicClient.kt"
-AUTH = "core/network/src/main/kotlin/io/github/helios57/muplay/network/SubsonicAuth.kt"
-TYPE = "core/model/src/main/kotlin/io/github/helios57/muplay/model/AlbumListType.kt"
-MODEL = "core/network/src/main/kotlin/io/github/helios57/muplay/network/model/SubsonicResponse.kt"
-MIRROR = "core/database/src/main/kotlin/io/github/helios57/muplay/database/MirrorMapper.kt"
-SEARCH_TEXT = "core/database/src/main/kotlin/io/github/helios57/muplay/database/SearchText.kt"
-SONG_ENTITY = "core/database/src/main/kotlin/io/github/helios57/muplay/database/entity/SongEntity.kt"
-PLAYLIST_MAPPER = "core/database/src/main/kotlin/io/github/helios57/muplay/database/PlaylistMapper.kt"
-SETUP_VM = "feature/setup/src/main/kotlin/io/github/helios57/muplay/setup/SetupViewModel.kt"
-SYNC_DECISION = "core/database/src/main/kotlin/io/github/helios57/muplay/database/SyncDecision.kt"
-LIBRARY_VM = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/LibraryViewModel.kt"
-ALBUM_VM = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/AlbumViewModel.kt"
-LIBRARY_STATE = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/LibraryUiState.kt"
-LIBRARY_NOTICE = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/LibraryNotice.kt"
-PLAYLISTS_CONTENT = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/PlaylistsContent.kt"
-PLAYLIST_VMS = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/PlaylistViewModels.kt"
-PLAYLIST_EDIT_VM = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/PlaylistEditViewModel.kt"
-PLAYLIST_EDITING = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/PlaylistEditing.kt"
-ALBUM_TRACKS = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/AlbumTracks.kt"
-ARTIST_STATE = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/ArtistUiState.kt"
-ARTIST_VM = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/ArtistViewModel.kt"
-DURATIONS = "feature/library/src/main/kotlin/io/github/helios57/muplay/library/Durations.kt"
-ALBUM_SORT = "core/database/src/main/kotlin/io/github/helios57/muplay/database/AlbumSort.kt"
-STREAM_FORMAT = "core/model/src/main/kotlin/io/github/helios57/muplay/model/StreamFormat.kt"
-RETRY_POLICY = "core/media/src/main/kotlin/io/github/helios57/muplay/media/StreamRetryPolicy.kt"
-MEDIA_MODULE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/di/MediaModule.kt"
-RESUME_POLICY = "core/media/src/main/kotlin/io/github/helios57/muplay/media/ResumePolicy.kt"
-GAIN_POLICY = "core/media/src/main/kotlin/io/github/helios57/muplay/media/ReplayGainPolicy.kt"
-PCM_ANALYSIS = "core/testing/src/main/kotlin/io/github/helios57/muplay/testing/PcmAnalysis.kt"
-BOOK_FIXTURES = "core/testing/src/main/kotlin/io/github/helios57/muplay/testing/BookFixtures.kt"
-PLAYBACK_QUEUE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/PlaybackQueue.kt"
-TRACK_ID_KEY = "core/media/src/main/kotlin/io/github/helios57/muplay/media/TrackIdCacheKeyFactory.kt"
-CAST_HEADERS = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/http/HttpHeaders.kt"
-CAST_WIRE = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/http/HttpWire.kt"
-CAST_CLIENT = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/http/CastHttpClient.kt"
-CAST_NET = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/net/LocalNetworkOnly.kt"
-CAST_ADDRESS = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/net/LocalAddress.kt"
-PLAYER_STATE = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/PlayerUiState.kt"
-PLAYER_VM = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/PlayerViewModel.kt"
-PLAYBACK_LAUNCHER = "core/media/src/main/kotlin/io/github/helios57/muplay/media/PlaybackLauncher.kt"
-BROWSE_ID = "core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseId.kt"
-BROWSE_TREE = "core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseTree.kt"
-BROWSE_TEXT = "core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseText.kt"
-BROWSE_SURFACE = "core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseSurface.kt"
-BROWSE_PAGING = "core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowsePaging.kt"
-BROWSE_EXTRAS = "core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseExtras.kt"
-BROWSE_SELECTION = "core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseSelection.kt"
-PLAY_FROM_SEARCH = "core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/PlayFromSearch.kt"
-BROWSE_TREE_REPOSITORY = "core/database/src/main/kotlin/io/github/helios57/muplay/database/BrowseTreeRepository.kt"
-BOOK_SUMMARIES = "core/database/src/main/kotlin/io/github/helios57/muplay/database/BookSummaries.kt"
-DATA_MODULE = "core/database/src/main/kotlin/io/github/helios57/muplay/database/di/DataModule.kt"
+CLIENT = "core/network/src/main/kotlin/io/github/helios57/nitrosonic/network/SubsonicClient.kt"
+AUTH = "core/network/src/main/kotlin/io/github/helios57/nitrosonic/network/SubsonicAuth.kt"
+TYPE = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/AlbumListType.kt"
+MODEL = "core/network/src/main/kotlin/io/github/helios57/nitrosonic/network/model/SubsonicResponse.kt"
+MIRROR = "core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/MirrorMapper.kt"
+SEARCH_TEXT = "core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/SearchText.kt"
+SONG_ENTITY = "core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/entity/SongEntity.kt"
+PLAYLIST_MAPPER = "core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/PlaylistMapper.kt"
+SETUP_VM = "feature/setup/src/main/kotlin/io/github/helios57/nitrosonic/setup/SetupViewModel.kt"
+SYNC_DECISION = "core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/SyncDecision.kt"
+LIBRARY_VM = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/LibraryViewModel.kt"
+ALBUM_VM = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/AlbumViewModel.kt"
+LIBRARY_STATE = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/LibraryUiState.kt"
+LIBRARY_NOTICE = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/LibraryNotice.kt"
+PLAYLISTS_CONTENT = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/PlaylistsContent.kt"
+PLAYLIST_VMS = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/PlaylistViewModels.kt"
+PLAYLIST_EDIT_VM = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/PlaylistEditViewModel.kt"
+PLAYLIST_EDITING = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/PlaylistEditing.kt"
+ALBUM_TRACKS = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/AlbumTracks.kt"
+ARTIST_STATE = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/ArtistUiState.kt"
+ARTIST_VM = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/ArtistViewModel.kt"
+DURATIONS = "feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/Durations.kt"
+ALBUM_SORT = "core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/AlbumSort.kt"
+STREAM_FORMAT = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/StreamFormat.kt"
+RETRY_POLICY = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/StreamRetryPolicy.kt"
+MEDIA_MODULE = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/di/MediaModule.kt"
+RESUME_POLICY = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/ResumePolicy.kt"
+GAIN_POLICY = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/ReplayGainPolicy.kt"
+PCM_ANALYSIS = "core/testing/src/main/kotlin/io/github/helios57/nitrosonic/testing/PcmAnalysis.kt"
+BOOK_FIXTURES = "core/testing/src/main/kotlin/io/github/helios57/nitrosonic/testing/BookFixtures.kt"
+PLAYBACK_QUEUE = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/PlaybackQueue.kt"
+TRACK_ID_KEY = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/TrackIdCacheKeyFactory.kt"
+CAST_HEADERS = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/http/HttpHeaders.kt"
+CAST_WIRE = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/http/HttpWire.kt"
+CAST_CLIENT = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/http/CastHttpClient.kt"
+CAST_NET = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/net/LocalNetworkOnly.kt"
+CAST_ADDRESS = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/net/LocalAddress.kt"
+PLAYER_STATE = "feature/player/src/main/kotlin/io/github/helios57/nitrosonic/player/PlayerUiState.kt"
+PLAYER_VM = "feature/player/src/main/kotlin/io/github/helios57/nitrosonic/player/PlayerViewModel.kt"
+PLAYBACK_LAUNCHER = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/PlaybackLauncher.kt"
+BROWSE_ID = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/browse/BrowseId.kt"
+BROWSE_TREE = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/browse/BrowseTree.kt"
+BROWSE_TEXT = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/browse/BrowseText.kt"
+BROWSE_SURFACE = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/browse/BrowseSurface.kt"
+BROWSE_PAGING = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/browse/BrowsePaging.kt"
+BROWSE_EXTRAS = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/browse/BrowseExtras.kt"
+BROWSE_SELECTION = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/browse/BrowseSelection.kt"
+PLAY_FROM_SEARCH = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/browse/PlayFromSearch.kt"
+BROWSE_TREE_REPOSITORY = "core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/BrowseTreeRepository.kt"
+BOOK_SUMMARIES = "core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/BookSummaries.kt"
+DATA_MODULE = "core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/di/DataModule.kt"
 # Plan 4 Task 2. The two audiobook value types that live on the JVM tier at all -- the schema,
 # the DAOs and the migration behind them need a device and are recorded by hand in
 # task-2-report.md, per this file's own INSTRUMENTED TIER note above.
-CHAPTER = "core/model/src/main/kotlin/io/github/helios57/muplay/model/Chapter.kt"
-BOOK_SETTINGS = "core/model/src/main/kotlin/io/github/helios57/muplay/model/BookSettings.kt"
+CHAPTER = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/Chapter.kt"
+BOOK_SETTINGS = "core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/BookSettings.kt"
 # Plan 4 Task 3. The Android-free half of chapter reading: `ChapterReader` and `ChapterRepository`
 # are Media3/Room-shaped and unreachable from this JVM-only runner (their mutations are recorded by
 # hand in task-3-report.md, per the SCOPE note above), but the sorting, the end-time filling, the
 # de-duplication and the whole timeline are plain Kotlin and are gated here.
-CHAPTER_ASSEMBLY = "core/media/src/main/kotlin/io/github/helios57/muplay/media/ChapterAssembly.kt"
-BOOK_TIMELINE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/BookTimeline.kt"
+CHAPTER_ASSEMBLY = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/ChapterAssembly.kt"
+BOOK_TIMELINE = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/BookTimeline.kt"
 # Plan 4 Task 5. A pure function over two Longs, on purpose, so the whole of it is reachable from
 # this JVM-only runner -- there is nothing about the smart-rewind table that needs a device.
-SMART_REWIND = "core/media/src/main/kotlin/io/github/helios57/muplay/media/SmartRewind.kt"
+SMART_REWIND = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/SmartRewind.kt"
 # Plan 4 Task 8. The two Android-free halves of the sleep timer. `SleepTimerController` needs a real
 # `Player` and `ShakeSensor` needs a real `SensorManager`, so both are out of this runner's reach and
 # their mutations are recorded by hand in task-8-report.md, per the SCOPE note above -- but the fade
 # ramp and the shake decision are plain arithmetic and are gated here.
-SLEEP_FADE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/SleepTimerFade.kt"
+SLEEP_FADE = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/SleepTimerFade.kt"
 # Plan 4 Task 6. The resume policy itself is a pure function over an in-memory item and a `Clock`,
 # on purpose, so the whole of the decision this project exists for is reachable from this JVM-only
 # runner. `AudiobookSnapshot` and `ResumptionQueue` are Room-shaped and are recorded by hand in the
 # task report, per the SCOPE note above -- and so is the ONE thing that could not be probed here at
 # all until this task changed it: `MediaModule`'s binding, which now takes an `AudiobookItemSource`
 # rather than the concrete snapshot precisely so `MediaModuleTest` can call it from this tier.
-AUDIOBOOK_POLICY = "core/media/src/main/kotlin/io/github/helios57/muplay/media/AudiobookResumePolicy.kt"
+AUDIOBOOK_POLICY = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/AudiobookResumePolicy.kt"
 # The local-only guard's two subjects: the port every consumer holds, and the wire it reaches.
-SUBSONIC_SOURCE = "core/network/src/main/kotlin/io/github/helios57/muplay/network/SubsonicSource.kt"
-SUBSONIC_API = "core/network/src/main/kotlin/io/github/helios57/muplay/network/SubsonicApi.kt"
-SHAKE_DETECTOR = "core/media/src/main/kotlin/io/github/helios57/muplay/media/ShakeDetector.kt"
+SUBSONIC_SOURCE = "core/network/src/main/kotlin/io/github/helios57/nitrosonic/network/SubsonicSource.kt"
+SUBSONIC_API = "core/network/src/main/kotlin/io/github/helios57/nitrosonic/network/SubsonicApi.kt"
+SHAKE_DETECTOR = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/ShakeDetector.kt"
 # Plan 4 Task 7. The Android-free half of per-book speed: `BookSpeedController` itself needs a real
 # `ExoPlayer` and is out of this runner's reach (its mutations are recorded by hand in
 # task-7-report.md, per the SCOPE note above), but `BookPlaybackSettings.of` -- the decision that
 # "a song after a book is not played at the book's speed" -- is a plain function over a plain value
 # and lives in the same file.
-BOOK_SPEED = "core/media/src/main/kotlin/io/github/helios57/muplay/media/BookSpeedController.kt"
-BASE_URL = "integrations/core/src/main/kotlin/io/github/helios57/muplay/integrations/IntegrationBaseUrl.kt"
-STORE = "integrations/core/src/main/kotlin/io/github/helios57/muplay/integrations/IntegrationCredentialStore.kt"
-CREDENTIALS = "integrations/core/src/main/kotlin/io/github/helios57/muplay/integrations/IntegrationCredentials.kt"
-INTEGRATION_SERVICE = "integrations/core/src/main/kotlin/io/github/helios57/muplay/integrations/IntegrationService.kt"
-REQUEST_STATUS = "integrations/core/src/main/kotlin/io/github/helios57/muplay/integrations/RequestStatus.kt"
-MEDIA_REQUEST = "integrations/core/src/main/kotlin/io/github/helios57/muplay/integrations/MediaRequest.kt"
-LIDARR_INT = "integrations/lidarr/src/main/kotlin/io/github/helios57/muplay/integrations/lidarr/LidarrAuthInterceptor.kt"
-LIDARR_CLIENT = "integrations/lidarr/src/main/kotlin/io/github/helios57/muplay/integrations/lidarr/LidarrClient.kt"
-LIDARR_EXC = "integrations/lidarr/src/main/kotlin/io/github/helios57/muplay/integrations/lidarr/LidarrException.kt"
-LIDARR_API = "integrations/lidarr/src/main/kotlin/io/github/helios57/muplay/integrations/lidarr/LidarrApi.kt"
-LIDARR_TARGETS = "integrations/lidarr/src/main/kotlin/io/github/helios57/muplay/integrations/lidarr/LidarrAddTargets.kt"
-LIDARR_PAYLOAD = "integrations/lidarr/src/main/kotlin/io/github/helios57/muplay/integrations/lidarr/LidarrAddPayload.kt"
-BINDERY_INT = "integrations/bindery/src/main/kotlin/io/github/helios57/muplay/integrations/bindery/BinderyAuthInterceptor.kt"
-BINDERY_CLIENT = "integrations/bindery/src/main/kotlin/io/github/helios57/muplay/integrations/bindery/BinderyClient.kt"
-BINDERY_API = "integrations/bindery/src/main/kotlin/io/github/helios57/muplay/integrations/bindery/BinderyApi.kt"
-BINDERY_EXC = "integrations/bindery/src/main/kotlin/io/github/helios57/muplay/integrations/bindery/BinderyException.kt"
-BINDERY_STATUS = "integrations/bindery/src/main/kotlin/io/github/helios57/muplay/integrations/bindery/BinderyStatusMapper.kt"
-LIDARR_STATUS = "integrations/lidarr/src/main/kotlin/io/github/helios57/muplay/integrations/lidarr/LidarrStatusMapper.kt"
-LIDARR_SOURCE = "integrations/lidarr/src/main/kotlin/io/github/helios57/muplay/integrations/lidarr/LidarrSource.kt"
-REQUESTS_ARRIVAL = "integrations/requests/src/main/kotlin/io/github/helios57/muplay/integrations/requests/RequestArrivalDetector.kt"
-REQUESTS_REPO = "integrations/requests/src/main/kotlin/io/github/helios57/muplay/integrations/requests/RequestsRepository.kt"
-REQUESTS_TITLE = "integrations/requests/src/main/kotlin/io/github/helios57/muplay/integrations/requests/TitleMatching.kt"
-PLAYBACK_SERVICE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/MuPlaybackService.kt"
-TASK_REMOVAL = "core/media/src/main/kotlin/io/github/helios57/muplay/media/TaskRemovalPolicy.kt"
-PLAYBACK_STATE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/PlaybackState.kt"
-AUDIO_ATTRIBUTES = "core/media/src/main/kotlin/io/github/helios57/muplay/media/PlaybackAudioAttributes.kt"
-TRANSCODE_SEEK = "core/media/src/main/kotlin/io/github/helios57/muplay/media/TranscodeSeek.kt"
+BOOK_SPEED = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/BookSpeedController.kt"
+BASE_URL = "integrations/core/src/main/kotlin/io/github/helios57/nitrosonic/integrations/IntegrationBaseUrl.kt"
+STORE = "integrations/core/src/main/kotlin/io/github/helios57/nitrosonic/integrations/IntegrationCredentialStore.kt"
+CREDENTIALS = "integrations/core/src/main/kotlin/io/github/helios57/nitrosonic/integrations/IntegrationCredentials.kt"
+INTEGRATION_SERVICE = "integrations/core/src/main/kotlin/io/github/helios57/nitrosonic/integrations/IntegrationService.kt"
+REQUEST_STATUS = "integrations/core/src/main/kotlin/io/github/helios57/nitrosonic/integrations/RequestStatus.kt"
+MEDIA_REQUEST = "integrations/core/src/main/kotlin/io/github/helios57/nitrosonic/integrations/MediaRequest.kt"
+LIDARR_INT = "integrations/lidarr/src/main/kotlin/io/github/helios57/nitrosonic/integrations/lidarr/LidarrAuthInterceptor.kt"
+LIDARR_CLIENT = "integrations/lidarr/src/main/kotlin/io/github/helios57/nitrosonic/integrations/lidarr/LidarrClient.kt"
+LIDARR_EXC = "integrations/lidarr/src/main/kotlin/io/github/helios57/nitrosonic/integrations/lidarr/LidarrException.kt"
+LIDARR_API = "integrations/lidarr/src/main/kotlin/io/github/helios57/nitrosonic/integrations/lidarr/LidarrApi.kt"
+LIDARR_TARGETS = "integrations/lidarr/src/main/kotlin/io/github/helios57/nitrosonic/integrations/lidarr/LidarrAddTargets.kt"
+LIDARR_PAYLOAD = "integrations/lidarr/src/main/kotlin/io/github/helios57/nitrosonic/integrations/lidarr/LidarrAddPayload.kt"
+BINDERY_INT = "integrations/bindery/src/main/kotlin/io/github/helios57/nitrosonic/integrations/bindery/BinderyAuthInterceptor.kt"
+BINDERY_CLIENT = "integrations/bindery/src/main/kotlin/io/github/helios57/nitrosonic/integrations/bindery/BinderyClient.kt"
+BINDERY_API = "integrations/bindery/src/main/kotlin/io/github/helios57/nitrosonic/integrations/bindery/BinderyApi.kt"
+BINDERY_EXC = "integrations/bindery/src/main/kotlin/io/github/helios57/nitrosonic/integrations/bindery/BinderyException.kt"
+BINDERY_STATUS = "integrations/bindery/src/main/kotlin/io/github/helios57/nitrosonic/integrations/bindery/BinderyStatusMapper.kt"
+LIDARR_STATUS = "integrations/lidarr/src/main/kotlin/io/github/helios57/nitrosonic/integrations/lidarr/LidarrStatusMapper.kt"
+LIDARR_SOURCE = "integrations/lidarr/src/main/kotlin/io/github/helios57/nitrosonic/integrations/lidarr/LidarrSource.kt"
+REQUESTS_ARRIVAL = "integrations/requests/src/main/kotlin/io/github/helios57/nitrosonic/integrations/requests/RequestArrivalDetector.kt"
+REQUESTS_REPO = "integrations/requests/src/main/kotlin/io/github/helios57/nitrosonic/integrations/requests/RequestsRepository.kt"
+REQUESTS_TITLE = "integrations/requests/src/main/kotlin/io/github/helios57/nitrosonic/integrations/requests/TitleMatching.kt"
+PLAYBACK_SERVICE = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/NitroPlaybackService.kt"
+TASK_REMOVAL = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/TaskRemovalPolicy.kt"
+PLAYBACK_STATE = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/PlaybackState.kt"
+AUDIO_ATTRIBUTES = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/PlaybackAudioAttributes.kt"
+TRANSCODE_SEEK = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/TranscodeSeek.kt"
 
 # Plan 3 Task 5, review round. The rule that decides which MediaControllers may connect to the
 # exported playback session at all.
-CONTROLLER_ACCESS = "core/media/src/main/kotlin/io/github/helios57/muplay/media/ControllerAccessPolicy.kt"
-DISCOVERY_SSDP = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/discovery/SsdpSearch.kt"
-DISCOVERY_TRANSPORT = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/discovery/SsdpTransport.kt"
-DISCOVERY_DESC = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/discovery/DeviceDescription.kt"
-DISCOVERY_DEVICE = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/discovery/CastDevice.kt"
-DISCOVERY_DIR = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/discovery/RendererDirectory.kt"
-DISCOVERY_FETCH = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/discovery/DescriptionFetcher.kt"
-SOAP_XML = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/soap/XmlText.kt"
-SOAP_ENVELOPE = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/soap/SoapEnvelope.kt"
-SOAP_NAMES = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/soap/SoapNames.kt"
-SOAP_CLIENT = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/soap/SoapClient.kt"
-DIDL_SERVED = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/didl/ServedMedia.kt"
-DIDL_LITE = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/didl/DidlLite.kt"
-DIDL_MIME = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/didl/MimeAgreement.kt"
-PROXY_RANGE = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/proxy/RangeHeader.kt"
-PROXY_REGISTRY = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/proxy/ProxyRegistry.kt"
-PROXY_UPSTREAM = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/proxy/ProxyUpstream.kt"
-PROXY_SERVER = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/proxy/MediaProxyServer.kt"
-CONTROL_STATE = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/control/TransportState.kt"
-CONTROL_CAPS = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/control/RendererCapabilities.kt"
-CONTROL_RENDERER = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/control/UpnpRenderer.kt"
-ROUTE_SUBNET = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/route/SubnetMatch.kt"
-ROUTE_ROUTER = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/route/CastRouter.kt"
-SESSION_SESSION = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/session/CastSession.kt"
-SESSION_PLAYBACK = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/session/CastPlayback.kt"
-SESSION_SOURCE = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/session/CastSource.kt"
-QUEUE_STORE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/QueueStore.kt"
-SAVED_QUEUE = "core/media/src/main/kotlin/io/github/helios57/muplay/media/SavedQueue.kt"
-COVER_FILES = "core/media/src/main/kotlin/io/github/helios57/muplay/media/CoverFiles.kt"
-MINI_PLAYER = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/MiniPlayer.kt"
-QUEUE_ORDER = "core/media/src/main/kotlin/io/github/helios57/muplay/media/QueueOrder.kt"
-QUEUE_SNAPSHOT = "core/media/src/main/kotlin/io/github/helios57/muplay/media/QueueSnapshot.kt"
-QUEUE_UI_STATE = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/QueueUiState.kt"
-QUEUE_DRAG = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/QueueDrag.kt"
-QUEUE_FEEDBACK = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/QueueFeedback.kt"
-SLEEP_TIMER = "feature/player/src/main/kotlin/io/github/helios57/muplay/player/SleepTimer.kt"
-HANDOVER_POLICY = "core/media/src/main/kotlin/io/github/helios57/muplay/media/cast/OneShotResumePolicy.kt"
-SERVED_MEDIA = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/didl/ServedMedia.kt"
+CONTROLLER_ACCESS = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/ControllerAccessPolicy.kt"
+DISCOVERY_SSDP = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/discovery/SsdpSearch.kt"
+DISCOVERY_TRANSPORT = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/discovery/SsdpTransport.kt"
+DISCOVERY_DESC = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/discovery/DeviceDescription.kt"
+DISCOVERY_DEVICE = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/discovery/CastDevice.kt"
+DISCOVERY_DIR = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/discovery/RendererDirectory.kt"
+DISCOVERY_FETCH = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/discovery/DescriptionFetcher.kt"
+SOAP_XML = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/soap/XmlText.kt"
+SOAP_ENVELOPE = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/soap/SoapEnvelope.kt"
+SOAP_NAMES = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/soap/SoapNames.kt"
+SOAP_CLIENT = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/soap/SoapClient.kt"
+DIDL_SERVED = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/didl/ServedMedia.kt"
+DIDL_LITE = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/didl/DidlLite.kt"
+DIDL_MIME = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/didl/MimeAgreement.kt"
+PROXY_RANGE = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/proxy/RangeHeader.kt"
+PROXY_REGISTRY = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/proxy/ProxyRegistry.kt"
+PROXY_UPSTREAM = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/proxy/ProxyUpstream.kt"
+PROXY_SERVER = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/proxy/MediaProxyServer.kt"
+CONTROL_STATE = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/control/TransportState.kt"
+CONTROL_CAPS = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/control/RendererCapabilities.kt"
+CONTROL_RENDERER = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/control/UpnpRenderer.kt"
+ROUTE_SUBNET = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/route/SubnetMatch.kt"
+ROUTE_ROUTER = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/route/CastRouter.kt"
+SESSION_SESSION = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/session/CastSession.kt"
+SESSION_PLAYBACK = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/session/CastPlayback.kt"
+SESSION_SOURCE = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/session/CastSource.kt"
+QUEUE_STORE = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/QueueStore.kt"
+SAVED_QUEUE = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/SavedQueue.kt"
+COVER_FILES = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/CoverFiles.kt"
+MINI_PLAYER = "feature/player/src/main/kotlin/io/github/helios57/nitrosonic/player/MiniPlayer.kt"
+QUEUE_ORDER = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/QueueOrder.kt"
+QUEUE_SNAPSHOT = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/QueueSnapshot.kt"
+QUEUE_UI_STATE = "feature/player/src/main/kotlin/io/github/helios57/nitrosonic/player/QueueUiState.kt"
+QUEUE_DRAG = "feature/player/src/main/kotlin/io/github/helios57/nitrosonic/player/QueueDrag.kt"
+QUEUE_FEEDBACK = "feature/player/src/main/kotlin/io/github/helios57/nitrosonic/player/QueueFeedback.kt"
+SLEEP_TIMER = "feature/player/src/main/kotlin/io/github/helios57/nitrosonic/player/SleepTimer.kt"
+HANDOVER_POLICY = "core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/cast/OneShotResumePolicy.kt"
+SERVED_MEDIA = "core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/didl/ServedMedia.kt"
 # The one probe below that mutates TEST source, named here rather than quietly reached through
 # the `core/cast` entry in `revert()`. See `soap/fake-accepts-everything` for why it is not the
 # test-side probe this file's SCOPE note excludes: `FakeRenderer` is the *subject* of
@@ -316,29 +316,29 @@ SERVED_MEDIA = "core/cast/src/main/kotlin/io/github/helios57/muplay/cast/didl/Se
 # `HandoverTest` drives a handover against this same fake, and a `testFixtures` source set is
 # how one module's test helper reaches another's. `revert()` checks out `core/cast` wholesale,
 # so the move needed no change there -- only here, where the path is written out.
-SOAP_FAKE = "core/cast/src/testFixtures/kotlin/io/github/helios57/muplay/cast/fake/FakeRenderer.kt"
+SOAP_FAKE = "core/cast/src/testFixtures/kotlin/io/github/helios57/nitrosonic/cast/fake/FakeRenderer.kt"
 
 # Plan 6 Task 10. The picker's two pure-Kotlin halves -- the state mapping and the view model.
 # Both are reachable from this JVM-only runner because `:feature:castpicker` keeps every decision
 # out of its `@Composable`s: `castUiState`, `castFailure` and `connectedUdn` are top-level
 # functions in their own file, and `CastViewModel` is constructed over two hand-written seams
 # rather than over `RendererDirectory` and `CastSessionManager`. Nothing here needs a device.
-CAST_UI_STATE = "feature/castpicker/src/main/kotlin/io/github/helios57/muplay/castpicker/CastUiState.kt"
-CAST_VIEW_MODEL = "feature/castpicker/src/main/kotlin/io/github/helios57/muplay/castpicker/CastViewModel.kt"
+CAST_UI_STATE = "feature/castpicker/src/main/kotlin/io/github/helios57/nitrosonic/castpicker/CastUiState.kt"
+CAST_VIEW_MODEL = "feature/castpicker/src/main/kotlin/io/github/helios57/nitrosonic/castpicker/CastViewModel.kt"
 # Plan 6 Task 12. The renderer-direct setting: where it is stored, where its consequences are
 # stated, and the slot that puts them in front of a user. `CastRouter` itself is `ROUTE_ROUTER`
 # above, and lives inside `core/cast`, which `revert()` checks out wholesale.
-CAST_SETTINGS = "core/database/src/main/kotlin/io/github/helios57/muplay/database/CastSettings.kt"
-RENDERER_DIRECT_SECTION = "feature/castpicker/src/main/kotlin/io/github/helios57/muplay/castpicker/RendererDirectSection.kt"
-SETTINGS_SECTION = "feature/settings/src/main/kotlin/io/github/helios57/muplay/settings/SettingsSection.kt"
-SECTION_COPY = "feature/settings/src/main/kotlin/io/github/helios57/muplay/settings/SectionCopy.kt"
-LIBRARY_USE = "feature/setup/src/main/kotlin/io/github/helios57/muplay/setup/LibraryUse.kt"
+CAST_SETTINGS = "core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/CastSettings.kt"
+RENDERER_DIRECT_SECTION = "feature/castpicker/src/main/kotlin/io/github/helios57/nitrosonic/castpicker/RendererDirectSection.kt"
+SETTINGS_SECTION = "feature/settings/src/main/kotlin/io/github/helios57/nitrosonic/settings/SettingsSection.kt"
+SECTION_COPY = "feature/settings/src/main/kotlin/io/github/helios57/nitrosonic/settings/SectionCopy.kt"
+LIBRARY_USE = "feature/setup/src/main/kotlin/io/github/helios57/nitrosonic/setup/LibraryUse.kt"
 
 # The book page and the audiobook player.
-BOOK_FINISH = "core/database/src/main/kotlin/io/github/helios57/muplay/database/BookFinish.kt"
-BOOK_ACTIONS = "feature/book/src/main/kotlin/io/github/helios57/muplay/book/BookActions.kt"
-BOOK_LABELS = "feature/book/src/main/kotlin/io/github/helios57/muplay/book/BookLabels.kt"
-PLAYER_LAYOUT = "feature/book/src/main/kotlin/io/github/helios57/muplay/book/PlayerLayout.kt"
+BOOK_FINISH = "core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/BookFinish.kt"
+BOOK_ACTIONS = "feature/book/src/main/kotlin/io/github/helios57/nitrosonic/book/BookActions.kt"
+BOOK_LABELS = "feature/book/src/main/kotlin/io/github/helios57/nitrosonic/book/BookLabels.kt"
+PLAYER_LAYOUT = "feature/book/src/main/kotlin/io/github/helios57/nitrosonic/book/PlayerLayout.kt"
 
 # (id, file, exact text to replace, replacement, test that must fail, total expected failures)
 #
@@ -998,7 +998,7 @@ PROBES = [
     # deliberately, so the one thing in this application allowed to choose a playback position is
     # reachable from here.
     #
-    # Note what is NOT here and cannot be: the *application* of the decision. `MuPlayer`'s six
+    # Note what is NOT here and cannot be: the *application* of the decision. `NitroPlayer`'s six
     # `setMediaItem(s)` overrides are what carry the answer to the player, they are instrumented
     # (`ForwardingPlayer`, `MediaItem`, a real `ExoPlayer`), and a policy consulted correctly by
     # five of six overloads would leave every probe below green. Those mutations belong to Task 8b
@@ -1037,9 +1037,9 @@ PROBES = [
      "neither the queue's contents nor its order changes the answer", 4),
 
     # ---- Plan 3 Task 8b: the two bindings the seam and the writer are actually built from -------
-    # `MuPlayer` and `ProgressWriter` themselves have NO probe here and cannot have one, and the
+    # `NitroPlayer` and `ProgressWriter` themselves have NO probe here and cannot have one, and the
     # reason is the measured limit this file's header describes: both are production classes whose
-    # only tests are instrumented (`MuPlayerTest`, `ProgressWriterTest`). A mutation to either
+    # only tests are instrumented (`NitroPlayerTest`, `ProgressWriterTest`). A mutation to either
     # recompiles `:core:media:testDebugUnitTest` -- they are `src/main` files, so the cache key does
     # move -- and then no JVM test covers them, so this runner reports MISSED with **zero**
     # failures. That reads like a broken test rather than an unrunnable probe, which is exactly the
@@ -1072,9 +1072,9 @@ PROBES = [
      "  fun provideUndecoratedResumePolicy(source: AudiobookItemSource, clock: Clock): ResumePolicy =\n"
      "    AudiobookResumePolicy(source, clock)",
      "  fun provideUndecoratedResumePolicy(source: AudiobookItemSource, clock: Clock): ResumePolicy =\n"
-     "    ResumePolicy { _, i -> io.github.helios57.muplay.media.ResumeTarget(i, 30_000L) }",
+     "    ResumePolicy { _, i -> io.github.helios57.nitrosonic.media.ResumeTarget(i, 30_000L) }",
      # `resume/position-honoured` above breaks `NeverResume` itself; this breaks the *binding*, which
-     # is the other way the same defect arrives and the one Plan 4 will be editing. `MuPlayer`
+     # is the other way the same defect arrives and the one Plan 4 will be editing. `NitroPlayer`
      # faithfully applies whatever is bound here, so a wrong binding is a wrong app.
      #
      # RENAMED in Plan 6 Task 9, which re-annotated this provider `@UndecoratedResumePolicy` so that
@@ -1276,7 +1276,7 @@ PROBES = [
      "a public address is not local", 11),
     ("cast/no-local-guard", CAST_CLIENT,
      "    LocalNetworkOnly.require(host, address)\n", "",
-     # The mutation that matters most in this module: without that one line MuPlay becomes an app
+     # The mutation that matters most in this module: without that one line Nitrosonic becomes an app
      # that will send plaintext anywhere it is pointed, and every other test stays green.
      "a public address is refused before a socket is opened", 2),
     # The anchor moved in the security review: every header line, this one included, now goes
@@ -1314,7 +1314,7 @@ PROBES = [
      # 5, and deliberately broad: an encode that ignores its payload is the defect a per-member
      # round-trip test cannot see, so several independent assertions are meant to catch it. The one
      # that matters most is `no two nodes in the whole hierarchy encode to the same string`, which
-     # reports the duplicate ("muplay/book" twice) rather than a mismatch -- injectivity is the
+     # reports the duplicate ("nitrosonic/book" twice) rather than a mismatch -- injectivity is the
      # property, and it is the property no round trip implies.
      #
      # 5 as of 953a6ba, when nothing consumed `BrowseId` yet; 11 once Plan 5 Task 2's browse tree
@@ -1341,7 +1341,7 @@ PROBES = [
     ("browse/decode-splits-payload", BROWSE_ID,
      '      val payload = if (hasPayload) body.substring(kind.length + SEPARATOR.length) else ""',
      '      val payload = body.split(SEPARATOR).getOrElse(1) { "" }',
-     # A `split` without a limit turns "muplay/book/a/b/c" into a Book whose id is "a" -- silently,
+     # A `split` without a limit turns "nitrosonic/book/a/b/c" into a Book whose id is "a" -- silently,
      # for exactly the server ids that contain a separator. Navidrome ids are hex today, and "the
      # ids are hex" is the class of assumption spec section 4 is a catalogue of.
      "the payload survives every character a server id could contain", 1),
@@ -1401,7 +1401,7 @@ PROBES = [
      'return BaseUrlResult.CleartextForbidden(parsed.host)',
      'return BaseUrlResult.CleartextForbidden("192.168.1.20")',
      "http is refused when the policy forbids cleartext, and the host is reported", 3),
-    # The specific error collapsed into the general one: "that is not an address MuPlay can reach
+    # The specific error collapsed into the general one: "that is not an address Nitrosonic can reach
     # Lidarr at", printed at someone who typed 192.168.1.20:8686.
     ("baseurl/missing-scheme-collapsed", BASE_URL,
      'if (!ANY_SCHEME.containsMatchIn(trimmed)) return BaseUrlResult.MissingScheme',
@@ -1571,7 +1571,7 @@ PROBES = [
      "      return readUntilClosed(input, maxBytes)",
      # HIGH 2, second half. A chunked response read flat comes back with its chunk sizes inside
      # the body, which Task 3 reports as an XML parse failure -- at the wrong layer, blaming the
-     # renderer for MuPlay's bug.
+     # renderer for Nitrosonic's bug.
      "a chunked response is decoded, not returned with its chunk sizes inside the body", 6),
     ("cast/content-length-overflow", CAST_WIRE,
      "    if (contentLength > maxBytes) {\n"
@@ -1645,7 +1645,7 @@ PROBES = [
     # the one that ships.
     #
     # Realigned by Plan 3 Task 8b, which changed the line it searched for: the session is now handed
-    # a `MuPlayer` rather than the raw `ExoPlayer`. The mutation is the same defect in the same
+    # a `NitroPlayer` rather than the raw `ExoPlayer`. The mutation is the same defect in the same
     # place, spelled to still compile -- `ExoPlayer` is no longer imported in this file, so the
     # builder is named in full, and the scan `PlayerConstructionTest` runs matches the substring
     # either way. (Realigned rather than left stale: the note at the foot of this file records two
@@ -2319,7 +2319,7 @@ PROBES = [
     # ---- Plan 5 Task 4: paging, and the extras a car head unit reads -------------------------
     # Every count below was measured by applying the mutation alone against the committed tree and
     # reading `core/model/build/test-results/test/TEST-*.xml`; see task-4-report.md for the
-    # transcript. The rest of Task 4 -- `BrowseItems`, `MuPlayLibraryCallback`,
+    # transcript. The rest of Task 4 -- `BrowseItems`, `NitrosonicLibraryCallback`,
     # `BrowseTreeRepository`, `MirrorBookshelf`, `BookProgress` -- has NO probe here and cannot have
     # one: every test of those lives in `connectedDebugAndroidTest`, which this runner cannot reach,
     # and an androidTest-only mutation reports MISSED with zero failures because androidTest sources
@@ -3090,7 +3090,7 @@ PROBES = [
     ("handover/decorator-not-singleton", MEDIA_MODULE,
      "  @Provides\n  @Singleton\n  fun provideOneShotResumePolicy(",
      "  @Provides\n  fun provideOneShotResumePolicy(",
-     # ONE MISSING ANNOTATION. Dagger hands `CastSessionManager` and `MuPlayerFactory` a decorator
+     # ONE MISSING ANNOTATION. Dagger hands `CastSessionManager` and `NitroPlayerFactory` a decorator
      # each, over the same delegate; every outbound cast still works, and the return leg arms one
      # object and asks the other. No assertion about a position anywhere else in this project moves.
      "the decorator is a singleton, because two decorators over one delegate lose the return leg", 1),
@@ -3120,8 +3120,8 @@ PROBES = [
     #    `when` still has two arms and both still execute, so the 2/2 BRANCH floor over this
     #    companion stays green under the mutation.
     ("integrations/keyAlias-service", STORE,
-     'IntegrationService.BINDERY -> "io.github.helios57.muplay.integrations.bindery"',
-     'IntegrationService.BINDERY -> "io.github.helios57.muplay.integrations.lidarr"',
+     'IntegrationService.BINDERY -> "io.github.helios57.nitrosonic.integrations.bindery"',
+     'IntegrationService.BINDERY -> "io.github.helios57.nitrosonic.integrations.lidarr"',
      "the two services use two different keystore aliases", 1),
 
     # 2. The API-key redaction. A Lidarr key is instance-wide and carries admin authority over the
@@ -3806,7 +3806,7 @@ PROBES = [
      "album progress is fetched by id and read from the statistics object", 1),
 
     # 20 and 21. The 404 swallow, from both sides. Swallowing nothing surfaces a normal answer -- a
-    #     user deleted the album in Lidarr while MuPlay still holds the row -- as an error.
+    #     user deleted the album in Lidarr while Nitrosonic still holds the row -- as an error.
     #     Swallowing everything hides a 401, which is the key having stopped working and is not
     #     something a status poll may turn into "no progress information".
     ("integrations/lidarr-album-404-not-swallowed", LIDARR_CLIENT,
@@ -3830,13 +3830,13 @@ PROBES = [
     #     proxy access log exactly as a query parameter would.
     ("integrations/lidarr-key-into-another-header", LIDARR_INT,
      '.header("Accept", "application/json")',
-     '.header("Accept", "application/json")\n        .header("User-Agent", "MuPlay/" + apiKey)',
+     '.header("Accept", "application/json")\n        .header("User-Agent", "Nitrosonic/" + apiKey)',
      "the queue and album progress requests carry the key only in the header", 3),
 
     # ---- Plan 3 Task 11: ReplayGain, at the three layers the JVM tier can reach ----------------
     # The fourth layer -- the samples -- is instrumented and therefore out of this runner's reach
     # for the reason the header gives; `GainAudioProcessor`, `ReplayGainController`, `MediaItems`
-    # and `MuPlayRenderersFactory` are mutated BY HAND on the device instead, and those transcripts
+    # and `NitrosonicRenderersFactory` are mutated BY HAND on the device instead, and those transcripts
     # are in task-11-report.md. Every probe here is production code the JVM suites do execute.
     #
     # `gain/sign-inverted` is the one that matters most and the reason this family exists: a sign
@@ -3952,7 +3952,7 @@ PROBES = [
     # ONLY THE ARITHMETIC IS HERE, AND THAT IS THIS RUNNER'S LIMIT RATHER THAN A CHOICE. The task's
     # other nine mutations -- the callback's start index, the `localConfiguration` passthrough, the
     # book's scope guard, the shuffle's library id, the resume file, the reversed file list, the
-    # swallowed failure, and `MuPlayer` discarding the policy's position -- all live behind
+    # swallowed failure, and `NitroPlayer` discarding the policy's position -- all live behind
     # `MediaItem`, which reaches `android.net.Uri` and cannot be built on the JVM at all. Their
     # only tier is `connectedDebugAndroidTest`, which this script cannot reach: an androidTest
     # source is not an input to the JVM test task, Gradle restores it FROM-CACHE, and the probe
@@ -4281,7 +4281,7 @@ PROBES = [
     #
     # WHAT IS AND IS NOT HERE. This runner is JVM-only (see this file's own header), so only the
     # mutations a JVM test can see are in this table. The two that matter most for this feature --
-    # `TranscodeOffsetSupport` defaulting to "supported", and `MuPlayer.getCurrentPosition` losing
+    # `TranscodeOffsetSupport` defaulting to "supported", and `NitroPlayer.getCurrentPosition` losing
     # its offset base -- are visible ONLY on the device tier, where this runner reports MISSED with
     # zero failures. Both were applied by hand against `:core:media`'s connected suite and the
     # transcripts are in task-12-report.md; they are deliberately absent from this table rather
@@ -5072,7 +5072,7 @@ def revert():
 
 
 # Exactly the modules `run_suite()` below invokes, paired with the result directory each one's
-# JVM tier actually writes to. A plain `muplay.jvm.library` module (`:core:network`, `:core:model`)
+# JVM tier actually writes to. A plain `nitrosonic.jvm.library` module (`:core:network`, `:core:model`)
 # writes to `test-results/test/`; an Android module's `test<Variant>UnitTest` task (`:core:database`)
 # writes to `test-results/test<Variant>UnitTest/` instead -- `:core:database:test` is a lifecycle
 # alias for `testDebugUnitTest` here (no other build type is tested), so its results always land
@@ -5102,14 +5102,14 @@ JVM_TEST_RESULT_DIRS = {
     # tier is the whole point of the module's shape: `StreamRetryPolicy` and `MediaModule` carry no
     # Android or Media3 type in their signatures precisely so this runner can reach them.
     "core/media": "testDebugUnitTest",
-    # `:core:testing` joined in Plan 3 Task 7. A plain `muplay.jvm.library` module, so
+    # `:core:testing` joined in Plan 3 Task 7. A plain `nitrosonic.jvm.library` module, so
     # `test-results/test/` -- and reachable here for the same reason `:core:media`'s JVM tier is:
     # `PcmAnalysis` is pure Kotlin over a `ByteArray`, with no Android or Media3 type in it, so the
     # oracle the emulator's gapless assertion is read through is itself probed on this tier. That
     # asymmetry is the whole point of splitting the analyser out: a `longestZeroRunFrames` that
     # returned 0 would leave `GaplessTest` green and only these probes red.
     "core/testing": "test",
-    # `:core:cast` joined in Plan 6 Task 1. A plain `muplay.jvm.library`, so `test` -- and the
+    # `:core:cast` joined in Plan 6 Task 1. A plain `nitrosonic.jvm.library`, so `test` -- and the
     # entire module is reachable here by construction: it carries no Android type at all, which is
     # what puts the casting protocol surface, the proxy and the routing decision in Tier 1.
     # Verified by breaking it on purpose: with the cast probes added and this entry (and the
@@ -5119,8 +5119,8 @@ JVM_TEST_RESULT_DIRS = {
     # nothing and "missed" for nothing, and the only way to tell which you have is to make it fail
     # once deliberately.
     "core/cast": "test",
-    # `:integrations:core` joined in Plan 7 Task 1. An Android library (`muplay.android.library` +
-    # `muplay.android.hilt`), so `testDebugUnitTest` -- but its whole JVM tier is reachable here by
+    # `:integrations:core` joined in Plan 7 Task 1. An Android library (`nitrosonic.android.library` +
+    # `nitrosonic.android.hilt`), so `testDebugUnitTest` -- but its whole JVM tier is reachable here by
     # construction: `IntegrationBaseUrl` is pure Kotlin over OkHttp's URL parser and names no
     # Android type, which is exactly why the cleartext decision and the secret-stripping live in
     # this module rather than inside either service client.

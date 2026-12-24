@@ -1,6 +1,6 @@
 # Waves: the binaural-beat generator
 
-MuPlay's **Waves** tab generates binaural beats on the phone: a slightly different tone in each
+Nitrosonic's **Waves** tab generates binaural beats on the phone: a slightly different tone in each
 ear, whose difference is the "beat". It plays under music or on its own, keeps running with the
 screen off, and is stopped from its notification or from the tab.
 
@@ -30,7 +30,7 @@ clinical protocol.
 
 ## Bands
 
-The edges vary between sources; MuPlay labels a beat with these:
+The edges vary between sources; Nitrosonic labels a beat with these:
 
 | Band  | Beat (Hz) | Conventional association |
 |-------|-----------|--------------------------|

@@ -1,11 +1,11 @@
 plugins {
-  id("muplay.android.library")
-  id("muplay.android.room")
-  id("muplay.android.hilt")
+  id("nitrosonic.android.library")
+  id("nitrosonic.android.room")
+  id("nitrosonic.android.hilt")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.database"
+  namespace = "io.github.helios57.nitrosonic.database"
 }
 
 dependencies {
@@ -42,6 +42,6 @@ dependencies {
   androidTestImplementation(libs.assertj)
   // Turbine, on the device tier rather than the JVM one: the Flows this module exposes come out of
   // Room's invalidation tracker, which needs real SQLite. `room-testing` itself arrives from the
-  // `muplay.android.room` convention plugin, not from here.
+  // `nitrosonic.android.room` convention plugin, not from here.
   androidTestImplementation(libs.turbine)
 }

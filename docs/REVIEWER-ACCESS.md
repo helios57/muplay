@@ -1,6 +1,6 @@
 # Play Console — App access for a self-hosted app
 
-MuPlay is a client for a server **the user runs**. A Play reviewer opens it and sees three empty
+Nitrosonic is a client for a server **the user runs**. A Play reviewer opens it and sees three empty
 boxes — server URL, username, password — and has none of them. Play's *App access* section is where
 that gap is closed, and an app that appears non-functional to the reviewer is rejected. "It is in
 the description" is not a remedy.
@@ -226,11 +226,11 @@ Select **"All or some functionality is restricted"** and add one instruction set
   a rename would falsify them silently, months later, in somebody else's review queue.
 -->
 
-> MuPlay is a client for a music server that the user runs themselves (Navidrome or any
+> Nitrosonic is a client for a music server that the user runs themselves (Navidrome or any
 > Subsonic-compatible server). It has no accounts and no backend of its own, so a demonstration
 > server has been prepared for review.
 >
-> 1. Launch MuPlay. The first screen is "Connect to your server".
+> 1. Launch Nitrosonic. The first screen is "Connect to your server".
 > 2. In **Server URL**, enter exactly: https://<review-host>
 >    (the scheme is required; a plain hostname is rejected as invalid)
 > 3. In **Username**, enter the username above; in **Password**, the password above.
@@ -247,7 +247,7 @@ Select **"All or some functionality is restricted"** and add one instruction set
 > 8. Tap the "Review Audiobooks" chip to switch libraries; "Shuffle this library" draws only from
 >    the selected library.
 >
-> The app talks to no server other than the one entered here. MuPlay never sends a listening
+> The app talks to no server other than the one entered here. Nitrosonic never sends a listening
 > position or a now-playing report anywhere. The only things it writes to the server are the ones a
 > tap asks for: a thumb up or down saves a star rating, a thumb up adds the track to a playlist
 > named after the signed-in user, and a playlist can be made, changed or deleted. The steps above do
@@ -337,7 +337,7 @@ emulator is back:
 
     ./gradlew :app:assembleRelease            # with the upload key configured
     adb install -r app/build/outputs/apk/release/app-release.apk
-    adb shell am start -n io.github.helios57.muplay/.MainActivity
+    adb shell am start -n io.github.helios57.nitrosonic/.MainActivity
 
 **Nobody should file these instructions with Play until that walk has been done once**, because a
 route that has only ever been proved server-side is exactly the half-measured claim this project
@@ -350,7 +350,7 @@ reading it, but not executed as part of writing this document):
   with no scheme fails before any request is made. This is why step 2 insists on the scheme.
 - `SetupViewModel.tagging` computes `canContinue` as `isNotEmpty() && none { UNASSIGNED }`, which
   is what makes the zero-library case a dead end rather than a skippable screen.
-- MuPlay calls only read endpoints; `scrobble`, `nowPlaying` and `savePlayQueue` are not declared.
+- Nitrosonic calls only read endpoints; `scrobble`, `nowPlaying` and `savePlayQueue` are not declared.
   `docs/PLAY-DATA-SAFETY.md` carries that claim and its traceability.
 
 **Inferred, and flagged as such:**

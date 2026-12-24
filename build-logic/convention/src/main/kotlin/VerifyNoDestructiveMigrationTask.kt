@@ -159,7 +159,7 @@ abstract class VerifyNoDestructiveMigrationTask : DefaultTask() {
           "under ${projectSrcPath.get()} -- only generated/build output, if anything, was " +
           "found. A module with no hand-written source to scan is not a state this task can " +
           "pass through silently: either this module genuinely has none (in which case it " +
-          "should not apply muplay.android.room, or this task needs excluding explicitly), or " +
+          "should not apply nitrosonic.android.room, or this task needs excluding explicitly), or " +
           "the source roots changed shape and this task's input wiring in " +
           "AndroidRoomConventionPlugin needs to follow.",
       )

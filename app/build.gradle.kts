@@ -1,24 +1,24 @@
 import org.gradle.api.tasks.PathSensitivity
 
 plugins {
-  id("muplay.android.application")
-  id("muplay.android.compose")
-  id("muplay.android.hilt")
-  id("muplay.kotlin.serialization")
+  id("nitrosonic.android.application")
+  id("nitrosonic.android.compose")
+  id("nitrosonic.android.hilt")
+  id("nitrosonic.kotlin.serialization")
 }
 
 android {
-  namespace = "io.github.helios57.muplay"
+  namespace = "io.github.helios57.nitrosonic"
 
   defaultConfig {
-    applicationId = "io.github.helios57.muplay"
+    applicationId = "io.github.helios57.nitrosonic"
     // Two literals a human edits, paired by `verifyReleaseVersion`: versionCode is
     // MAJOR * 10000 + MINOR * 100 + PATCH of versionName, and neither may reuse a value listed in
     // app/release-history.tsv. Nothing computes them, and nothing may -- `ConventionTest`'s
     // `android { }` allow-list permits a bare integer and a bare string here and nothing else.
     // See build-logic/convention/src/main/kotlin/VerifyReleaseVersionTask.kt for both rules.
-    versionCode = 304
-    versionName = "0.3.4"
+    versionCode = 400
+    versionName = "0.4.0"
   }
 }
 
@@ -31,7 +31,7 @@ android {
 //
 // The roadmap's `:wear` module deliberately will not set this: a watch app claiming to be a car app
 // would be a wrong claim in a shipped manifest.
-muplayApplication {
+nitrosonicApplication {
   androidAuto = true
 }
 
@@ -76,10 +76,10 @@ dependencies {
   implementation(project(":core:media"))
   implementation(project(":feature:setup"))
   implementation(project(":feature:library"))
-  // The player screen and the mini player `MuPlayApp` hosts, and the `PlayerViewModel` behind
+  // The player screen and the mini player `NitrosonicApp` hosts, and the `PlayerViewModel` behind
   // both. `:app` is the only module that composes them.
   implementation(project(":feature:player"))
-  // Plan 4 Task 9. The shelf, one book and the audiobook player `MuPlayApp` hosts, and the three
+  // Plan 4 Task 9. The shelf, one book and the audiobook player `NitrosonicApp` hosts, and the three
   // view models behind them. `:app` is the only module that composes them -- in particular
   // `:feature:player` does not, and `:feature:book` does not compose `:feature:player`: the two
   // are different instruments over one transport, and `:app` chooses between them from
@@ -90,7 +90,7 @@ dependencies {
   // `WavesJourneyTest` builds a profile of its own; the generator's model is not part of the
   // feature module's API, so the test names it directly.
   androidTestImplementation(project(":core:binaural"))
-  // Plan 6 Task 10. The cast button and the picker sheet `MuPlayApp` hosts, and the `CastViewModel`
+  // Plan 6 Task 10. The cast button and the picker sheet `NitrosonicApp` hosts, and the `CastViewModel`
   // both share. `:app` is the only module that composes them -- in particular `:feature:player`
   // does not: it takes the button as a `@Composable` slot and the connected speaker's name as a
   // `String?`, so two feature modules never depend on each other and dropping casting stays
@@ -109,7 +109,7 @@ dependencies {
   // `CleartextPolicyModule`s under src/debug and src/release, which are what decides whether an
   // http:// integration URL is accepted at all.
   implementation(project(":integrations:core"))
-  // Plan 7 Task 10. The requests screen and the integrations screen `MuPlayApp` hosts, the two
+  // Plan 7 Task 10. The requests screen and the integrations screen `NitrosonicApp` hosts, the two
   // `NavKey`s they are reached by, and the `IntegrationsPresenceViewModel` that decides whether the
   // first of them is registered at all. `:app` is the only module that composes them. Note what
   // this edge is NOT for: the always-present settings row arrives through an `@IntoSet` binding on
@@ -128,14 +128,14 @@ dependencies {
   // Backs SetupRoute's @Serializable NavKey — rememberNavBackStack saves the back stack via
   // rememberSaveable, which needs a KSerializer for each key.
   implementation(libs.serialization.json)
-  // The app is where the image loader is built (MuPlayApplication), so this is the one module
+  // The app is where the image loader is built (NitrosonicApplication), so this is the one module
   // that needs Coil's base ImageLoader/SingletonImageLoader API and its OkHttp network fetcher
   // as direct dependencies -- neither is exposed transitively by :feature:library's own
   // implementation-scoped coil-compose dependency.
   implementation(libs.coil)
   implementation(libs.coil.network.okhttp)
 
-  // `MuPlayApp` now hosts a ViewModel and collects a StateFlow, neither of which this module
+  // `NitrosonicApp` now hosts a ViewModel and collects a StateFlow, neither of which this module
   // depended on before: it was a pure navigation shell.
   implementation(libs.hilt.navigation.compose)
   implementation(libs.lifecycle.runtime.compose)
@@ -143,7 +143,7 @@ dependencies {
   // `StartDestinationViewModelTest` drives `viewModelScope` -- which is `Dispatchers.Main` -- so it
   // needs `Dispatchers.setMain` and a scheduler to advance. This is the first JVM test in `:app`
   // that touches a coroutine at all; the other three (`ConventionTest`, `StoreListingTest`,
-  // `MuPlayApplicationTest`) are plain file and reflection scans.
+  // `NitrosonicApplicationTest`) are plain file and reflection scans.
   testImplementation(libs.coroutines.test)
 
   // Tier 2 (.forgejo/workflows/e2e.yml): FirstRunJourneyTest drives the real app on a real
@@ -152,7 +152,7 @@ dependencies {
   // `AndroidJUnit4` runner class the test is annotated with, and `androidx-test-runner` the
   // `AndroidJUnitRunner` instrumentation itself declares as `testInstrumentationRunner` (see
   // `configureKotlinAndroid` in build-logic). Only `compose-ui-test-junit4` is version-less --
-  // it is resolved by the Compose BOM `muplay.android.compose` already adds to
+  // it is resolved by the Compose BOM `nitrosonic.android.compose` already adds to
   // `androidTestImplementation`; the two AndroidX test artifacts carry their own catalogue
   // versions.
   //
@@ -172,7 +172,7 @@ dependencies {
   // ActivityScenario and ApplicationProvider for the journeys.
   androidTestImplementation(libs.androidx.test.core)
 
-  // `MuPlaybackServiceTest` and `PlaybackJourneyTest`. The service is `@AndroidEntryPoint`, so it
+  // `NitroPlaybackServiceTest` and `PlaybackJourneyTest`. The service is `@AndroidEntryPoint`, so it
   // can only be started from an application that is `@HiltAndroidApp` -- which is this module and
   // no other. See that test's own documentation for why it cannot live in `:core:media`, and
   // `Jacoco.kt`'s `mergedExecutionData` for why its coverage still lands there. The journey uses

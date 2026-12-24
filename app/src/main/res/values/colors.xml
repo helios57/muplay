@@ -4,9 +4,9 @@
 
   These are not a second copy of the Compose palette in `:core:designsystem`. They cover the window
   that Android paints between `Activity` launch and the first composition — the gap
-  `MuPlayTheme` cannot reach, because it does not exist yet. `muplay_window_background` is
-  deliberately the same value as **MuPlay's own** `surface` for each mode — `MuPlaySurfaceLight`
-  and `MuPlaySurfaceDark` in `:core:designsystem` — so the handover from the platform window to
+  `NitrosonicTheme` cannot reach, because it does not exist yet. `nitrosonic_window_background` is
+  deliberately the same value as **Nitrosonic's own** `surface` for each mode — `NitrosonicSurfaceLight`
+  and `NitrosonicSurfaceDark` in `:core:designsystem` — so the handover from the platform window to
   the first Compose frame is invisible rather than a flash of the wrong colour. They used to be
   Material 3's *baseline* surfaces (#FFFBFE / #1C1B1F), which is a different, purple-tinted
   palette: every dark cold start stepped from L=11 to L=6 in the Compose template's brand, and
@@ -16,6 +16,6 @@
   light-only platform theme this replaced.
 -->
 <resources>
-  <color name="muplay_window_background">#FBF9F5</color>
-  <color name="muplay_splash_background">#005048</color>
+  <color name="nitrosonic_window_background">#FBF9F5</color>
+  <color name="nitrosonic_splash_background">#005048</color>
 </resources>

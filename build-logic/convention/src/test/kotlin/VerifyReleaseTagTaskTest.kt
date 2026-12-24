@@ -38,7 +38,7 @@ class VerifyReleaseTagTaskTest {
   fun `an unset tag is a failure, not a skip`(@TempDir dir: File) {
     assertThatThrownBy { verify(dir, tag = "", versionName = "0.2.0") }
       .isInstanceOf(GradleException::class.java)
-      .hasMessageContaining("MUPLAY_RELEASE_TAG is not set")
+      .hasMessageContaining("NITROSONIC_RELEASE_TAG is not set")
   }
 
   private fun verify(dir: File, tag: String, versionName: String) {

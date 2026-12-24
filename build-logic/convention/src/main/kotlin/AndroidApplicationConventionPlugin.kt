@@ -9,7 +9,7 @@ import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.register
 
 /**
- * `muplay.android.application`: everything `muplay.android.library` sets up
+ * `nitrosonic.android.application`: everything `nitrosonic.android.library` sets up
  * (see [configureKotlinAndroid]) plus `targetSdk 36` — a real application module needs one —
  * the release-manifest check below, and everything that makes the release variant shippable
  * rather than merely buildable (see [configureReleaseBuild]: R8, resource shrinking, signing,
@@ -36,11 +36,11 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
       // verifications below read it. `convention`, not `set`: a module that says nothing is not an
       // Android Auto app, and a module that says `androidAuto = true` in its own build script
       // overrides this without ordering mattering -- both gates take the value as a `Provider`.
-      val muplay = extensions.create<MuPlayApplicationExtension>("muplayApplication")
-      muplay.androidAuto.convention(false)
+      val nitrosonic = extensions.create<NitrosonicApplicationExtension>("nitrosonicApplication")
+      nitrosonic.androidAuto.convention(false)
 
-      configureMergedManifestVerification(muplay)
-      configureAutomotiveDescriptorVerification(muplay)
+      configureMergedManifestVerification(nitrosonic)
+      configureAutomotiveDescriptorVerification(nitrosonic)
     }
   }
 }
@@ -56,7 +56,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
  * `<network-security-config>` resource that can set `cleartextTrafficPermitted="true"` at the base
  * level or inside any `<domain-config>`. Either one reaching release defeats the same rule.
  *
- * MuPlay talks to a public HTTPS Navidrome in production; the *debug* build talks to a plain-HTTP
+ * Nitrosonic talks to a public HTTPS Navidrome in production; the *debug* build talks to a plain-HTTP
  * container on `localhost:4533` (Tier 2's emulator journey — see `app/src/debug/AndroidManifest.xml`
  * and `.forgejo/workflows/e2e.yml`), which is why `usesCleartextTraffic` exists in this repository at
  * all. `networkSecurityConfig` has no legitimate user in this repo today — no manifest references
@@ -103,7 +103,7 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
  * unchanged, so `.forgejo/workflows/pr.yml`'s "Release manifest" step still works — it now
  * names both.
  */
-private fun Project.configureMergedManifestVerification(muplay: MuPlayApplicationExtension) {
+private fun Project.configureMergedManifestVerification(nitrosonic: NitrosonicApplicationExtension) {
   val androidComponents = extensions.getByType<ApplicationAndroidComponentsExtension>()
   androidComponents.onVariants { variant ->
     val taskName = "verify${variant.name.replaceFirstChar(Char::titlecase)}Manifest"
@@ -132,7 +132,7 @@ private fun Project.configureMergedManifestVerification(muplay: MuPlayApplicatio
       // has been applied, so reading the `Property` here would capture its `false` convention
       // forever and this whole gate would be dead with every task still green.
       requiredDeclarations.addAll(
-        muplay.androidAuto.map { if (it) AUTOMOTIVE_DECLARATIONS else emptyList() },
+        nitrosonic.androidAuto.map { if (it) AUTOMOTIVE_DECLARATIONS else emptyList() },
       )
     }
     tasks.named("check").configure { dependsOn(verifyTask) }
@@ -153,11 +153,11 @@ private fun Project.configureMergedManifestVerification(muplay: MuPlayApplicatio
  * The `onlyIf` reads the `Property` at execution time, which is after the module's build script has
  * configured it.
  */
-private fun Project.configureAutomotiveDescriptorVerification(muplay: MuPlayApplicationExtension) {
+private fun Project.configureAutomotiveDescriptorVerification(nitrosonic: NitrosonicApplicationExtension) {
   val verifyTask = tasks.register<VerifyAutomotiveDescriptorTask>("verifyAutomotiveDescriptor") {
     group = "verification"
     description = "Checks res/xml/automotive_app_desc.xml declares this app as an Auto media app."
-    onlyIf { muplay.androidAuto.get() }
+    onlyIf { nitrosonic.androidAuto.get() }
     descriptor.set(layout.projectDirectory.file("src/main/res/xml/automotive_app_desc.xml"))
     requiredUses.set(listOf("media"))
   }
@@ -188,7 +188,7 @@ private val BASE_DECLARATIONS = listOf(
   // The service itself, reaching the application from `:core:media`'s own manifest
   // through the merger. "It is declared in the library" is a claim about source layout;
   // this is the evidence.
-  """android:name="io.github.helios57.muplay.media.MuPlaybackService"""",
+  """android:name="io.github.helios57.nitrosonic.media.NitroPlaybackService"""",
   // The intent-filter action that makes a MediaSessionService discoverable by Android
   // Auto, Wear, Assistant and the system media controls.
   """android:name="androidx.media3.session.MediaSessionService"""",
@@ -213,7 +213,7 @@ private val BASE_DECLARATIONS = listOf(
  * `android.media.action.MEDIA_PLAY_FROM_SEARCH` **is** here as of Plan 5 Task 6, and it was
  * deliberately absent before that. The rule was that requiring the filter before its handler
  * existed would mean shipping a manifest claiming to answer an Assistant intent nothing answers;
- * the handler is now `MuPlaybackService.onStartCommand`, so the claim is true and this entry is
+ * the handler is now `NitroPlaybackService.onStartCommand`, so the claim is true and this entry is
  * what stops a later manifest edit from deleting the filter silently. `ConventionTest`'s
  * `a declared play-from-search filter must have a handler and a gate entry` holds all three -- the
  * filter, the handler and this line -- to a single answer, in either direction.

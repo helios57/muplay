@@ -3,9 +3,9 @@ import org.gradle.api.Project
 import org.gradle.kotlin.dsl.dependencies
 
 /**
- * `muplay.android.hilt`: Hilt via KSP, never kapt — KSP1 has been removed upstream and kapt is
+ * `nitrosonic.android.hilt`: Hilt via KSP, never kapt — KSP1 has been removed upstream and kapt is
  * dead for new projects. Applies the KSP plugin itself, so a module using this convention does
- * not also need `muplay.jvm.library`'s or `muplay.android.library`'s KSP wiring (they have none;
+ * not also need `nitrosonic.jvm.library`'s or `nitrosonic.android.library`'s KSP wiring (they have none;
  * KSP is opt-in per capability, not part of the base Kotlin conventions).
  */
 class AndroidHiltConventionPlugin : Plugin<Project> {

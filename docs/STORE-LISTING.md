@@ -1,4 +1,4 @@
-# Google Play store listing — MuPlay
+# Google Play store listing — Nitrosonic
 
 Everything a human needs in front of them to fill in Play Console's **Main store listing** page,
 plus the inventory of graphics and who or what produces each one.
@@ -21,7 +21,7 @@ worse than an unknown one.
 ### App name (Play limit: 30 characters)
 
 ```text
-MuPlay: Music and Audiobooks
+Nitrosonic: Music & Audiobooks
 ```
 
 ### Short description (Play limit: 80 characters)
@@ -33,15 +33,15 @@ Music and audiobooks from the Navidrome or Subsonic server you run yourself.
 ### Full description (Play limit: 4000 characters)
 
 ```text
-MuPlay plays the music and audiobooks that are already on your own server.
+Nitrosonic plays the music and audiobooks that are already on your own server.
 
 It is a client, not a service: no catalogue, no account, no subscription. It plays what is on the
-Navidrome — or any Subsonic / OpenSubsonic — server you run. If you do not run one, start at
+Navidrome — or any Subsonic / OpenSubsonic — server you run. If you have none, start at
 navidrome.org.
 
 MUSIC AND AUDIOBOOKS, KEPT APART
 
-Tell MuPlay once which of your server's libraries hold music and which hold audiobooks. After that,
+Tell Nitrosonic once which of your server's libraries hold music and which hold audiobooks. After that,
 Shuffle means "shuffle this library" — shuffling music can never pull an audiobook into it.
 
 BROWSING THAT DOES NOT WAIT FOR THE NETWORK
@@ -74,8 +74,8 @@ winding back a little in proportion to how long you were away. Each book keeps i
 
 IN THE CAR
 
-MuPlay is an Android Auto media app: Continue, Books, Albums, Artists and playlists, with how
-much of each book is left. "Hey Google, play <a title> on MuPlay" works with the app closed.
+Nitrosonic is an Android Auto media app: Continue, Books, Albums, Artists and playlists, with how
+much of each book is left. "Hey Google, play <a title> on Nitrosonic" works with the app closed.
 
 ON YOUR SPEAKERS
 
@@ -85,7 +85,7 @@ through your phone, so the speaker never gets your server's password. Books play
 PLAYLISTS, ALSO WHEN THERE IS NO SIGNAL
 
 Make and change playlists on the phone; they live on your server. Keep a playlist on the phone
-and it plays with no connection at all. Songs you play often are kept by themselves. Signing out removes both.
+and it plays with no connection at all. Songs you play often are kept too. Signing out removes both.
 
 WAVES: BINAURAL BEATS, MADE ON THE PHONE
 
@@ -97,16 +97,16 @@ effects on sleep and focus are not proven.
 
 ASK FOR WHAT IS NOT THERE YET
 
-If you run Lidarr or Bindery, MuPlay talks to them: search both at once, ask for an album or an
-audiobook, and watch it turn up in your library. Each needs an https address — MuPlay will not send
+If you run Lidarr or Bindery, Nitrosonic talks to them: search both at once, ask for an album or an
+audiobook, and watch it turn up in your library. Each needs an https address — it will not send
 an API key over plain http.
 
 WHAT YOU LISTEN TO STAYS YOURS
 
 - No account, no sign-up, no telemetry, no analytics, no ads, no crash reporting
-- The only computer MuPlay talks to is the server whose address you typed in
-- It never reports back what you played. The Subsonic protocol has endpoints for exactly that, and
-  MuPlay does not call them
+- The only computer Nitrosonic talks to is the server whose address you typed in
+- It never reports back what you played. The Subsonic protocol has endpoints for that; Nitrosonic
+  does not call them
 - Where you are in each book is written to your phone and uploaded nowhere
 - Your server password is sealed with an Android Keystore key and kept out of device backups
 - Free software, MIT licence, whole source public
@@ -117,7 +117,7 @@ There is no Chromecast support, no Wear OS app, and no Material You.
 Nothing you listen to is ever scrobbled back to your server, and that is a promise, not a gap.
 
 Needs Android 8.0 or newer and a server you can reach from your phone.
-Source, issue tracker and privacy policy: github.com/helios57/muplay
+Source, issue tracker and privacy policy: github.com/helios57/nitrosonic
 ```
 
 ---
@@ -130,12 +130,12 @@ Source, issue tracker and privacy policy: github.com/helios57/muplay
 | Category | Music & Audio | — |
 | Tags | Music player, Audiobooks | — |
 | Email address | *(an address the developer monitors)* | **account holder** |
-| Website | `https://github.com/helios57/muplay` | — |
+| Website | `https://github.com/helios57/nitrosonic` | — |
 | Phone / external marketing | leave empty | — |
 | Privacy policy URL | a public URL serving `docs/PRIVACY.md` | **account holder** — see below |
 | Data safety declaration | the answers in `docs/PLAY-DATA-SAFETY.md` | **account holder** |
-| Content rating questionnaire | answer it honestly; MuPlay has no user-generated content, no ads and no in-app purchases | **account holder** |
-| Target audience | 13+; MuPlay is not directed at children (`docs/PRIVACY.md`) | **account holder** |
+| Content rating questionnaire | answer it honestly; Nitrosonic has no user-generated content, no ads and no in-app purchases | **account holder** |
+| Target audience | 13+; Nitrosonic is not directed at children (`docs/PRIVACY.md`) | **account holder** |
 | Ads | contains no ads | — |
 
 `docs/PRIVACY.md` is the policy text; Play needs it at a **URL**, which this repository cannot
@@ -185,7 +185,7 @@ Book".** That is honest and it is unappealing, and a listing full of it reads li
 Before uploading, re-run the script against a real library:
 
 ```bash
-MUPLAY_SCREENSHOT_PASSWORD='…' ci/store-screenshots.sh \
+NITROSONIC_SCREENSHOT_PASSWORD='…' ci/store-screenshots.sh \
   --server https://music.example.com --user alice
 ```
 
@@ -222,11 +222,11 @@ checklist and its own rejection path. Plan 8 Task 10 owns walking that checklist
 
 **Wear OS is the row most likely to be got wrong, so read what decides it.** This repository used
 to contain a `:wear` application module and a `:core:watchlink` sync engine. Both were **deleted**:
-a paired watch controls MuPlay through the phone's **`MediaSession`** — a system component on the
+a paired watch controls Nitrosonic through the phone's **`MediaSession`** — a system component on the
 watch republishes the phone's active session locally and draws its transport actions and metadata,
 authorised by notification-listener access on the phone — and that is a platform feature needing no
 watch app, no Data Layer and no Play services. (An earlier version of this paragraph credited Wear
-OS *notification bridging*; that is not the mechanism, and MuPlay's media notification is ongoing,
+OS *notification bridging*; that is not the mechanism, and Nitrosonic's media notification is ongoing,
 which is not bridged at all. It also claimed Symfonium ships no watch APK, which is false — it has
 one since v2.0.0. Needing no watch app is a fact about this build, not a rule other apps follow.)
 
@@ -238,7 +238,7 @@ rejection path, and this app has no watch artifact to put through it.
 Note what is deliberately NOT claimed here. Controlling playback from a watch very likely works
 today — `ConventionTest`'s `nothing marks a notification local-only, which would stop a watch
 controlling playback` protects the one flag that would switch it off, and
-`MuPlaybackServiceTest.theSessionOffersTheTransportCommandsALockScreenNeeds` pins the command set
+`NitroPlaybackServiceTest.theSessionOffersTheTransportCommandsALockScreenNeeds` pins the command set
 such a controller needs. It is not claimed because nobody has yet run it against a physical paired
 watch, and no emulator pair fakes that. Verify it on real hardware before adding the claim.
 
@@ -252,59 +252,59 @@ symbol. It is deliberately a weak check of a strong discipline: it cannot tell y
 
 | Claim | File | Must contain |
 |---|---|---|
-| Connects to a Navidrome / Subsonic server you name | `feature/setup/src/main/kotlin/io/github/helios57/muplay/setup/SetupViewModel.kt` | `class SetupViewModel` |
-| Each library is tagged Music or Audiobooks | `core/model/src/main/kotlin/io/github/helios57/muplay/model/LibraryRole.kt` | `AUDIOBOOKS` |
-| Shuffle is scoped to one library, and out-of-scope tracks are dropped and reported | `core/database/src/main/kotlin/io/github/helios57/muplay/database/ShuffleRepository.kt` | `class ShuffleRepository` |
-| Browsing and searching read a local mirror, not the network | `core/database/src/main/kotlin/io/github/helios57/muplay/database/dao/BrowseDao.kt` | `LIKE` |
-| Albums sort by name, artist, date added or last played | `core/database/src/main/kotlin/io/github/helios57/muplay/database/AlbumSort.kt` | `RECENTLY_PLAYED` |
-| An artist has a page with everything of theirs | `feature/library/src/main/kotlin/io/github/helios57/muplay/library/ArtistScreen.kt` | `fun ArtistScreen` |
-| Playlists are made, filled, renamed and deleted on the phone, and live on the server | `core/database/src/main/kotlin/io/github/helios57/muplay/database/PlaylistRepository.kt` | `renamePlaylist` |
-| Album art | `feature/library/src/main/kotlin/io/github/helios57/muplay/library/CoverArt.kt` | `CoverArtImage` |
-| Refresh pulls server-side changes on demand | `feature/library/src/main/kotlin/io/github/helios57/muplay/library/LibraryScreen.kt` | `Refresh library` |
-| Media notification and lock-screen controls | `core/media/src/main/kotlin/io/github/helios57/muplay/media/PlaybackNotification.kt` | `NOTIFICATION_ID` |
-| Pauses when headphones are unplugged | `core/media/src/main/kotlin/io/github/helios57/muplay/media/MuPlayerFactory.kt` | `setHandleAudioBecomingNoisy` |
-| Ducks for navigation prompts, pauses for calls | `core/media/src/main/kotlin/io/github/helios57/muplay/media/PlaybackAudioAttributes.kt` | `USAGE_MEDIA` |
-| Gapless playback | `core/media/src/androidTest/kotlin/io/github/helios57/muplay/media/GaplessTest.kt` | `class GaplessTest` |
-| Volume levelling from ReplayGain tags, automatically | `core/media/src/main/kotlin/io/github/helios57/muplay/media/ReplayGainController.kt` | `class ReplayGainController` |
-| Seeking works on a re-encoded stream | `core/media/src/main/kotlin/io/github/helios57/muplay/media/TranscodeSeek.kt` | `TranscodeSeek` |
-| Android Auto browse tree: Continue, Books, Albums, Artists | `core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseTree.kt` | `Continue` |
-| Playlists in the car, above the albums | `core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseTree.kt` | `playlistsFolder` |
-| Books show how much is left and resume in the right part | `core/database/src/main/kotlin/io/github/helios57/muplay/database/AudiobookRepository.kt` | `resumeFileId` |
-| One tap shuffles a library in the car | `core/model/src/main/kotlin/io/github/helios57/muplay/model/browse/BrowseTree.kt` | `Shuffle ` |
-| "Play … on MuPlay" works with the app closed | `core/media/src/main/kotlin/io/github/helios57/muplay/media/MuPlaybackService.kt` | `playFromSearch` |
+| Connects to a Navidrome / Subsonic server you name | `feature/setup/src/main/kotlin/io/github/helios57/nitrosonic/setup/SetupViewModel.kt` | `class SetupViewModel` |
+| Each library is tagged Music or Audiobooks | `core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/LibraryRole.kt` | `AUDIOBOOKS` |
+| Shuffle is scoped to one library, and out-of-scope tracks are dropped and reported | `core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/ShuffleRepository.kt` | `class ShuffleRepository` |
+| Browsing and searching read a local mirror, not the network | `core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/dao/BrowseDao.kt` | `LIKE` |
+| Albums sort by name, artist, date added or last played | `core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/AlbumSort.kt` | `RECENTLY_PLAYED` |
+| An artist has a page with everything of theirs | `feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/ArtistScreen.kt` | `fun ArtistScreen` |
+| Playlists are made, filled, renamed and deleted on the phone, and live on the server | `core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/PlaylistRepository.kt` | `renamePlaylist` |
+| Album art | `feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/CoverArt.kt` | `CoverArtImage` |
+| Refresh pulls server-side changes on demand | `feature/library/src/main/kotlin/io/github/helios57/nitrosonic/library/LibraryScreen.kt` | `Refresh library` |
+| Media notification and lock-screen controls | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/PlaybackNotification.kt` | `NOTIFICATION_ID` |
+| Pauses when headphones are unplugged | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/NitroPlayerFactory.kt` | `setHandleAudioBecomingNoisy` |
+| Ducks for navigation prompts, pauses for calls | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/PlaybackAudioAttributes.kt` | `USAGE_MEDIA` |
+| Gapless playback | `core/media/src/androidTest/kotlin/io/github/helios57/nitrosonic/media/GaplessTest.kt` | `class GaplessTest` |
+| Volume levelling from ReplayGain tags, automatically | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/ReplayGainController.kt` | `class ReplayGainController` |
+| Seeking works on a re-encoded stream | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/TranscodeSeek.kt` | `TranscodeSeek` |
+| Android Auto browse tree: Continue, Books, Albums, Artists | `core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/browse/BrowseTree.kt` | `Continue` |
+| Playlists in the car, above the albums | `core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/browse/BrowseTree.kt` | `playlistsFolder` |
+| Books show how much is left and resume in the right part | `core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/AudiobookRepository.kt` | `resumeFileId` |
+| One tap shuffles a library in the car | `core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/browse/BrowseTree.kt` | `Shuffle ` |
+| "Play … on Nitrosonic" works with the app closed | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/NitroPlaybackService.kt` | `playFromSearch` |
 | No analytics, advertising or crash reporting dependency | `gradle/libs.versions.toml` | `[libraries]` |
-| Listening history is never sent to the server | `core/media/src/main/kotlin/io/github/helios57/muplay/media/ProgressWriter.kt` | `class ProgressWriter` |
-| Book positions are written to the phone only | `core/database/src/main/kotlin/io/github/helios57/muplay/database/dao/MediaProgressDao.kt` | `MediaProgressDao` |
-| The password is sealed with an Android Keystore key | `core/database/src/main/kotlin/io/github/helios57/muplay/database/KeystoreCipher.kt` | `AndroidKeyStore` |
+| Listening history is never sent to the server | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/ProgressWriter.kt` | `class ProgressWriter` |
+| Book positions are written to the phone only | `core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/dao/MediaProgressDao.kt` | `MediaProgressDao` |
+| The password is sealed with an Android Keystore key | `core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/KeystoreCipher.kt` | `AndroidKeyStore` |
 | Excluded from device backups | `app/src/main/AndroidManifest.xml` | `android:allowBackup="false"` |
 | MIT licence | `LICENSE` | `MIT` |
 | Android 8.0 or newer | `build-logic/convention/src/main/kotlin/KotlinAndroid.kt` | `minSdk = 26` |
-| A book opens in its own player, not the music one | `app/src/main/kotlin/io/github/helios57/muplay/ui/MuPlayApp.kt` | `BookPlayerRoute` |
-| Next and Previous move a chapter at a time | `feature/book/src/main/kotlin/io/github/helios57/muplay/book/BookPlayerScreen.kt` | `onPreviousChapter` |
-| A tappable chapter list | `feature/book/src/main/kotlin/io/github/helios57/muplay/book/BookScreen.kt` | `onPlayChapter` |
-| Chapters are read from the files' own tags and remembered | `core/media/src/main/kotlin/io/github/helios57/muplay/media/ChapterRepository.kt` | `class ChapterRepository` |
-| A book resumes at the position inside the file, not just the right file | `core/media/src/main/kotlin/io/github/helios57/muplay/media/AudiobookResumePolicy.kt` | `class AudiobookResumePolicy` |
-| ...and that is the policy the shipping player is given | `core/media/src/main/kotlin/io/github/helios57/muplay/media/di/MediaModule.kt` | `OneShotResumePolicy` |
-| Resume winds back in proportion to how long you were away | `core/media/src/main/kotlin/io/github/helios57/muplay/media/SmartRewind.kt` | `object SmartRewind` |
-| Per-book speed, 0.5x to 3.0x | `core/model/src/main/kotlin/io/github/helios57/muplay/model/BookSettings.kt` | `MAX_SPEED` |
-| Speed and silence skipping reach the real player, per book | `core/media/src/main/kotlin/io/github/helios57/muplay/media/BookSpeedController.kt` | `player.skipSilenceEnabled` |
-| The sleep timer reaches the player the service is actually driving | `core/media/src/main/kotlin/io/github/helios57/muplay/media/MuPlaybackService.kt` | `sleepTimer.attach(` |
-| A shake extends the sleep timer, and the sensor listens only while one is in play | `core/media/src/main/kotlin/io/github/helios57/muplay/media/MuPlaybackService.kt` | `shakeSensor.start` |
-| Playing to Sonos and generic DLNA/UPnP renderers | `core/cast/src/main/kotlin/io/github/helios57/muplay/cast/control/UpnpRenderer.kt` | `SetAVTransportURI` |
-| Renderers are found on the network, by SSDP | `core/cast/src/main/kotlin/io/github/helios57/muplay/cast/discovery/SsdpSearch.kt` | `TARGET_MEDIA_RENDERER` |
-| The phone relays the audio, so the speaker gets no credential | `core/cast/src/main/kotlin/io/github/helios57/muplay/cast/proxy/MediaProxyServer.kt` | `class MediaProxyServer` |
-| The picker is reachable — from the music player | `app/src/main/kotlin/io/github/helios57/muplay/ui/MuPlayApp.kt` | `CastPickerSheet` |
-| ...and from the book player, which says that a speaker plays at normal speed | `feature/book/src/main/kotlin/io/github/helios57/muplay/book/BookPlayerScreen.kt` | `playingOnLabel(castDeviceName)` |
-| Requests really reach Lidarr and Bindery — albums to one, audiobooks to the other | `integrations/requests/src/main/kotlin/io/github/helios57/muplay/integrations/requests/RequestsRepository.kt` | `BinderyMediaType.AUDIOBOOK` |
-| Setting an integration up is reachable with none configured | `feature/requests/src/main/kotlin/io/github/helios57/muplay/requests/IntegrationsSection.kt` | `settings:integrations` |
-| Songs played often are kept on the phone by themselves | `core/database/src/main/kotlin/io/github/helios57/muplay/database/OftenPlayedSettings.kt` | `class OftenPlayedSettings` |
-| A playlist can be kept on the phone and played with no connection | `core/media/src/main/kotlin/io/github/helios57/muplay/media/OfflineDownloads.kt` | `class OfflineDownloads` |
-| ...and signing out removes the kept copies | `core/database/src/main/kotlin/io/github/helios57/muplay/database/di/DataModule.kt` | `repository.clear()` |
-| Binaural beats are generated on the phone, one tone per ear | `core/binaural/src/main/kotlin/io/github/helios57/muplay/binaural/BinauralSynth.kt` | `phaseRight` |
-| Programs move between bands over time | `core/binaural/src/main/kotlin/io/github/helios57/muplay/binaural/ProfileTimeline.kt` | `class ProfileTimeline` |
-| Prepared profiles: meditate, focus, concentrate, creative, sleep, deep sleep, power nap | `core/binaural/src/main/kotlin/io/github/helios57/muplay/binaural/Presets.kt` | `powerNap` |
-| Every profile can be edited on the phone and put back as shipped | `feature/binaural/src/main/kotlin/io/github/helios57/muplay/waves/WaveEditorViewModel.kt` | `library.reset(id)` |
-| An integration API key is never sent over plain http in a release build | `app/src/release/kotlin/io/github/helios57/muplay/di/CleartextPolicyModule.kt` | `CleartextPolicy.Forbidden` |
+| A book opens in its own player, not the music one | `app/src/main/kotlin/io/github/helios57/nitrosonic/ui/NitrosonicApp.kt` | `BookPlayerRoute` |
+| Next and Previous move a chapter at a time | `feature/book/src/main/kotlin/io/github/helios57/nitrosonic/book/BookPlayerScreen.kt` | `onPreviousChapter` |
+| A tappable chapter list | `feature/book/src/main/kotlin/io/github/helios57/nitrosonic/book/BookScreen.kt` | `onPlayChapter` |
+| Chapters are read from the files' own tags and remembered | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/ChapterRepository.kt` | `class ChapterRepository` |
+| A book resumes at the position inside the file, not just the right file | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/AudiobookResumePolicy.kt` | `class AudiobookResumePolicy` |
+| ...and that is the policy the shipping player is given | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/di/MediaModule.kt` | `OneShotResumePolicy` |
+| Resume winds back in proportion to how long you were away | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/SmartRewind.kt` | `object SmartRewind` |
+| Per-book speed, 0.5x to 3.0x | `core/model/src/main/kotlin/io/github/helios57/nitrosonic/model/BookSettings.kt` | `MAX_SPEED` |
+| Speed and silence skipping reach the real player, per book | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/BookSpeedController.kt` | `player.skipSilenceEnabled` |
+| The sleep timer reaches the player the service is actually driving | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/NitroPlaybackService.kt` | `sleepTimer.attach(` |
+| A shake extends the sleep timer, and the sensor listens only while one is in play | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/NitroPlaybackService.kt` | `shakeSensor.start` |
+| Playing to Sonos and generic DLNA/UPnP renderers | `core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/control/UpnpRenderer.kt` | `SetAVTransportURI` |
+| Renderers are found on the network, by SSDP | `core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/discovery/SsdpSearch.kt` | `TARGET_MEDIA_RENDERER` |
+| The phone relays the audio, so the speaker gets no credential | `core/cast/src/main/kotlin/io/github/helios57/nitrosonic/cast/proxy/MediaProxyServer.kt` | `class MediaProxyServer` |
+| The picker is reachable — from the music player | `app/src/main/kotlin/io/github/helios57/nitrosonic/ui/NitrosonicApp.kt` | `CastPickerSheet` |
+| ...and from the book player, which says that a speaker plays at normal speed | `feature/book/src/main/kotlin/io/github/helios57/nitrosonic/book/BookPlayerScreen.kt` | `playingOnLabel(castDeviceName)` |
+| Requests really reach Lidarr and Bindery — albums to one, audiobooks to the other | `integrations/requests/src/main/kotlin/io/github/helios57/nitrosonic/integrations/requests/RequestsRepository.kt` | `BinderyMediaType.AUDIOBOOK` |
+| Setting an integration up is reachable with none configured | `feature/requests/src/main/kotlin/io/github/helios57/nitrosonic/requests/IntegrationsSection.kt` | `settings:integrations` |
+| Songs played often are kept on the phone by themselves | `core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/OftenPlayedSettings.kt` | `class OftenPlayedSettings` |
+| A playlist can be kept on the phone and played with no connection | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/OfflineDownloads.kt` | `class OfflineDownloads` |
+| ...and signing out removes the kept copies | `core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/di/DataModule.kt` | `repository.clear()` |
+| Binaural beats are generated on the phone, one tone per ear | `core/binaural/src/main/kotlin/io/github/helios57/nitrosonic/binaural/BinauralSynth.kt` | `phaseRight` |
+| Programs move between bands over time | `core/binaural/src/main/kotlin/io/github/helios57/nitrosonic/binaural/ProfileTimeline.kt` | `class ProfileTimeline` |
+| Prepared profiles: meditate, focus, concentrate, creative, sleep, deep sleep, power nap | `core/binaural/src/main/kotlin/io/github/helios57/nitrosonic/binaural/Presets.kt` | `powerNap` |
+| Every profile can be edited on the phone and put back as shipped | `feature/binaural/src/main/kotlin/io/github/helios57/nitrosonic/waves/WaveEditorViewModel.kt` | `library.reset(id)` |
+| An integration API key is never sent over plain http in a release build | `app/src/release/kotlin/io/github/helios57/nitrosonic/di/CleartextPolicyModule.kt` | `CleartextPolicy.Forbidden` |
 
 ### Not in this version
 
@@ -336,7 +336,7 @@ Plan 8's own list, plus what this task found on top of it.
 6. Answer the Data safety form from `docs/PLAY-DATA-SAFETY.md` and the content rating questionnaire.
 7. **Supply Android Auto screenshots** and walk Play's Auto quality checklist (Plan 8 Task 10).
 8. **Decide how a reviewer signs in.** This is the listing's real risk: a reviewer who opens
-   MuPlay, sees a login box and has no Navidrome to point it at will reject the app as
+   Nitrosonic, sees a login box and has no Navidrome to point it at will reject the app as
    non-functional. The short description and the first line of the full description exist to make
    that expectation unmissable *before* install, but they do not substitute for giving the reviewer
    working credentials in App access. `docs/REVIEWER-ACCESS.md` is that decision made real — the

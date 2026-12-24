@@ -1,6 +1,6 @@
 plugins {
-  id("muplay.jvm.library")
-  id("muplay.kotlin.serialization")
+  id("nitrosonic.jvm.library")
+  id("nitrosonic.kotlin.serialization")
 }
 
 dependencies {

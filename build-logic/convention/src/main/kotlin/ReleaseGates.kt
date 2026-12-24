@@ -66,10 +66,10 @@ internal fun Project.configureReleaseGates(extension: ApplicationExtension) {
       // Both are namespace-shaped; neither is about the id Play files the app under.
       //
       // Measured 2026-09-08, in the hours when the two did differ. The applicationId had become
-      // `io.github.helios57.muplay` while the classes were still `app.muplay.*`, and this gate --
+      // `io.github.helios57.nitrosonic` while the classes were still `app.muplay.*`, and this gate --
       // wired to the applicationId -- failed the first release build after the rename with
       //
-      //   mapping.txt names no io.github.helios57.muplay class at all
+      //   mapping.txt names no io.github.helios57.nitrosonic class at all
       //
       // which was correct: under that name there was nothing to check. The classes were renamed to
       // match later the same day, closing the gap. That does not make the wiring a matter of taste
@@ -87,7 +87,7 @@ internal fun Project.configureReleaseGates(extension: ApplicationExtension) {
       // manifest is protobuf, and "the forbidden string is absent" is equally true of a blob this
       // scan cannot read.
       requiredManifestAttributes.set(
-        listOf("foregroundServiceType", "io.github.helios57.muplay.media.MuPlaybackService", "android.permission.INTERNET"),
+        listOf("foregroundServiceType", "io.github.helios57.nitrosonic.media.NitroPlaybackService", "android.permission.INTERNET"),
       )
       // The other control, for the DEX reader. A platform type every Android app references.
       dexProbeDescriptor.set("Landroid/os/Bundle;")
@@ -107,8 +107,8 @@ internal fun Project.configureReleaseGates(extension: ApplicationExtension) {
 
   tasks.register<VerifyReleaseTagTask>("verifyReleaseTag") {
     group = "verification"
-    description = "Fails unless $MUPLAY_RELEASE_TAG_ENV names the versionName this build carries."
-    tag.set(providers.environmentVariable(MUPLAY_RELEASE_TAG_ENV).orElse(""))
+    description = "Fails unless $NITROSONIC_RELEASE_TAG_ENV names the versionName this build carries."
+    tag.set(providers.environmentVariable(NITROSONIC_RELEASE_TAG_ENV).orElse(""))
     versionName.set(
       provider {
         extension.defaultConfig.versionName

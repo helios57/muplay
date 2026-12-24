@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates every MuPlay launcher-icon asset from the one geometry table in this file.
+"""Generates every Nitrosonic launcher-icon asset from the one geometry table in this file.
 
 Run from the repository root:
 
@@ -42,7 +42,7 @@ from PIL import Image, ImageDraw
 SAFE_CENTRE = (54.0, 54.0)
 SAFE_RADIUS = 33.0
 
-# MuPlay's mark: a book spine, and a play triangle. Music and audiobooks, pressed play.
+# Nitrosonic's mark: a book spine, and a play triangle. Music and audiobooks, pressed play.
 GEOMETRY = {
     # Adaptive background: the brand field, with one lighter disc offset up-and-left so the icon
     # has some depth under a circular mask without carrying any detail that a 48dp render loses.

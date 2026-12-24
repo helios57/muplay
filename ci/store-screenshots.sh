@@ -15,7 +15,7 @@
 # in `ps` to every user on this machine for the duration of the run.** There is no way around that:
 # `-Pandroid.testInstrumentationRunnerArguments.*` is the only channel AGP offers for passing a
 # value into an instrumentation, and a Gradle project property cannot be set from an environment
-# variable whose name contains dots. `MUPLAY_SCREENSHOT_PASSWORD=...` keeps it out of your shell
+# variable whose name contains dots. `NITROSONIC_SCREENSHOT_PASSWORD=...` keeps it out of your shell
 # history and no further; do not use a password here that protects anything else.
 #
 # Output: play/screenshots/phone/*.png, one per `capture(output, "...")` call in
@@ -33,7 +33,7 @@
 set -euo pipefail
 
 readonly REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-readonly TEST_SOURCE="$REPO_ROOT/app/src/androidTest/kotlin/io/github/helios57/muplay/StoreScreenshotsTest.kt"
+readonly TEST_SOURCE="$REPO_ROOT/app/src/androidTest/kotlin/io/github/helios57/nitrosonic/StoreScreenshotsTest.kt"
 readonly OUTPUT_DIR="$REPO_ROOT/play/screenshots/phone"
 # Play's own limits for a phone screenshot, and the reason this script checks pixels at all: the
 # Console rejects the upload rather than the listing, long after anyone remembers why.
@@ -44,7 +44,7 @@ readonly MAX_SCREENSHOTS=8
 
 SERVER_URL=""
 USERNAME=""
-PASSWORD="${MUPLAY_SCREENSHOT_PASSWORD:-}"
+PASSWORD="${NITROSONIC_SCREENSHOT_PASSWORD:-}"
 
 usage() {
   sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
@@ -63,7 +63,7 @@ done
 
 if [ -n "$SERVER_URL" ] && { [ -z "$USERNAME" ] || [ -z "$PASSWORD" ]; }; then
   echo "${0##*/}: --server also needs --user and a password (--password or " \
-       "MUPLAY_SCREENSHOT_PASSWORD)" >&2
+       "NITROSONIC_SCREENSHOT_PASSWORD)" >&2
   exit 2
 fi
 
@@ -125,7 +125,7 @@ PATH="$(dirname "$ADB"):$PATH" "$REPO_ROOT/ci/prepare-emulator.sh"
 #
 # Measured: the Gradle task is green, writes all seven PNGs, and then **uninstalls the app**, which
 # is what AGP's connected-test task does when it finishes. The screenshots live in the app's private
-# `filesDir`, so they go with it -- `run-as: unknown package: io.github.helios57.muplay` at the pull step, on a run
+# `filesDir`, so they go with it -- `run-as: unknown package: io.github.helios57.nitrosonic` at the pull step, on a run
 # whose own report said `Finished 1 tests` with nothing failed. There is no ordering fix: the task
 # owns both ends.
 #
@@ -147,10 +147,10 @@ TEST_APPLICATION_ID="$APPLICATION_ID.test"
 
 INSTRUMENT_ARGS=(-e class "$TEST_CLASS")
 if [ -n "$SERVER_URL" ]; then
-  INSTRUMENT_ARGS+=(-e muplayServerUrl "$SERVER_URL" -e muplayUsername "$USERNAME" -e muplayPassword "$PASSWORD")
+  INSTRUMENT_ARGS+=(-e nitrosonicServerUrl "$SERVER_URL" -e nitrosonicUsername "$USERNAME" -e nitrosonicPassword "$PASSWORD")
 fi
 
-INSTRUMENT_LOG="$(mktemp -t muplay-store-screenshots.XXXXXX)"
+INSTRUMENT_LOG="$(mktemp -t nitrosonic-store-screenshots.XXXXXX)"
 trap 'rm -f "$INSTRUMENT_LOG"' EXIT
 
 set +e

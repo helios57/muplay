@@ -43,6 +43,19 @@ Signing is, and it is the point of the correction below.
 
 ---
 
+## The rename to Nitrosonic, 2026-12-24
+
+The app is **Nitrosonic**, `io.github.helios57.nitrosonic`, at the owner's request, and gets **an app
+of its own on Google Play**: a package name can never change there. Everything below this section
+was written about MuPlay (`io.github.helios57.muplay`) and is true of that app; the procedure is the
+same for the new one, starting with *Create app*. Its first version is 0.4.0 (400).
+
+- Nothing on a phone carries over by itself: login, audiobook positions, bookmarks, kept songs.
+- The signing secrets keep their `MUPLAY_KEY*` names.
+- Swissreg, EUIPO and the USPTO had no trademark "Nitrosonic" on that day.
+
+---
+
 ## The rename to `io.github.helios57.muplay`, and what it cost
 
 Changed 2026-09-08 at the owner's request, from `app.muplay`, and it happened in **two steps a few

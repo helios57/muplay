@@ -28,7 +28,7 @@
 
   <application>
     <service
-        android:name="io.github.helios57.muplay.media.MuPlaybackService"
+        android:name="io.github.helios57.nitrosonic.media.NitroPlaybackService"
         android:exported="true"
         android:foregroundServiceType="mediaPlayback">
       <!-- exported="true" with this action is how a MediaSessionService is discovered by
@@ -39,7 +39,7 @@
            permission that would express "apps the user trusts with media control" is
            MEDIA_CONTENT_CONTROL, which is signature|privileged and cannot be required of a caller
            by a third-party app. The gate therefore lives where it can be
-           expressed: MuPlaybackService.LibraryCallback.onConnect, over ControllerAccessPolicy.
+           expressed: NitroPlaybackService.LibraryCallback.onConnect, over ControllerAccessPolicy.
 
            That gate is code, not this comment. Media3 gates NOTHING by default: the
            MediaSession.Callback default onConnectAsync in media3-session-1.11.0 is
@@ -78,12 +78,12 @@
         <action android:name="android.media.browse.MediaBrowserService" />
       </intent-filter>
       <!-- PLAN 5 TASK 6 - one contiguous block, added by the voice-and-search lane.
-           "Hey Google, play <something> on MuPlay" when nothing is connected yet: the Assistant
+           "Hey Google, play <something> on Nitrosonic" when nothing is connected yet: the Assistant
            starts this service with this action and a SearchManager.QUERY extra, and
-           MuPlaybackService.onStartCommand answers it. With the app already connected the same
+           NitroPlaybackService.onStartCommand answers it. With the app already connected the same
            spoken request arrives instead as a legacy playFromSearch, which Media3 turns into
            MediaLibrarySession.Callback.onSetMediaItems with a query on the item's request metadata;
-           both reach MuPlayLibraryCallback.spokenQueue, which is the one place that decides what a
+           both reach NitrosonicLibraryCallback.spokenQueue, which is the one place that decides what a
            spoken query plays.
 
            A SEPARATE intent-filter and not a fourth action in the one above, deliberately: the

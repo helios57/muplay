@@ -1,11 +1,11 @@
 plugins {
-  id("muplay.android.library")
-  id("muplay.android.compose")
-  id("muplay.android.hilt")
+  id("nitrosonic.android.library")
+  id("nitrosonic.android.compose")
+  id("nitrosonic.android.hilt")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.settings"
+  namespace = "io.github.helios57.nitrosonic.settings"
 }
 
 // **This module names no other feature, and the only `:core:` module it names is the theme.**
@@ -24,7 +24,7 @@ android {
 //
 // The one edge below is `:core:designsystem`, and it is not that: see its own note.
 dependencies {
-  // `MuPlaySpacing` and the shared `Message`. **This is not a hole in the rule above.**
+  // `NitrosonicSpacing` and the shared `Message`. **This is not a hole in the rule above.**
   // `:core:designsystem` is the theme -- a palette, a type scale, a spacing grid and one empty/
   // loading/error component -- and it holds no feature, no setting and no `SettingsSection`. The
   // rule this module keeps is that it must not learn *what is in its own slot*; every module in

@@ -2,7 +2,7 @@
 # its headless build links against. Built by the job itself from these three files, so nothing is
 # published anywhere; the runner's docker keeps the layers between runs.
 #
-#   docker build -f ci/Dockerfile.device -t muplay-device ci
+#   docker build -f ci/Dockerfile.device -t nitrosonic-device ci
 FROM eclipse-temurin:21-jdk-noble
 
 ENV ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk

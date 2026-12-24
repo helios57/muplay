@@ -1,16 +1,16 @@
 plugins {
-  id("muplay.android.library")
-  // Task 3. A **second** RoomDatabase, in this module rather than a table in `MuPlayDatabase`:
+  id("nitrosonic.android.library")
+  // Task 3. A **second** RoomDatabase, in this module rather than a table in `NitrosonicDatabase`:
   // deleting this plan should delete its storage, and any version number claimed inside
-  // `MuPlayDatabase` would be a guess about what Plans 3-6 did to it. This convention plugin
+  // `NitrosonicDatabase` would be a guess about what Plans 3-6 did to it. This convention plugin
   // exports the schema to `integrations/core/schemas/` and wires
   // `verifyReleaseNoDestructiveMigration` into `check` for free.
-  id("muplay.android.room")
-  id("muplay.android.hilt")
+  id("nitrosonic.android.room")
+  id("nitrosonic.android.hilt")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.integrations"
+  namespace = "io.github.helios57.nitrosonic.integrations"
 }
 
 dependencies {
@@ -44,7 +44,7 @@ dependencies {
   implementation(libs.coroutines.core)
   implementation(libs.datastore.preferences)
 
-  // Task 3 adds nothing here on purpose. `muplay.android.room` brings `room-runtime` (which is
+  // Task 3 adds nothing here on purpose. `nitrosonic.android.room` brings `room-runtime` (which is
   // where `androidx.room.Room` and `RoomDatabase` live), the KSP processor and `room-testing`, and
   // `coroutines-test` was already on `androidTestImplementation` for Task 2. The plan's Step 5
   // also asked for `testImplementation(libs.coroutines.test)` and `androidTestImplementation(

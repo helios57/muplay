@@ -26,7 +26,7 @@ import org.gradle.api.tasks.TaskAction
  * real hole and not a preference: a *library* dependency could in principle contribute a competing
  * `automotive_app_desc.xml` that this task never sees, and resource merging would let the
  * dependency's copy lose to this one silently rather than fail. It is acceptable here only because
- * exactly one module in this build opts in (`muplayApplication { androidAuto = true }`) and
+ * exactly one module in this build opts in (`nitrosonicApplication { androidAuto = true }`) and
  * `ConventionTest`'s `the app module opts in to Android Auto and ships the descriptor it promises`
  * asserts, over the whole tree, that the module which opts in is the module that has the file.
  *

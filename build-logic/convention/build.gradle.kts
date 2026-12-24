@@ -2,7 +2,7 @@ plugins {
   `kotlin-dsl`
 }
 
-group = "io.github.helios57.muplay.buildlogic"
+group = "io.github.helios57.nitrosonic.buildlogic"
 
 java {
   toolchain {
@@ -59,35 +59,35 @@ tasks.withType<Test>().configureEach {
 gradlePlugin {
   plugins {
     register("androidApplication") {
-      id = "muplay.android.application"
+      id = "nitrosonic.android.application"
       implementationClass = "AndroidApplicationConventionPlugin"
     }
     register("androidLibrary") {
-      id = "muplay.android.library"
+      id = "nitrosonic.android.library"
       implementationClass = "AndroidLibraryConventionPlugin"
     }
     register("androidCompose") {
-      id = "muplay.android.compose"
+      id = "nitrosonic.android.compose"
       implementationClass = "AndroidComposeConventionPlugin"
     }
     register("jvmLibrary") {
-      id = "muplay.jvm.library"
+      id = "nitrosonic.jvm.library"
       implementationClass = "JvmLibraryConventionPlugin"
     }
     register("kotlinSerialization") {
-      id = "muplay.kotlin.serialization"
+      id = "nitrosonic.kotlin.serialization"
       implementationClass = "KotlinSerializationConventionPlugin"
     }
     register("androidHilt") {
-      id = "muplay.android.hilt"
+      id = "nitrosonic.android.hilt"
       implementationClass = "AndroidHiltConventionPlugin"
     }
     register("androidRoom") {
-      id = "muplay.android.room"
+      id = "nitrosonic.android.room"
       implementationClass = "AndroidRoomConventionPlugin"
     }
     register("androidWear") {
-      id = "muplay.android.wear"
+      id = "nitrosonic.android.wear"
       implementationClass = "AndroidWearConventionPlugin"
     }
   }

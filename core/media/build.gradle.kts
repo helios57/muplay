@@ -1,10 +1,10 @@
 plugins {
-  id("muplay.android.library")
-  id("muplay.android.hilt")
+  id("nitrosonic.android.library")
+  id("nitrosonic.android.hilt")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.media"
+  namespace = "io.github.helios57.nitrosonic.media"
 }
 
 dependencies {
@@ -55,7 +55,7 @@ dependencies {
   // rediscovered:
   //
   //   * The leak is ONE type. `api` would put the whole module on every consumer's compile
-  //     classpath -- `LibraryDao`, the entities, `MuPlayDatabase`, `SyncEngine`, `CredentialStore`
+  //     classpath -- `LibraryDao`, the entities, `NitrosonicDatabase`, `SyncEngine`, `CredentialStore`
   //     -- including `:feature:player`, a UI module that must never see a DAO. That is the same
   //     argument this file already makes about `media3-exoplayer` never becoming `api`: a feature
   //     module that *can* build an `ExoPlayer` eventually does, and a feature module that can see

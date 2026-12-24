@@ -25,7 +25,7 @@ concurrency:
 # `contents: write`, because this job now creates a GitHub Release. It previously published
 # nothing and said so here; that reasoning was right about `mapping.txt` and wrong about the app.
 #
-# The split it was missing: MuPlay is distributed to people who are not on Google Play, and an
+# The split it was missing: Nitrosonic is distributed to people who are not on Google Play, and an
 # artifact nobody can download is not a distribution. So the signed **APK** is attached to a public
 # Release -- it is the thing a person installs, it is not a secret, and it is signed by the same
 # upload key as the bundle, so "the APK from GitHub" and "the build on Play" are provably the same
@@ -59,7 +59,7 @@ jobs:
       # `github.ref_name` is `v0.2.0` for a tag push. `verifyReleaseTag` holds it against the
       # `versionName` the artifact actually carries, and fails when this is unset — so this line is
       # load-bearing, not informational.
-      MUPLAY_RELEASE_TAG: ${{ github.ref_name }}
+      NITROSONIC_RELEASE_TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
@@ -153,7 +153,7 @@ jobs:
         #                                     nowhere".
         #   verifyReleaseNoDestructiveMigration   unqualified, exactly as in pr.yml: the root build
         #                                     registers it in every module that applies
-        #                                     muplay.android.room, so a future second Room module is
+        #                                     nitrosonic.android.room, so a future second Room module is
         #                                     covered without a second line here.
         #
         # `--no-build-cache`: a release artifact must be built from this checkout's sources, not
@@ -203,7 +203,7 @@ jobs:
       - name: Upload the release artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: muplay-${{ github.ref_name }}
+          name: nitrosonic-${{ github.ref_name }}
           # The bundle is what goes to Play, and it carries its own copy of `mapping.txt` inside
           # (see the `permissions:` block). The copy kept here is for *this* side of the wall: it
           # is what makes a crash report from a minified build readable without unzipping an 8 MB
@@ -231,10 +231,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "$MUPLAY_RELEASE_TAG" \
+          gh release create "$NITROSONIC_RELEASE_TAG" \
             --verify-tag \
-            --title "MuPlay $MUPLAY_RELEASE_TAG" \
-            --notes "Signed release APK for MuPlay $MUPLAY_RELEASE_TAG.
+            --title "Nitrosonic $NITROSONIC_RELEASE_TAG" \
+            --notes "Signed release APK for Nitrosonic $NITROSONIC_RELEASE_TAG.
 
           Install by downloading \`app-release.apk\` and opening it on an Android device
           (Android 8.0 / API 26 or newer). You will need to allow installation from this

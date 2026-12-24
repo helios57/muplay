@@ -1,11 +1,11 @@
 plugins {
-  id("muplay.android.library")
-  id("muplay.android.compose")
-  id("muplay.android.hilt")
+  id("nitrosonic.android.library")
+  id("nitrosonic.android.compose")
+  id("nitrosonic.android.hilt")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.waves"
+  namespace = "io.github.helios57.nitrosonic.waves"
 }
 
 dependencies {
@@ -13,7 +13,7 @@ dependencies {
   // rule about what a profile sounds like is held on the fast tier there; this module adds only
   // what needs Android -- an `AudioTrack`, a foreground service, and the screens.
   implementation(project(":core:binaural"))
-  // `MuPlayIcons` and `Message`, the same edge every feature takes.
+  // `NitrosonicIcons` and `Message`, the same edge every feature takes.
   implementation(project(":core:designsystem"))
 
   implementation(libs.compose.ui)

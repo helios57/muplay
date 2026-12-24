@@ -3,13 +3,13 @@
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <application
-      android:name=".MuPlayApplication"
-      android:label="MuPlay"
+      android:name=".NitrosonicApplication"
+      android:label="Nitrosonic"
       android:allowBackup="false"
       android:enableOnBackInvokedCallback="true"
       android:icon="@mipmap/ic_launcher"
       android:roundIcon="@mipmap/ic_launcher_round"
-      android:theme="@style/Theme.MuPlay">
+      android:theme="@style/Theme.Nitrosonic">
     <!-- Android Auto's entry point into the app's declaration. Auto reads this resource to
          classify the app; without it, the service's browse actions are declared and nothing in a
          car ever looks at them.

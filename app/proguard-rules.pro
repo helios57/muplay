@@ -1,4 +1,4 @@
-## MuPlay's R8 keep rules.
+## Nitrosonic's R8 keep rules.
 ##
 ## Applied on top of `proguard-android-optimize.txt` and every dependency's own consumer rules --
 ## see `configureReleaseBuild` in build-logic for the wiring, and for why minification is on at all.
@@ -108,7 +108,7 @@
 ## Media3 / ExoPlayer session plumbing.
 ## ---------------------------------------------------------------------------------------------
 ##
-## `MuPlaybackService` itself is safe without a rule: it is declared in `:core:media`'s manifest,
+## `NitroPlaybackService` itself is safe without a rule: it is declared in `:core:media`'s manifest,
 ## and AGP feeds every manifest-declared component to R8 as a keep. The parts that are *not* safe
 ## are the ones that cross the session IPC boundary, because those are reconstructed by name on
 ## the far side.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates MuPlay's Play Store feature graphic (1024x500) from the launcher icon's own geometry.
+"""Generates Nitrosonic's Play Store feature graphic (1024x500) from the launcher icon's own geometry.
 
 Run from the repository root:
 
@@ -42,7 +42,7 @@ def _launcher_icon_module():
     renaming that script -- would break the reference in its own header and in Task 1's report.
     """
     path = os.path.join(HERE, "generate-launcher-icon.py")
-    spec = importlib.util.spec_from_file_location("muplay_launcher_icon", path)
+    spec = importlib.util.spec_from_file_location("nitrosonic_launcher_icon", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -78,14 +78,14 @@ MARK_CENTRE = (196.0, 250.0)
 # The text column, to the right of the mark.
 TEXT_LEFT = 356
 TEXT_RIGHT = WIDTH - MARGIN
-WORDMARK = "MuPlay"
+WORDMARK = "Nitrosonic"
 WORDMARK_SIZE = 128
 WORDMARK_TOP = 128
 TAGLINE = ["Music and audiobooks", "from your own Navidrome server"]
 TAGLINE_SIZE = 40
 TAGLINE_TOP = 292
 TAGLINE_LEADING = 52
-# MuPlay's own `primaryContainer` against this field: readable on #005048 without being the same
+# Nitrosonic's own `primaryContainer` against this field: readable on #005048 without being the same
 # pure white as the wordmark, so the two lines read as a hierarchy rather than one block. It was
 # #E8DEF8 -- Material's *baseline* purple container -- which is the tone that belongs on the
 # template field this app no longer uses.

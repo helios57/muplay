@@ -5,9 +5,9 @@ import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.withType
 
 /**
- * `muplay.android.wear`: an application module that runs on a watch.
+ * `nitrosonic.android.wear`: an application module that runs on a watch.
  *
- * Everything `muplay.android.application` sets up -- `verify<Variant>Manifest`, `releaseCheck` and
+ * Everything `nitrosonic.android.application` sets up -- `verify<Variant>Manifest`, `releaseCheck` and
  * its gates, `verifyReleaseVersion`, R8, signing, the bundle layout -- plus the single thing that
  * genuinely differs: **[WEAR_MIN_SDK]**. Wear OS 3 is API 30, there is no earlier Wear release
  * Compose for Wear OS supports (Wear OS 2 is a different app model entirely), and the project's
@@ -45,7 +45,7 @@ import org.gradle.kotlin.dsl.withType
  *
  * ### What this plugin deliberately does not do
  *
- * `muplayApplication.androidAuto` is left at its `false` convention. A watch app declaring itself
+ * `nitrosonicApplication.androidAuto` is left at its `false` convention. A watch app declaring itself
  * an Android Auto media app would be a wrong claim in a shipped manifest, and it is why
  * `verifyAutomotiveDescriptor` reports SKIPPED for this module rather than checking a descriptor a
  * watch has no business shipping.
@@ -53,7 +53,7 @@ import org.gradle.kotlin.dsl.withType
 class AndroidWearConventionPlugin : Plugin<Project> {
   override fun apply(target: Project) {
     with(target) {
-      pluginManager.apply("muplay.android.application")
+      pluginManager.apply("nitrosonic.android.application")
 
       extensions.configure<ApplicationExtension> {
         // After the application plugin, so this wins over `configureKotlinAndroid`'s 26.

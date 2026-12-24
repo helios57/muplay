@@ -11,7 +11,7 @@ import java.nio.ByteOrder
  * project runs. Plan 8 lists it as "a verification step, not a port", and this is the verification:
  * [VerifyReleaseArtifactTask] reads it out of the `.aab` that is about to be uploaded.
  *
- * MuPlay writes no native code. It ships eight `.so` files anyway, all from AndroidX — measured on
+ * Nitrosonic writes no native code. It ships eight `.so` files anyway, all from AndroidX — measured on
  * the 0.2.0 bundle: `libandroidx.graphics.path.so` and `libdatastore_shared_counter.so`, for
  * `arm64-v8a`, `armeabi-v7a`, `x86` and `x86_64`. That is exactly why the check is worth
  * mechanising rather than reasoning about: nothing in this repository's source implies a native

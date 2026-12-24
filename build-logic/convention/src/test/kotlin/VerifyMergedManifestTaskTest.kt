@@ -41,7 +41,7 @@ import java.io.File
  * point here is the *predicate*, and the complementary half -- that the predicate is pointed at
  * AGP's own merged artifact rather than at a source manifest -- is carried by
  * `SingleArtifact.MERGED_MANIFEST` in the plugin and by the manual red-then-green run recorded in
- * `.superpowers/sdd/2026-08-24-muplay-k02-library-browse/manifest-gate-report.md`.
+ * `.superpowers/sdd/2026-08-24-nitrosonic-k02-library-browse/manifest-gate-report.md`.
  */
 class VerifyMergedManifestTaskTest {
 
@@ -51,14 +51,14 @@ class VerifyMergedManifestTaskTest {
    */
   private val compliantManifest = """
     <?xml version="1.0" encoding="utf-8"?>
-    <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.helios57.muplay">
+    <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.helios57.nitrosonic">
       <uses-permission android:name="android.permission.INTERNET" />
       <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
       <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
       <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
       <application>
         <service
-            android:name="io.github.helios57.muplay.media.MuPlaybackService"
+            android:name="io.github.helios57.nitrosonic.media.NitroPlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback" />
       </application>
@@ -71,7 +71,7 @@ class VerifyMergedManifestTaskTest {
     """android:name="android.permission.POST_NOTIFICATIONS"""",
     """android:name="android.permission.FOREGROUND_SERVICE"""",
     """android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"""",
-    """android:name="io.github.helios57.muplay.media.MuPlaybackService"""",
+    """android:name="io.github.helios57.nitrosonic.media.NitroPlaybackService"""",
     """android:foregroundServiceType="mediaPlayback"""",
   )
 

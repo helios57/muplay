@@ -51,7 +51,7 @@ replace the bare `Text` at `BookScreen.kt:246` with a `Message(..., onRetry = �
 `:app`'s `ServerChangeJourneyTest` walks it end to end against the real container, and
 `:feature:setup`'s `ServerSectionTest` (added 2026-09-05) holds the section itself.*
 
-`SetupRoute` is reachable **only** as the start destination (`MuPlayApp.kt:62,180`), and
+`SetupRoute` is reachable **only** as the start destination (`NitrosonicApp.kt:62,180`), and
 `CredentialStore.clear()` (`CredentialStore.kt:63`) has **no caller anywhere**. So a user
 whose server password changed is stuck on a stale mirror forever.
 
@@ -194,11 +194,11 @@ settled it; two of the three turned out to be about something other than what th
 - ✅ `BookVoice` maps `primary → tertiary` for the three book screens, with tests in both
   `:core:designsystem` and `:feature:book`; the hand-rolled `tertiary` overrides are gone.
 - ✅ `MiniPlayer` reads `isAudiobook`, so the bar follows what is playing.
-- ✅ `Type.kt` no longer names a `MuPlaySectionHeader` that never existed; the comment now
+- ✅ `Type.kt` no longer names a `NitrosonicSectionHeader` that never existed; the comment now
   says what actually draws the eyebrow.
 - ✅ `Message` owns its centring (`fillMaxWidth` + `CenterHorizontally`) and `onRetry` has
   callers.
-- ✅ `:feature:castpicker` and `:feature:requests` use `MuPlaySpacing` throughout, and their
+- ✅ `:feature:castpicker` and `:feature:requests` use `NitrosonicSpacing` throughout, and their
   ~32dp rows are fixed and swept -- see `TapTargets.kt` in five modules and CLAUDE.md's
   "A Compose tap-target assertion is wrong in both obvious directions".
 - ✅ `MiniPlayer`'s dead `tonalElevation` is gone, with a comment recording why it did
@@ -206,30 +206,30 @@ settled it; two of the three turned out to be about something other than what th
 
 ---
 
-## P1 — a browse item still carries the credential the `muplay-art:` fix removed
+## P1 — a browse item still carries the credential the `nitrosonic-art:` fix removed
 
 Found 2026-09-05, running the deferred security audit's first question: *is the new
-`muplay-art:` scheme an SSRF?*
+`nitrosonic-art:` scheme an SSRF?*
 
 **It is not, and the reason is worth writing down so nobody re-asks.** The only thing a
-`muplay-art:` URI contributes to a request is its `<coverArtId>`, which
+`nitrosonic-art:` URI contributes to a request is its `<coverArtId>`, which
 `SubsonicClient.coverArtUrl` puts on the wire through
 `HttpUrl.Builder.addQueryParameter("id", coverArtId)`. The host and path come from
 `credentials.baseUrl` and a literal `addPathSegments("rest/getCoverArt")`, and OkHttp
 percent-encodes the value — so an id containing `&`, `?`, `#`, `/` or `..`, from a
 malicious or compromised Navidrome, stays one query parameter on the user's own server.
-`ArtworkUri.coverArtIdOf` also refuses anything that is not `muplay-art:`-prefixed and
-non-blank, so `MuPlayBitmapLoader` never fetches a URL the server named.
+`ArtworkUri.coverArtIdOf` also refuses anything that is not `nitrosonic-art:`-prefixed and
+non-blank, so `NitrosonicBitmapLoader` never fetches a URL the server named.
 
 ### What the same audit did find
 
 `ArtworkUri` exists because a `MediaItem`'s `artworkUri` used to be the authenticated
 `getCoverArt` URL — `u`, `s=<salt>`, `t=md5(password+salt)`, a **non-expiring
 password-equivalent granting the whole Subsonic API**. Queue and metadata items now carry
-`muplay-art:<coverArtId>` instead, and `MuPlayBitmapLoader` resolves it in-process.
+`nitrosonic-art:<coverArtId>` instead, and `NitrosonicBitmapLoader` resolves it in-process.
 
-**Browse items never followed.** `MuPlayLibraryCallback` calls
-`treeRepository.artworkUri(node.artworkId)` at `MuPlayLibraryCallback.kt:175`, `:195` and
+**Browse items never followed.** `NitrosonicLibraryCallback` calls
+`treeRepository.artworkUri(node.artworkId)` at `NitrosonicLibraryCallback.kt:175`, `:195` and
 `:250`, which is `BrowseTreeRepository.artworkUri` → `BrowseRepository.coverArtUrl` — the
 credentialed URL — and hands it to `BrowseItems.of`, which sets it on the item
 (`BrowseItems.kt:38`). So `onGetChildren`, `onGetItem` and `onSearch` all answer with the
@@ -262,7 +262,7 @@ live metadata is not.
 ### Why it is not a one-line fix
 
 A browse item's art is fetched by the **remote** browser (Auto, Wear, Assistant), not by
-this process's `BitmapLoader` — which is exactly why `muplay-art:` works for the
+this process's `BitmapLoader` — which is exactly why `nitrosonic-art:` works for the
 notification and lock screen and would render nothing here. The standard remedy is a
 `content://` URI backed by a `ContentProvider` in this app that opens a pipe and fetches
 with credentials that never leave the process, granted per-URI to the caller. That is real
@@ -377,8 +377,8 @@ v0.3.0. All were closed on 2026-12-22.
   and the state read at once: `isPlaying` is already false, and every transport in the app draws its
   label from `isPlaying`, so it offers *Play*. That half was not reproduced. What was wrong is what
   *Play* then did: Media3 seeks an ended player to the start of its **last** item, so an album or a
-  book of many files played its last file again. `MuPlayer.seekToDefaultPosition` now goes to the
-  first one. Held by `MuPlaybackServiceTest.aQueuePlayedToItsEndOffersPlayAndPlayStartsItFromTheTop`,
+  book of many files played its last file again. `NitroPlayer.seekToDefaultPosition` now goes to the
+  first one. Held by `NitroPlaybackServiceTest.aQueuePlayedToItsEndOffersPlayAndPlayStartsItFromTheTop`,
   which was red before the fix.
 - ✅ FIXED — **`ProgramCurve` drew its labels over the progress marker at the very start.** They begin
   to the right of it, and a label that would stand on the one below it is left out.
@@ -444,7 +444,7 @@ Cut off by a session rate limit before reporting. Their absence is not a clean b
 accessibility (TalkBack, roles, 48dp, contrast) · Compose performance (recomposition
 scope, lazy keys, Flow-in-composition) · vacuous assertions · coverage (92 ungated
 classes) · dead code and reachability · docs coherence · remaining security surface
-(including possible SSRF in the new `muplay-art:` scheme) · audiobook domain.
+(including possible SSRF in the new `nitrosonic-art:` scheme) · audiobook domain.
 
 (The "92 ungated classes" figure is wrong and was never measured — the real census on
 2026-09-05 was **70**, and it is now 63. Treat every number in this paragraph as a note
@@ -473,7 +473,7 @@ four of about seventy, chosen because each one guards something a reader of this
 would care about; the remaining ~63 are mostly Compose file-classes and coroutine
 machinery, where a floor gates the compiler rather than the product.
 
-**And the audit found a gate that was already red.** `io.github.helios57.muplay.player.PlayerViewModel.1`
+**And the audit found a gate that was already red.** `io.github.helios57.nitrosonic.player.PlayerViewModel.1`
 — the `PlaybackControls` adapter only Hilt can build — went from 10/10 to **10/15 LINE**
 when `674120e` (2026-09-03) added `retry()` to it, and stayed red on master for two days.
 Nothing saw it: the class is unreachable from any JVM test, so only the emulator job's

@@ -15,7 +15,7 @@ import org.gradle.kotlin.dsl.register
 import org.gradle.process.CommandLineArgumentProvider
 
 /**
- * `muplay.android.room`: Room via **KSP**, never kapt -- KSP1 is removed upstream and kapt is dead
+ * `nitrosonic.android.room`: Room via **KSP**, never kapt -- KSP1 is removed upstream and kapt is dead
  * for new projects.
  *
  * The em-dash above is load-bearing, oddly enough. `ConventionTest`'s `no module or convention
@@ -24,7 +24,7 @@ import org.gradle.process.CommandLineArgumentProvider
  * draft put a parenthesis straight after that name and duly failed the rule -- and so did the
  * first fix, which quoted the offending phrase while explaining it. The rule is right both times;
  * a comment simply has to keep punctuation away from the name. Applies the KSP plugin itself, so a module using this convention does not
- * also need `muplay.android.hilt`'s KSP wiring — applying both is harmless, since
+ * also need `nitrosonic.android.hilt`'s KSP wiring — applying both is harmless, since
  * `pluginManager.apply` is idempotent.
  *
  * Exports the schema to `<module>/schemas`. Without it the schema is invisible and every future
@@ -87,7 +87,7 @@ class AndroidRoomConventionPlugin : Plugin<Project> {
 
   /**
    * `getByType`, not `findByType`: every module this convention plugin applies to today is an
-   * Android **library** (`:core:database`, via `muplay.android.library`, applied before this
+   * Android **library** (`:core:database`, via `nitrosonic.android.library`, applied before this
    * plugin in that module's `plugins {}` block) -- there is no `com.android.application` consumer
    * of Room yet. If one ever exists, `LibraryAndroidComponentsExtension` genuinely will not be
    * the right extension type for it, and this project's own standing preference is a loud

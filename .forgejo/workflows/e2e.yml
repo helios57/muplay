@@ -40,16 +40,16 @@ jobs:
 
       - name: Build the device container
         run: |
-          docker build -f ci/Dockerfile.device -t muplay-device ci
+          docker build -f ci/Dockerfile.device -t nitrosonic-device ci
           self="$(cat /etc/hostname)"
           # 13 GB, below the pool's own 16: running out ends this container and not the dockerd
           # that other projects' jobs use too. Gradle's downloads stay in a volume between runs.
-          docker run -d --name "muplay-device-$self" --init \
+          docker run -d --name "nitrosonic-device-$self" --init \
             --volumes-from "$self" --network "container:$self" --device /dev/kvm \
             --memory 13g --memory-swap 13g -v muplay-gradle:/root/.gradle \
             -e CI=true -e GRADLE_OPTS=-Dorg.gradle.workers.max=6 \
-            -w "$PWD" muplay-device sleep infinity
-          docker exec "muplay-device-$self" emulator -accel-check
+            -w "$PWD" nitrosonic-device sleep infinity
+          docker exec "nitrosonic-device-$self" emulator -accel-check
 
       - name: Start Navidrome
         run: ./ci/navidrome-in-job.sh up
@@ -59,20 +59,20 @@ jobs:
         run: ./ci/configure-libraries.sh
 
       - name: Instrumented tests, every module
-        run: docker exec "muplay-device-$(cat /etc/hostname)" ./ci/device-tier.sh
+        run: docker exec "nitrosonic-device-$(cat /etc/hostname)" ./ci/device-tier.sh
 
       # The *whole* coverage table, against merged JVM and instrumented data, which only exists
       # here. `pr.yml` enforces the part that needs no device.
       - name: Coverage gate
         run: |
-          docker exec "muplay-device-$(cat /etc/hostname)" ./gradlew \
+          docker exec "nitrosonic-device-$(cat /etc/hostname)" ./gradlew \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" \
             jacocoTestReport jacocoTestCoverageVerification
 
       - name: Stop the containers
         if: always()
         run: |
-          docker rm -f "muplay-device-$(cat /etc/hostname)" || true
+          docker rm -f "nitrosonic-device-$(cat /etc/hostname)" || true
           ./ci/navidrome-in-job.sh down
 
       - name: Upload reports

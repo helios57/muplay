@@ -1,19 +1,19 @@
 plugins {
-  id("muplay.android.library")
-  id("muplay.android.compose")
-  id("muplay.android.hilt")
+  id("nitrosonic.android.library")
+  id("nitrosonic.android.compose")
+  id("nitrosonic.android.hilt")
   // `SetupRoute` is `@Serializable`, because `rememberNavBackStack` saves keys with
   // `rememberSaveable`. Same reason `:feature:requests` applies it for `IntegrationsRoute`.
-  id("muplay.kotlin.serialization")
+  id("nitrosonic.kotlin.serialization")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.setup"
+  namespace = "io.github.helios57.nitrosonic.setup"
 }
 
 dependencies {
   implementation(project(":core:model"))
-  // `MuPlaySpacing` and, through the theme, `MuPlayShapes`/`MuPlayTypography`. The first-run
+  // `NitrosonicSpacing` and, through the theme, `NitrosonicShapes`/`NitrosonicTypography`. The first-run
   // screen is the one screen every user sees, and it was the last one still writing `16.dp` by
   // hand -- see `SetupScreen`'s `LibraryTagCard` for the one place the palette is actually taught
   // rather than merely applied.

@@ -3,7 +3,7 @@
 #
 # One emulator (`muplay37`) serves every agent working here at once, and two
 # concurrent `connectedDebugAndroidTest` runs install the same applicationId
-# (`io.github.helios57.muplay`): the second reinstalls the first underneath itself, and the
+# (`io.github.helios57.nitrosonic`): the second reinstalls the first underneath itself, and the
 # victim's report shows `<failure></failure>` plus `Process crashed` with **no
 # stack trace** — indistinguishable from a real product crash. Two runs were
 # lost to this before logcat showed the other agent's test class starting
@@ -24,8 +24,8 @@
 # is never read back to make a decision.
 set -euo pipefail
 
-LOCK_FILE="${MUPLAY_DEVICE_LOCK:-/tmp/muplay-device.lock}"
-WAIT_SECONDS="${MUPLAY_DEVICE_LOCK_WAIT:-5400}"
+LOCK_FILE="${NITROSONIC_DEVICE_LOCK:-/tmp/nitrosonic-device.lock}"
+WAIT_SECONDS="${NITROSONIC_DEVICE_LOCK_WAIT:-5400}"
 
 if [ "$#" -eq 0 ]; then
   echo "usage: ${0##*/} <command...>" >&2

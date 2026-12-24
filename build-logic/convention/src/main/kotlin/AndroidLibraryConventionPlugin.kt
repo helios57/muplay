@@ -4,7 +4,7 @@ import org.gradle.api.Project
 import org.gradle.kotlin.dsl.configure
 
 /**
- * `muplay.android.library`: an Android library module with the JDK 21 toolchain, `compileSdk 37`,
+ * `nitrosonic.android.library`: an Android library module with the JDK 21 toolchain, `compileSdk 37`,
  * `minSdk 26`, Kotlin `jvmTarget` 21, JUnit 5, and JaCoCo — see [configureKotlinAndroid]. No
  * `targetSdk`: that is an application-only concept (see `AndroidApplicationConventionPlugin`).
  */

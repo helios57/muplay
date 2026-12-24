@@ -2,7 +2,7 @@ name: Checks
 
 # Everything that needs no emulator. The emulator tier is `e2e.yml`.
 #
-# Both run on Forgejo, not on GitHub: `github.com/helios57/muplay` is a mirror, and the only
+# Both run on Forgejo, not on GitHub: `github.com/helios57/nitrosonic` is a mirror, and the only
 # workflow left there is `release.yml`, which makes the public release from a tag. As long as this
 # directory exists Forgejo reads no workflow from `.github/`.
 #
@@ -140,7 +140,7 @@ jobs:
         #
         # The bare (unqualified) task name, not `:core:database:verifyReleaseNoDestructiveMigration`:
         # AndroidRoomConventionPlugin registers this task for every module that applies
-        # muplay.android.room, and Gradle resolves an unqualified task name against every project
+        # nitrosonic.android.room, and Gradle resolves an unqualified task name against every project
         # that has one — so a future second Room module gets this step for free instead of needing
         # a second hardcoded line here that someone has to remember to add.
         run: ./gradlew verifyReleaseNoDestructiveMigration

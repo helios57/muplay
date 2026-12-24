@@ -1,10 +1,10 @@
 plugins {
-  id("muplay.android.library")
-  id("muplay.android.hilt")
+  id("nitrosonic.android.library")
+  id("nitrosonic.android.hilt")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.integrations.requests"
+  namespace = "io.github.helios57.nitrosonic.integrations.requests"
 }
 
 dependencies {
@@ -41,7 +41,7 @@ dependencies {
   // `:integrations:lidarr` and `:integrations:bindery` each found in their own wiring, and it is
   // the layer where a port could be bound to a collaborator that answers a different question.
   //
-  // Room and DataStore are here rather than transitively: `muplay.android.room` puts
+  // Room and DataStore are here rather than transitively: `nitrosonic.android.room` puts
   // `room-runtime` on `:core:database`'s `implementation`, so `Room.inMemoryDatabaseBuilder` is
   // not on this module's classpath without asking. `room-testing` is deliberately NOT added --
   // nothing here migrates a database.

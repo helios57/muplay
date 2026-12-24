@@ -1,19 +1,19 @@
-# MuPlay — Privacy Policy
+# Nitrosonic — Privacy Policy
 
 **Last updated: 22 December 2026**
 
-MuPlay is a free, open-source music and audiobook player for Android. It plays from a
+Nitrosonic is a free, open-source music and audiobook player for Android. It plays from a
 [Navidrome](https://www.navidrome.org/) or Subsonic-compatible server **that you run and that you
 name**. It is published under the MIT licence; the complete source is at
-`github.com/helios57/muplay`, and every statement below can be checked against it.
+`github.com/helios57/nitrosonic`, and every statement below can be checked against it.
 
 ## The short version
 
-**MuPlay collects nothing, sends nothing to us, and has no servers of its own.** There is no
+**Nitrosonic collects nothing, sends nothing to us, and has no servers of its own.** There is no
 account, no telemetry, no analytics, no advertising, and no crash reporting. The only computers
-MuPlay talks to are ones whose addresses you typed in yourself.
+Nitrosonic talks to are ones whose addresses you typed in yourself.
 
-## What MuPlay stores on your device
+## What Nitrosonic stores on your device
 
 | What | Where | Leaves the device? |
 |---|---|---|
@@ -40,19 +40,19 @@ time.
 All of it is removed when you uninstall the app. `android:allowBackup` is `false`, so none of it is
 copied into a cloud backup.
 
-## What MuPlay sends, and to whom
+## What Nitrosonic sends, and to whom
 
 **To your media server, and only when you have configured one:** requests to list your libraries and
 albums, to search, and to stream audio and cover art. These carry your credentials because your
 server requires them.
 
-**MuPlay never reports what you played and never uploads a playback position.** The Subsonic
+**Nitrosonic never reports what you played and never uploads a playback position.** The Subsonic
 `scrobble`, `nowPlaying`, `savePlayQueue` and `createBookmark` endpoints exist for exactly that, and
-MuPlay does not call any of them. Where you are in each book, and every bookmark you set in one, is
+Nitrosonic does not call any of them. Where you are in each book, and every bookmark you set in one, is
 written to your phone and nowhere else.
 
 **Two things do go to your server, and only because you asked for them by tapping: your thumbs and
-your playlists.** When you thumb a track up or down, MuPlay saves that as a star rating on your
+your playlists.** When you thumb a track up or down, Nitrosonic saves that as a star rating on your
 server (`setRating`), and adds a thumbed-up track to a playlist called `promoted-<your username>`,
 creating it the first time. When you make, change or delete a playlist in the app, that happens to
 the playlist on your server (`createPlaylist`, `updatePlaylist`, `deletePlaylist`). That is the whole
@@ -62,18 +62,18 @@ which is the point of keeping them on the server rather than on this phone. None
 position, a timestamp, or what you are playing right now.
 
 Those paragraphs are **checked by the build**, not just written down here:
-`core/network/src/test/kotlin/io/github/helios57/muplay/network/LocalOnlyProgressTest.kt` asserts the exact set of
+`core/network/src/test/kotlin/io/github/helios57/nitrosonic/network/LocalOnlyProgressTest.kt` asserts the exact set of
 operations the Subsonic client declares and the exact set of endpoints it can reach, split into
 reads and writes, so a fifth write — or any way at all to send a listening position — fails `check`
 with a message naming this document.
 
-**To your local network, only while you are casting:** to play on a Sonos or DLNA speaker, MuPlay
+**To your local network, only while you are casting:** to play on a Sonos or DLNA speaker, Nitrosonic
 finds speakers by sending a standard discovery message on your local network, and serves the audio
 to the speaker from a small server inside the app. That server accepts connections only from your
 local network, and each item is reachable only through a random single-use address that is
 discarded when you stop casting.
 
-**To an integration you configured, if you configured one:** MuPlay can ask a Lidarr or Bindery
+**To an integration you configured, if you configured one:** Nitrosonic can ask a Lidarr or Bindery
 instance you run to fetch music or books you do not have. Nothing is sent unless you set it up and
 ask for something.
 
@@ -87,11 +87,11 @@ ask for something.
   requires it to be declared.
 - **Notifications** — to show the playback controls you already expect on the lock screen.
 
-MuPlay asks for no location, contacts, microphone, camera, or storage permissions.
+Nitrosonic asks for no location, contacts, microphone, camera, or storage permissions.
 
 ## Children
 
-MuPlay is not directed at children and collects nothing from anyone.
+Nitrosonic is not directed at children and collects nothing from anyone.
 
 ## Changes
 
@@ -100,4 +100,4 @@ history alongside the code change that prompted it.
 
 ## Contact
 
-Open an issue at `github.com/helios57/muplay`.
+Open an issue at `github.com/helios57/nitrosonic`.

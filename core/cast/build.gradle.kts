@@ -1,5 +1,5 @@
 plugins {
-  id("muplay.jvm.library")
+  id("nitrosonic.jvm.library")
   // The **fake renderer** -- a real UPnP renderer over a real socket, strict in the ways a Sonos is
   // strict -- has a second consumer as of Plan 6 Task 9: `:core:media`'s instrumented `HandoverTest`
   // drives a handover against it on the device, where `SimpleBasePlayer` and a real `ExoPlayer` can
@@ -32,7 +32,7 @@ dependencies {
   // from the line below, so this is a declaration and not a note: change the package here and the
   // rule follows; delete the line and the test fails rather than silently scanning nothing.
   //
-  // OKHTTP EXEMPT PACKAGE: io.github.helios57.muplay.cast.proxy
+  // OKHTTP EXEMPT PACKAGE: io.github.helios57.nitrosonic.cast.proxy
   implementation(libs.okhttp)
   implementation(libs.coroutines.core)
 

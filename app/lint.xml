@@ -6,7 +6,7 @@
   Auto media app - the com.google.android.gms.car.application meta-data plus a res/xml descriptor
   whose uses element names "media", both of which :app now has. It then looks for the service and
   the intent filters an Auto media app needs. It looks for them in THIS MODULE'S OWN manifest source
-  files, and MuPlay's playback service is deliberately declared in :core:media's manifest instead
+  files, and Nitrosonic's playback service is deliberately declared in :core:media's manifest instead
   (read that file's header: the service class lives there, and a second application module must get
   the declaration without anyone remembering to copy it).
 
@@ -17,7 +17,7 @@
 
     * The merged manifest DOES carry the browse action. AGP's own merged debug manifest
       (app/build/intermediates/merged_manifest/debug/) contains
-      android:name="android.media.browse.MediaBrowserService" inside MuPlaybackService's
+      android:name="android.media.browse.MediaBrowserService" inside NitroPlaybackService's
       intent-filter, and verifyDebugManifest fails the build when it does not.
       MissingMediaBrowserServiceIntentFilter reports it missing anyway.
     * The detector does not read library manifests. Adding
@@ -41,7 +41,7 @@
       check of any kind can do.
     * MissingIntentFilterForMediaSearch -> NOT replaced by an equivalent, and that is stated rather
       than hidden. Voice search is Plan 5 Task 6's work: the intent filter and its handler in
-      MuPlaybackService.onStartCommand land together. The one gate on it is `ConventionTest`'s
+      NitroPlaybackService.onStartCommand land together. The one gate on it is `ConventionTest`'s
       `a declared play-from-search filter must have a handler and a gate entry`, which holds the
       filter, the handler and the merged-manifest entry to a single answer so that no two of the
       three can land without the third.

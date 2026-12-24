@@ -1,11 +1,11 @@
 plugins {
-  id("muplay.android.library")
-  id("muplay.kotlin.serialization")
-  id("muplay.android.hilt")
+  id("nitrosonic.android.library")
+  id("nitrosonic.kotlin.serialization")
+  id("nitrosonic.android.hilt")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.integrations.lidarr"
+  namespace = "io.github.helios57.nitrosonic.integrations.lidarr"
 }
 
 dependencies {

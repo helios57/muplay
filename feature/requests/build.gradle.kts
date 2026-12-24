@@ -1,16 +1,16 @@
 plugins {
-  id("muplay.android.library")
-  id("muplay.android.compose")
-  id("muplay.android.hilt")
+  id("nitrosonic.android.library")
+  id("nitrosonic.android.compose")
+  id("nitrosonic.android.hilt")
   // For the two `NavKey`s this module declares. They live here rather than in `:app`'s
   // `ui/navigation/` -- where every other route in this app lives -- for one structural reason:
   // `IntegrationsSection` pushes them through `SettingsSection.Content`'s `(NavKey) -> Unit`, and a
   // section cannot name a type declared in the application module that composes it.
-  id("muplay.kotlin.serialization")
+  id("nitrosonic.kotlin.serialization")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.requests"
+  namespace = "io.github.helios57.nitrosonic.requests"
 }
 
 // **This module and `:app` are the only two permitted to name an `:integrations:*` project**, and
@@ -36,7 +36,7 @@ dependencies {
   // multibinding, so deleting this module takes the row with it. Same shape as
   // `:feature:castpicker` -> `:feature:settings`.
   implementation(project(":feature:settings"))
-  // `MuPlaySpacing`, and nothing else. This module drew its own gaps and pads until
+  // `NitrosonicSpacing`, and nothing else. This module drew its own gaps and pads until
   // `ConventionTest`'s `no feature screen writes its own spacing or corner radius` was written --
   // it was the one feature module using the scale nowhere at all, which is why every literal in it
   // was individually reasonable and collectively a second opinion about how far apart things go.

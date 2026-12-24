@@ -1,4 +1,4 @@
-# MuPlay
+# Nitrosonic
 
 An Android music **and audiobook** player for [Navidrome](https://www.navidrome.org/)
 and other Subsonic/OpenSubsonic servers, with **Sonos and DLNA casting**.
@@ -31,10 +31,10 @@ Nothing existing does all of these at once:
 
 ## Design
 
-- **[Design spec](docs/superpowers/specs/2026-08-22-muplay-kotlin-design.md)** —
+- **[Design spec](docs/superpowers/specs/2026-08-22-nitrosonic-kotlin-design.md)** —
   the full concept: architecture, Navidrome integration, casting, audiobooks,
   testing strategy, risks.
-- **[Roadmap](docs/superpowers/plans/2026-08-22-muplay-kotlin-roadmap.md)** —
+- **[Roadmap](docs/superpowers/plans/2026-08-22-nitrosonic-kotlin-roadmap.md)** —
   the plans in dependency order. Plan 8 (release and Google Play) was added
   after that document was written and is listed in the table below.
 - **[Spike findings](docs/superpowers/spikes/)** — empirical answers to the
@@ -136,7 +136,7 @@ crash they avoid, and note that the script refuses to run without them.
   [`build-logic/`](build-logic/convention/src/main/kotlin); a module's own
   `build.gradle.kts` carries `plugins {}`, `dependencies {}` and nothing else
   except its own identity (`namespace`, `applicationId`, `versionCode`,
-  `versionName`). [`ConventionTest`](app/src/test/kotlin/io/github/helios57/muplay/ConventionTest.kt)
+  `versionName`). [`ConventionTest`](app/src/test/kotlin/io/github/helios57/nitrosonic/ConventionTest.kt)
   enforces that allow-list rather than leaving it to habit.
 - **No mock frameworks.** Real collaborators first, then hand-written fakes.
   `ConventionTest` scans the catalogue, every module build file and every

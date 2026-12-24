@@ -7,11 +7,11 @@ file when something costs you more than a few minutes to discover.
 
 Set up 2026-09-11, after most of a session had been spent debugging GitHub Actions on the
 assumption that it was the gate. It is not. The primary forge for this project -- and for every
-other project on this host -- is **`forgejo.lu-mi.ch`**; `github.com/helios57/muplay` is the
+other project on this host -- is **`forgejo.lu-mi.ch`**; `github.com/helios57/nitrosonic` is the
 public mirror, which is where releases and the APK go and where strangers read the README.
 
-    origin   https://forgejo.lu-mi.ch/helios157/muplay.git   (private, default branch `master`)
-    github   git@github.com:helios57/muplay.git              (public mirror)
+    origin   https://forgejo.lu-mi.ch/helios157/nitrosonic.git   (private, default branch `master`)
+    github   git@github.com:helios57/nitrosonic.git              (public mirror)
 
 **The tests run on Forgejo** (`.forgejo/workflows/`, since 2026-12-23), and GitHub runs only
 `release.yml` on a `v*` tag, because the signing secrets are there. Forgejo stops reading
@@ -36,7 +36,7 @@ source and the next Forgejo push will move GitHub back.
 GitHub credential has no `workflow` scope, so GitHub rejects the *whole* push -- branch and tag --
 with `refusing to allow an OAuth App to create or update workflow .github/workflows/e2e.yml without
 workflow scope`, and the release workflow never starts. Nothing on the Forgejo side says so except
-`last_error` in `GET /api/v1/repos/helios157/muplay/push_mirrors`. **An SSH push mirror does not
+`last_error` in `GET /api/v1/repos/helios157/nitrosonic/push_mirrors`. **An SSH push mirror does not
 fix it:** GitHub refuses a write deploy key with the identical message (tested with Forgejo's own
 mirror key and with a throwaway key). The owner chose to keep the mirror as it is, so after any
 push that touches `.github/workflows/`, push the same refs to `github` yourself
@@ -102,23 +102,21 @@ account -- and it is the same directory this session's MCP would have used had i
 start. The user's own `~/.config/google-chrome` has Google cookies and **no** Play Console session,
 so picking the obvious profile picks the wrong one.
 
-## The package is `io.github.helios57.muplay`, and older records here say `app.muplay`
+## The app is Nitrosonic, `io.github.helios57.nitrosonic`; older records say MuPlay
 
-Renamed 2026-09-08 -- the `applicationId` first, then the `namespace` and every Kotlin package with
-it a few hours later, so the two are the same string again. Two consequences for reading anything
-written before that day:
+Renamed 2026-12-24 at the owner's request: name, `applicationId`, namespace, every Kotlin package,
+class prefixes, both repositories, and a new app on Google Play. To Android it is a different app
+from MuPlay, so nothing on a phone carries over by itself. Before 2026-09-08 it was `app.muplay`.
 
-- **Quoted compiler and test output in this file is left verbatim.** Where a D8 error or a JUnit
-  message below names `app.muplay.…`, that is what the tool actually printed. Rewriting it would
-  turn a record into a fabrication, and the lesson each of those sections teaches does not depend on
-  which package it happened in.
-- **`docs/superpowers/plans/` and `docs/superpowers/spikes/` were not rewritten either**, for the
-  same reason: they are dated documents describing the tree as it was. A path there beginning
-  `…/kotlin/app/muplay/` is history, not rot. The live documents -- `README.md`, `docs/STORE-LISTING.md`,
-  `docs/PRIVACY.md`, `docs/REVIEWER-ACCESS.md`, `docs/AUDIT-BACKLOG.md` -- were rewritten and are current.
+- **Everything below was written while the app was called MuPlay.** `MuPlayApp` is `NitrosonicApp`
+  now, `MuPlayer` is `NitroPlayer`, `MuPlaybackService` is `NitroPlaybackService`; every other
+  `MuPlay…` is `Nitrosonic…`. Quoted compiler and test output is left as the tool printed it.
+- **These kept their old name on purpose:** the signing secrets `MUPLAY_KEY*` (GitHub never shows a
+  secret's value again, so they cannot be copied to a new name), the emulator `muplay37` and its
+  unit `muplay-emulator`, and the CI cache volume `muplay-gradle`.
+- **`docs/superpowers/` and `app/release-history.tsv` were not rewritten.** They are dated records.
 
-`docs/PLAY-RELEASE.md` has the full account, including the one gate the rename broke and why the
-gate was right.
+`docs/PLAY-RELEASE.md` has the account of both renames.
 
 ## `adb` is not on `PATH`
 
@@ -207,7 +205,7 @@ cheap check that sees this class of break.
 ## Two concurrent instrumented runs corrupt each other's results
 
 Both `:app:connectedDebugAndroidTest` runs install the same `applicationId`
-(`io.github.helios57.muplay`). When a second agent starts one mid-run, the first is reinstalled
+(`io.github.helios57.nitrosonic`). When a second agent starts one mid-run, the first is reinstalled
 underneath itself and its report shows `<failure></failure>` plus `Process
 crashed` **with no stack trace** — indistinguishable from a real product crash.
 
@@ -240,7 +238,7 @@ to install plus execution. While iterating, narrow it further to the class you
 are working on:
 
     ci/device-lock.sh ./gradlew :core:media:connectedDebugAndroidTest \
-      -Pandroid.testInstrumentationRunnerArguments.class=io.github.helios57.muplay.media.MediaCacheTest
+      -Pandroid.testInstrumentationRunnerArguments.class=io.github.helios57.nitrosonic.media.MediaCacheTest
 
 Run the module's full connected suite once, at the end, before you report.
 
@@ -1785,8 +1783,8 @@ It was a **stale system dialog from an earlier launch**. The Application Not
 Responding window belongs to `system_server`, not to the app, so it survives all
 three of the things you would reach for to get a clean slate:
 
-    adb shell am force-stop io.github.helios57.muplay
-    adb shell pm clear io.github.helios57.muplay
+    adb shell am force-stop io.github.helios57.nitrosonic
+    adb shell pm clear io.github.helios57.nitrosonic
     adb install -r ...            # even a full uninstall/reinstall
 
 It sits on top of whatever launches next, and a dump reads the topmost window. The
@@ -2390,7 +2388,7 @@ so between the two invocations the package was gone -- data directory and Keysto
 -- and the `adb install -r` in the middle was a **fresh install** of an app that had never stored
 anything. The observation that settles it costs one command and names nothing about tests:
 
-    adb shell dumpsys package io.github.helios57.muplay    # empty: not installed at all
+    adb shell dumpsys package io.github.helios57.nitrosonic    # empty: not installed at all
 
 Drive the instrumentation yourself when the thing under test spans installs. Nothing about it needs
 Gradle, and both APKs are already built:
@@ -2398,10 +2396,10 @@ Gradle, and both APKs are already built:
     adb install -r app-0.2.2.apk
     adb install -r app-debug-androidTest.apk
     adb shell am instrument -w -e class '<class>#writeTheCredentials' \
-      io.github.helios57.muplay.test/androidx.test.runner.AndroidJUnitRunner
+      io.github.helios57.nitrosonic.test/androidx.test.runner.AndroidJUnitRunner
     adb install -r app-0.2.3.apk     # the update -- data preserved, and this is the step under test
     adb shell am instrument -w -e class '<class>#readTheCredentialsBack' \
-      io.github.helios57.muplay.test/androidx.test.runner.AndroidJUnitRunner
+      io.github.helios57.nitrosonic.test/androidx.test.runner.AndroidJUnitRunner
 
 Done that way the answer is the opposite one, and it is the answer the product needs: across
 versionCode 202 -> 203, same `applicationId` and same signing key, `files/credentials.preferences_pb`
@@ -2488,7 +2486,7 @@ with no library tagged, and a full `:app` run after it failed 14 of 14 with *"th
 between setup and the library ... still not satisfied after 30000 ms"*. That state opens on "Your
 server has a new library", with no "Server URL" field on it. `reachLibraryScreen()` answers it now,
 and `NewLibraryJourneyTest` holds it. Still: after a run by hand, uninstall
-`io.github.helios57.muplay` and `io.github.helios57.muplay.test`.
+`io.github.helios57.nitrosonic` and `io.github.helios57.nitrosonic.test`.
 
 Two more reds of that day had one cause between them, a queue some earlier class had left. It was
 still playing the same song 27 s in, so "wait for the position to reach 500 ms" was met before the

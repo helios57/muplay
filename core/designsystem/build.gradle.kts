@@ -1,10 +1,10 @@
 plugins {
-  id("muplay.android.library")
-  id("muplay.android.compose")
+  id("nitrosonic.android.library")
+  id("nitrosonic.android.compose")
 }
 
 android {
-  namespace = "io.github.helios57.muplay.designsystem"
+  namespace = "io.github.helios57.nitrosonic.designsystem"
 }
 
 dependencies {

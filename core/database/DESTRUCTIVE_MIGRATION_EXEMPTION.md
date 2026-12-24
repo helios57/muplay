@@ -1,9 +1,9 @@
 # Destructive-migration exemption
 
-`DataModule.provideDatabase` (in this module, `io.github.helios57.muplay.database.di`) calls
+`DataModule.provideDatabase` (in this module, `io.github.helios57.nitrosonic.database.di`) calls
 `.fallbackToDestructiveMigration(dropAllTables = true)`. That call is required
 throughout the rest of this pre-release Kotlin rewrite (Plans 2 onward, per
-`docs/superpowers/plans/2026-08-22-muplay-kotlin-roadmap.md`): nothing has shipped yet,
+`docs/superpowers/plans/2026-08-22-nitrosonic-kotlin-roadmap.md`): nothing has shipped yet,
 every task that adds a table bumps `version` with no `Migration`, and a developer's
 device (and the emulator that runs the required Tier 2 gate) has to be allowed to throw
 its mirror away and re-sync rather than crash on an unmigrated schema.
@@ -14,7 +14,7 @@ a loud, unmissable warning every single time it does, naming this file. No numbe
 in the current roadmap is yet dedicated to "write the real migrations and ship v1" (the
 roadmap lists feature plans, not a release-prep plan), so this file names the *work*,
 not a task ID that does not exist yet: replacing this exemption is part of whatever work
-first prepares MuPlay for an actual release build.
+first prepares Nitrosonic for an actual release build.
 
 **What must happen before this file is deleted:**
 
