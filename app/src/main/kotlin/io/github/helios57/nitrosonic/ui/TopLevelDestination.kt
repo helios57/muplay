@@ -9,6 +9,7 @@ import io.github.helios57.nitrosonic.ui.navigation.BookRoute
 import io.github.helios57.nitrosonic.ui.navigation.BookshelfRoute
 import io.github.helios57.nitrosonic.ui.navigation.FolderRoute
 import io.github.helios57.nitrosonic.ui.navigation.LibraryRoute
+import io.github.helios57.nitrosonic.ui.navigation.PlaylistFolderRoute
 import io.github.helios57.nitrosonic.ui.navigation.PlaylistRoute
 import io.github.helios57.nitrosonic.ui.navigation.PlaylistsRoute
 import io.github.helios57.nitrosonic.ui.navigation.WaveEditorRoute
@@ -41,7 +42,7 @@ enum class TopLevelDestination(
   internal fun owns(key: NavKey): Boolean = when (this) {
     Albums -> key == LibraryRoute || key is AlbumRoute || key is ArtistRoute
     Folders -> key is FolderRoute
-    Playlists -> key == PlaylistsRoute || key is PlaylistRoute
+    Playlists -> key == PlaylistsRoute || key is PlaylistFolderRoute || key is PlaylistRoute
     Books -> key == BookshelfRoute || key is BookRoute
     Waves -> key == WavesRoute || key is WaveEditorRoute
   }
@@ -74,7 +75,7 @@ fun stackFor(tab: TopLevelDestination): List<NavKey> =
 /**
  * Whether the top bar should draw a back arrow for [onScreen].
  *
- * True for a folder inside the library and nothing else. The bar renders only for the section
+ * True for a folder inside the library, or one of playlists, and nothing else. The bar renders only for the section
  * roots and for a folder (see `NitrosonicApp`'s `topBar`), and a section root's parent is the navigation
  * bar -- an arrow there would offer to leave a section by the same tap that entered it. A nested
  * folder is the one screen the bar draws that has somewhere above it, and the one screen in this app
@@ -85,4 +86,4 @@ fun stackFor(tab: TopLevelDestination): List<NavKey> =
  * decision only a device can check -- and this project's device tier is the one that disappears.
  */
 fun offersBackUp(onScreen: NavKey?): Boolean =
-  onScreen is FolderRoute && onScreen.path.isNotEmpty()
+  (onScreen is FolderRoute && onScreen.path.isNotEmpty()) || onScreen is PlaylistFolderRoute

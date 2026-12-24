@@ -78,7 +78,8 @@ class PlaylistEditViewModel(private val source: PlaylistEditSource) : ViewModel(
     viewModelScope.launch { attempt { source.refresh() } }
   }
 
-  fun askNewName(songs: List<Song>) = ask(PlaylistQuestion.NewName(songs))
+  /** @param folder where it was asked for, which the name then begins with. See `PlaylistFolders`. */
+  fun askNewName(songs: List<Song>, folder: String = "") = ask(PlaylistQuestion.NewName(songs, folder))
 
   fun askOtherName(playlist: Playlist) = ask(PlaylistQuestion.OtherName(playlist))
 

@@ -568,6 +568,10 @@ val coverageFloors: Map<String, List<CoverageFloor>> = mapOf(
         // falls back to the default` -> `SkipLengths.Companion` 0/6 = 0.00.
         "io.github.helios57.nitrosonic.model.SkipLengths",
         "io.github.helios57.nitrosonic.model.SkipLengths*",
+        // `PlaylistFolders`: which names make a folder. Held by `PlaylistFoldersTest`.
+        "io.github.helios57.nitrosonic.model.PlaylistFolder*",
+        "io.github.helios57.nitrosonic.model.PlaylistInFolder",
+        "io.github.helios57.nitrosonic.model.PlaylistListing",
         "io.github.helios57.nitrosonic.model.Bookmark",
         "io.github.helios57.nitrosonic.model.ShelfSort",
         "io.github.helios57.nitrosonic.model.StopMark",

@@ -154,7 +154,7 @@ wrong. `StoreListingTest` reads each file's own PNG header and checks it against
 | Asset | File | Pixels | Produced by |
 |---|---|---|---|
 | App icon | `app/src/main/ic_launcher-playstore.png` | 512x512 | `ci/generate-launcher-icon.py` |
-| Feature graphic | `play/feature-graphic.png` | 1024x500 | drawn by hand, see below |
+| Feature graphic | `play/feature-graphic.png` | 1024x500 | by hand, from `art/icon/foreground.svg`, see below |
 
 The icon is drawn in `art/icon/` as three SVG layers, and the script makes every launcher file from
 them. The feature graphic is the same mark beside the name, delivered as a finished picture: after a

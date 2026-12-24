@@ -96,6 +96,20 @@ class PlaylistEditDialogsTest {
   }
 
   @Test
+  fun aNewPlaylistInAFolderBeginsWithTheFolderAndNeedsANameBehindIt() {
+    show()
+    composeRule.runOnIdle { viewModel.askNewName(emptyList(), folder = "Series") }
+
+    composeRule.onNodeWithText(CREATE_LABEL).assertIsNotEnabled()
+    // Typed where the cursor is, which has to be behind the folder.
+    composeRule.onNode(hasSetTextAction()).performTextInput("Episode 1")
+    composeRule.onNodeWithText(CREATE_LABEL).performClick()
+
+    composeRule.waitForIdle()
+    assertThat(source.calls).contains("create Series/Episode 1 with []")
+  }
+
+  @Test
   fun renamingStartsFromTheNameItHas() {
     show()
     viewModel.askOtherName(MORNINGS)

@@ -11,7 +11,7 @@ sealed interface PlaylistQuestion {
   data class Which(val songs: List<Song>) : PlaylistQuestion
 
   /** What a new playlist is called. It begins with [songs], which may be none. */
-  data class NewName(val songs: List<Song>) : PlaylistQuestion
+  data class NewName(val songs: List<Song>, val folder: String = "") : PlaylistQuestion
 
   /** What [playlist] is called from now on. */
   data class OtherName(val playlist: Playlist) : PlaylistQuestion

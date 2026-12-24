@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import io.github.helios57.nitrosonic.designsystem.component.ALL_SONGS_MENU_LABEL
@@ -131,6 +132,30 @@ class PlaylistEditJourneyTest {
     assertThat(ours()).containsExactly(FIRST_NAME to emptyList())
   }
 
+  /** Two episodes made with a folder in front are one folder, in which a third can be made. */
+  @Test
+  fun playlistsAreMadeInAFolderAndTheServerKeepsIt() {
+    runBlocking { listOf("One", "Two").forEach { server.createPlaylist("$FOLDER/$it", emptyList()) } }
+    composeRule.reachLibraryScreen()
+    composeRule.onNodeWithText(PLAYLISTS_TAB).performClick()
+    awaitText(FOLDER)
+    composeRule.onNodeWithText(FOLDER).performClick()
+    awaitText("Two")
+
+    composeRule.onNodeWithText(NEW_PLAYLIST).performClick()
+    composeRule.onNode(hasSetTextAction()).performTextInput("Three")
+    composeRule.onNodeWithText(CREATE).performClick()
+    awaitText("Three")
+    assertThat(ours().map { it.first }).containsExactlyInAnyOrder("$FOLDER/One", "$FOLDER/Three", "$FOLDER/Two")
+
+    composeRule.onNodeWithText("Two").performClick()
+    awaitText("$FOLDER/Two")
+    Espresso.pressBack()
+    awaitText("Three")
+    Espresso.pressBack()
+    awaitText("3 playlists")
+  }
+
   private fun openTheAlbum() {
     composeRule.onNodeWithText("Open").performClick()
     composeRule.waitUntil("the album's tracks to be listed", TIMEOUT_MILLIS) {
@@ -177,6 +202,7 @@ class PlaylistEditJourneyTest {
   private companion object {
     const val MARK = "(journey)"
     const val FIRST_NAME = "Road trip $MARK"
+    const val FOLDER = "Series $MARK"
     const val OTHER_NAME = "Slow Sunday $MARK"
 
     const val PLAYLISTS_TAB = "Playlists"

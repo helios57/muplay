@@ -35,6 +35,7 @@ import io.github.helios57.nitrosonic.designsystem.component.listIndexOf
 import io.github.helios57.nitrosonic.designsystem.theme.NitrosonicIcons
 import io.github.helios57.nitrosonic.designsystem.theme.NitrosonicSpacing
 import io.github.helios57.nitrosonic.model.Playlist
+import io.github.helios57.nitrosonic.model.PlaylistFolders
 import io.github.helios57.nitrosonic.model.Song
 import kotlinx.coroutines.launch
 
@@ -44,9 +45,13 @@ import kotlinx.coroutines.launch
  * Drawn from the copy stored on the phone -- see `PlaylistRepository` -- so it is there at once and
  * without a connection. Each showing asks the server what has changed; when that fails the list
  * stays, under one line that says so.
+ *
+ * @param folder which folder of them, `""` being the top. See [PlaylistFolders].
  */
 @Composable
 fun PlaylistsScreen(
+  folder: String,
+  onOpenFolder: (String) -> Unit,
   onOpenPlaylist: (String) -> Unit,
   onNewPlaylist: () -> Unit,
   modifier: Modifier = Modifier,
@@ -56,6 +61,8 @@ fun PlaylistsScreen(
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   PlaylistsScreen(
     uiState = uiState,
+    folder = folder,
+    onOpenFolder = onOpenFolder,
     onOpenPlaylist = onOpenPlaylist,
     onNewPlaylist = onNewPlaylist,
     onLibrarySelected = viewModel::selectLibrary,
@@ -68,6 +75,8 @@ fun PlaylistsScreen(
 @Composable
 internal fun PlaylistsScreen(
   uiState: PlaylistsUiState,
+  folder: String,
+  onOpenFolder: (String) -> Unit,
   onOpenPlaylist: (String) -> Unit,
   onNewPlaylist: () -> Unit,
   onLibrarySelected: (Int) -> Unit,
@@ -82,6 +91,9 @@ internal fun PlaylistsScreen(
     is PlaylistsUiState.Content -> {
       val listState = rememberLazyListState()
       val scope = rememberCoroutineScope()
+      val listing = remember(state.playlists, folder) { PlaylistFolders.listing(state.playlists, folder) }
+      // Folders and then playlists, as they are drawn, so that the rail jumps to the right row.
+      val labels = remember(listing) { listing.folders.map { it.name } + listing.playlists.map { it.name } }
       Box(modifier = modifier.fillMaxWidth()) {
         LazyColumn(
           state = listState,
@@ -95,19 +107,27 @@ internal fun PlaylistsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(NitrosonicSpacing.sm)) {
               if (state.showingKeptOnly) NoticeWithRetry(KEPT_ONLY_NOTICE, onRetry)
               state.outOfDate?.let { NoticeWithRetry(outOfDateNotice(it), onRetry) }
-              if (state.filter.offersChoice) {
+              // At the top only, for the reason the library's own folders have them only there.
+              if (folder.isEmpty() && state.filter.offersChoice) {
                 LibraryChips(state = state.filter, onLibrarySelected = onLibrarySelected)
               }
               NewPlaylistRow(onClick = onNewPlaylist)
             }
           }
-          state.emptyReason?.let { reason ->
-            item { Message(text = reason.toMessage()) }
+          val empty = state.emptyReason?.toMessage() ?: EMPTY_PLAYLIST_FOLDER_LABEL.takeIf { labels.isEmpty() }
+          empty?.let { item { Message(text = it) } }
+          items(listing.folders, key = { "folder:" + it.path }) { inside ->
+            IconRow(
+              icon = NitrosonicIcons.Folder,
+              title = inside.name,
+              detail = playlistCountLabel(inside.playlistCount),
+              onClick = { onOpenFolder(inside.path) },
+            )
           }
-          items(state.playlists, key = { "playlist:" + it.id }) { playlist ->
+          items(listing.playlists, key = { "playlist:" + it.playlist.id }) { (playlist, name) ->
             IconRow(
               icon = NitrosonicIcons.Playlist,
-              title = playlist.name,
+              title = name,
               detail = joined(
                 trackCountLabel(playlist.songCount),
                 totalLengthLabel(playlist.durationSeconds),
@@ -123,12 +143,12 @@ internal fun PlaylistsScreen(
         // them by name gets an index; one whose server sorts by changed-date is not offered a
         // control that would jump somewhere arbitrary.
         FastScrollBar(
-          buckets = remember(state.playlists) { fastScrollBuckets(state.playlists.map { it.name }) },
-          itemCount = state.playlists.size,
+          buckets = remember(labels) { fastScrollBuckets(labels) },
+          itemCount = labels.size,
           onBucketSelected = { bucket ->
             scope.launch {
               listState.scrollToItem(
-                listIndexOf(bucket, listState.layoutInfo.totalItemsCount, state.playlists.size),
+                listIndexOf(bucket, listState.layoutInfo.totalItemsCount, labels.size),
               )
             }
           },
@@ -339,6 +359,8 @@ internal const val NO_PLAYLISTS_LABEL =
   "No playlists yet. Make one here, or from the menu beside any song."
 internal const val NO_PLAYLISTS_IN_LIBRARY_LABEL =
   "None of your playlists are in this library."
+internal const val EMPTY_PLAYLIST_FOLDER_LABEL = "There is nothing in this folder any more."
+internal fun playlistCountLabel(count: Int): String = if (count == 1) "1 playlist" else "$count playlists"
 internal const val EMPTY_PLAYLIST_LABEL =
   "This playlist is empty. Add songs to it from the menu beside a song or an album."
 internal const val EMPTY_FOREIGN_PLAYLIST_LABEL = "This playlist is empty."

@@ -36,14 +36,17 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.helios57.nitrosonic.designsystem.component.ADD_TO_PLAYLIST_LABEL
 import io.github.helios57.nitrosonic.designsystem.theme.NitrosonicIcons
 import io.github.helios57.nitrosonic.designsystem.theme.NitrosonicSpacing
 import io.github.helios57.nitrosonic.model.Playlist
+import io.github.helios57.nitrosonic.model.PlaylistFolders
 
 /**
  * Whatever [PlaylistEditViewModel] is asking at the moment, over whatever screen is up. Nothing at
@@ -67,7 +70,7 @@ fun PlaylistEditDialogs(viewModel: PlaylistEditViewModel) {
     }
     is PlaylistQuestion.NewName -> NameDialog(
       title = NEW_PLAYLIST_LABEL,
-      name = "",
+      name = if (question.folder.isEmpty()) "" else question.folder + PlaylistFolders.SEPARATOR,
       confirm = CREATE_LABEL,
       uiState = uiState,
       onConfirm = viewModel::create,
@@ -154,8 +157,12 @@ private fun NameDialog(
   onConfirm: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
-  var typed by rememberSaveable { mutableStateOf(name) }
-  val canSave = typed.isNotBlank() && !uiState.saving
+  // The cursor goes behind what is there: it is the folder, or the name that is being changed.
+  var typed by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+    mutableStateOf(TextFieldValue(name, selection = TextRange(name.length)))
+  }
+  // A folder with nothing behind it is not a name yet.
+  val canSave = typed.text.isNotBlank() && !typed.text.trim().endsWith(PlaylistFolders.SEPARATOR) && !uiState.saving
   val focus = remember { FocusRequester() }
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -166,12 +173,13 @@ private fun NameDialog(
           value = typed,
           onValueChange = { typed = it },
           label = { Text(PLAYLIST_NAME_LABEL) },
+          supportingText = { Text(PLAYLIST_FOLDER_HINT) },
           singleLine = true,
           keyboardOptions = KeyboardOptions(
             capitalization = KeyboardCapitalization.Sentences,
             imeAction = ImeAction.Done,
           ),
-          keyboardActions = KeyboardActions(onDone = { if (canSave) onConfirm(typed) }),
+          keyboardActions = KeyboardActions(onDone = { if (canSave) onConfirm(typed.text) }),
           modifier = Modifier.fillMaxWidth().focusRequester(focus),
         )
         SavingOrFailed(uiState)
@@ -180,7 +188,7 @@ private fun NameDialog(
       }
     },
     confirmButton = {
-      TextButton(onClick = { onConfirm(typed) }, enabled = canSave) { Text(confirm) }
+      TextButton(onClick = { onConfirm(typed.text) }, enabled = canSave) { Text(confirm) }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text(CANCEL_LABEL) } },
   )
@@ -269,6 +277,7 @@ internal const val RENAME_PLAYLIST_LABEL = "Rename playlist"
 internal const val DELETE_PLAYLIST_LABEL = "Delete playlist"
 internal const val REMOVE_FROM_PLAYLIST_LABEL = "Remove from this playlist"
 internal const val PLAYLIST_NAME_LABEL = "Name"
+internal const val PLAYLIST_FOLDER_HINT = "For a folder, write it in front: Audio plays/Episode 1"
 internal const val CREATE_LABEL = "Create"
 internal const val SAVE_NAME_LABEL = "Save"
 internal const val DELETE_LABEL = "Delete"

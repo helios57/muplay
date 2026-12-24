@@ -72,6 +72,7 @@ import io.github.helios57.nitrosonic.ui.navigation.BookshelfRoute
 import io.github.helios57.nitrosonic.ui.navigation.FolderRoute
 import io.github.helios57.nitrosonic.ui.navigation.LibraryRoute
 import io.github.helios57.nitrosonic.ui.navigation.PlayerRoute
+import io.github.helios57.nitrosonic.ui.navigation.PlaylistFolderRoute
 import io.github.helios57.nitrosonic.ui.navigation.PlaylistRoute
 import io.github.helios57.nitrosonic.ui.navigation.WaveEditorRoute
 import io.github.helios57.nitrosonic.ui.navigation.WavesRoute
@@ -270,7 +271,7 @@ private fun NitrosonicNavigation(
       // draw their own headers, and a second title bar above one is two answers to "where am I".
       // A nested folder is the exception that proves it: it has no header of its own, and its own
       // name is the only thing that says which folder is open.
-      val folder = onScreen as? FolderRoute
+      val folder = (onScreen as? FolderRoute)?.path ?: (onScreen as? PlaylistFolderRoute)?.path
       val sectionRoot = onScreen == LibraryRoute || onScreen == PlaylistsRoute ||
         onScreen == BookshelfRoute || onScreen == WavesRoute || folder != null
       if (tab != null && sectionRoot) {
@@ -278,7 +279,7 @@ private fun NitrosonicNavigation(
           title = {
             // `folderTitle`, not a second copy of its arithmetic: the same title is computed
             // inside `folderContent` from the listing, and two derivations of one string drift.
-            Text(text = if (folder != null) folderTitle(folder.path) else tab.label)
+            Text(text = if (folder != null) folderTitle(folder) else tab.label)
           },
           navigationIcon = {
             // Only inside a folder -- `offersBackUp` owns that decision and is held to it on the
@@ -286,7 +287,7 @@ private fun NitrosonicNavigation(
             // header of its own, so before this a user three folders deep could see no way out of
             // them. System back always worked; nothing on the screen said so.
             if (offersBackUp(onScreen)) {
-              IconButton(onClick = { backStack.leave(onScreen) }) {
+              IconButton(onClick = { onScreen?.let(backStack::leave) }) {
                 Icon(
                   imageVector = NitrosonicIcons.ArrowBack,
                   contentDescription = BACK_LABEL,
@@ -451,8 +452,18 @@ private fun NitrosonicNavigation(
         }
         entry<PlaylistsRoute> {
           PlaylistsScreen(
+            folder = "",
+            onOpenFolder = { backStack.open(PlaylistFolderRoute(it)) },
             onOpenPlaylist = { backStack.open(PlaylistRoute(it)) },
             onNewPlaylist = { playlistEditor.askNewName(emptyList()) },
+          )
+        }
+        entry<PlaylistFolderRoute> { route ->
+          PlaylistsScreen(
+            folder = route.path,
+            onOpenFolder = { backStack.open(PlaylistFolderRoute(it)) },
+            onOpenPlaylist = { backStack.open(PlaylistRoute(it)) },
+            onNewPlaylist = { playlistEditor.askNewName(emptyList(), route.path) },
           )
         }
         entry<PlaylistRoute> { route ->

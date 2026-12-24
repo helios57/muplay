@@ -11,6 +11,7 @@ import io.github.helios57.nitrosonic.ui.navigation.FolderRoute
 import io.github.helios57.nitrosonic.ui.navigation.LibraryRoute
 import io.github.helios57.nitrosonic.ui.navigation.PlayerRoute
 import io.github.helios57.nitrosonic.ui.navigation.PlaylistRoute
+import io.github.helios57.nitrosonic.ui.navigation.PlaylistFolderRoute
 import io.github.helios57.nitrosonic.ui.navigation.PlaylistsRoute
 import io.github.helios57.nitrosonic.ui.navigation.SettingsRoute
 import org.assertj.core.api.Assertions.assertThat
@@ -38,6 +39,8 @@ class TopLevelDestinationTest {
       .isEqualTo(TopLevelDestination.Folders)
     assertThat(selectedTab(listOf(LibraryRoute, BookshelfRoute, BookRoute("b1"))))
       .isEqualTo(TopLevelDestination.Books)
+    assertThat(selectedTab(listOf(LibraryRoute, PlaylistsRoute, PlaylistFolderRoute("Series"))))
+      .isEqualTo(TopLevelDestination.Playlists)
     assertThat(selectedTab(listOf(LibraryRoute, PlaylistsRoute, PlaylistRoute("p1"))))
       .isEqualTo(TopLevelDestination.Playlists)
     assertThat(selectedTab(listOf(LibraryRoute, AlbumRoute("a1"))))
@@ -107,6 +110,7 @@ class TopLevelDestinationTest {
   fun `a folder inside the library offers a way back up`() {
     assertThat(offersBackUp(FolderRoute("Fourth Author/Book"))).isTrue()
     assertThat(offersBackUp(FolderRoute("Fourth Author"))).isTrue()
+    assertThat(offersBackUp(PlaylistFolderRoute("Series"))).isTrue()
   }
 
   @Test

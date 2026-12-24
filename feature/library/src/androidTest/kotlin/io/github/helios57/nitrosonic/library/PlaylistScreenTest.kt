@@ -79,6 +79,39 @@ class PlaylistScreenTest {
     assertThat(actions).containsExactly("open(p1)")
   }
 
+  private val episodes = content(3).copy(
+    playlists = listOf("Party", "Series/Two", "Series/One").mapIndexed { i, name -> playlist(i).copy(name = name) },
+  )
+
+  @Test
+  fun playlistsOfOneSeriesAreOneFolderThatOpens() {
+    showList(episodes)
+
+    composeRule.onNodeWithText("Party").assertIsDisplayed()
+    composeRule.onNodeWithText("Series/One").assertDoesNotExist()
+    composeRule.onNodeWithText("2 playlists").assertIsDisplayed()
+    composeRule.onNodeWithText("Series").performClick()
+
+    assertThat(actions).containsExactly("folder(Series)")
+  }
+
+  @Test
+  fun insideAFolderARowOpensThePlaylistItNames() {
+    composeRule.setContent { list(episodes, folder = "Series") }
+
+    composeRule.onNodeWithText("Party").assertDoesNotExist()
+    composeRule.onNodeWithText("One").performClick()
+
+    assertThat(actions).containsExactly("open(p2)")
+  }
+
+  @Test
+  fun aFolderThatHasBecomeEmptySaysSo() {
+    composeRule.setContent { list(content(1), folder = "Series") }
+
+    composeRule.onNodeWithText(EMPTY_PLAYLIST_FOLDER_LABEL).assertIsDisplayed()
+  }
+
   @Test
   fun aKeptPlaylistSaysSoBesideItsTrackCount() {
     showList(content(1).copy(kept = mapOf("p0" to OfflinePlaylist(playlist(0), total = 2, downloaded = 2))))
@@ -347,6 +380,8 @@ class PlaylistScreenTest {
     val viewModel = PlaylistsViewModel(source)
     composeRule.setContent {
       PlaylistsScreen(
+        folder = "",
+        onOpenFolder = { actions += "folder($it)" },
         onOpenPlaylist = { actions += "open($it)" },
         onNewPlaylist = { actions += "new" },
         viewModel = viewModel,
@@ -417,8 +452,10 @@ class PlaylistScreenTest {
   private fun showPlaylist(uiState: PlaylistUiState) = composeRule.setContent { playlistScreen(uiState) }
 
   @Composable
-  private fun list(uiState: PlaylistsUiState) = PlaylistsScreen(
+  private fun list(uiState: PlaylistsUiState, folder: String = "") = PlaylistsScreen(
     uiState = uiState,
+    folder = folder,
+    onOpenFolder = { actions += "folder($it)" },
     onOpenPlaylist = { actions += "open($it)" },
     onNewPlaylist = { actions += "new" },
     onLibrarySelected = { actions += "library($it)" },
