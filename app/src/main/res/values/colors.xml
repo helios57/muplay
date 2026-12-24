@@ -17,5 +17,5 @@
 -->
 <resources>
   <color name="nitrosonic_window_background">#FBF9F5</color>
-  <color name="nitrosonic_splash_background">#005048</color>
+  <color name="nitrosonic_splash_background">#E0123F</color>
 </resources>

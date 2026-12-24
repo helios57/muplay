@@ -154,11 +154,11 @@ wrong. `StoreListingTest` reads each file's own PNG header and checks it against
 | Asset | File | Pixels | Produced by |
 |---|---|---|---|
 | App icon | `app/src/main/ic_launcher-playstore.png` | 512x512 | `ci/generate-launcher-icon.py` |
-| Feature graphic | `play/feature-graphic.png` | 1024x500 | `ci/generate-feature-graphic.py` |
+| Feature graphic | `play/feature-graphic.png` | 1024x500 | drawn by hand, see below |
 
-Both are the same mark: `ci/generate-feature-graphic.py` imports the icon script's `GEOMETRY` table
-rather than restating it, so editing the icon changes the feature graphic too and there is no second
-set of coordinates to forget.
+The icon is drawn in `art/icon/` as three SVG layers, and the script makes every launcher file from
+them. The feature graphic is the same mark beside the name, delivered as a finished picture: after a
+change to the icon it has to be drawn again. Its lettering is Archivo, under the SIL Open Font License.
 
 ### Phone screenshots
 
