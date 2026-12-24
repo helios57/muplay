@@ -38,6 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Remove what a cancelled run left behind
+        run: ./ci/remove-orphans.sh
+
       - name: Build the device container
         run: |
           docker build -f ci/Dockerfile.device -t nitrosonic-device ci
