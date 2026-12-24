@@ -6,6 +6,12 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import dagger.hilt.android.HiltAndroidApp
+import io.github.helios57.nitrosonic.database.PlacesImport
+import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /**
@@ -15,6 +21,14 @@ import okhttp3.OkHttpClient
  */
 @HiltAndroidApp
 class NitrosonicApplication : Application(), SingletonImageLoader.Factory {
+
+  @Inject lateinit var placesImport: PlacesImport
+
+  /** At every start until it has worked once, which costs one question to the package manager. */
+  override fun onCreate() {
+    super.onCreate()
+    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { placesImport.importOnce() }
+  }
 
   private val covers by lazy { OkHttpClient.Builder().addInterceptor(ImagesOnly).build() }
 

@@ -1,6 +1,6 @@
 # Nitrosonic — Privacy Policy
 
-**Last updated: 22 December 2026**
+**Last updated: 24 December 2026**
 
 Nitrosonic is a free, open-source music and audiobook player for Android. It plays from a
 [Navidrome](https://www.navidrome.org/) or Subsonic-compatible server **that you run and that you
@@ -36,6 +36,10 @@ Nitrosonic talks to are ones whose addresses you typed in yourself.
 Signing out keeps your audiobook positions, your bookmarks with their notes and your playback settings
 on the phone, so that they are still there when you sign in again. You can delete a bookmark at any
 time.
+
+If the app MuPlay, which Nitrosonic replaces, is on the same phone, Nitrosonic copies your audiobook
+positions, bookmarks and per-book speeds from it, once. That happens between the two apps on your
+phone, and only because both are signed with the same key.
 
 All of it is removed when you uninstall the app. `android:allowBackup` is `false`, so none of it is
 copied into a cloud backup.

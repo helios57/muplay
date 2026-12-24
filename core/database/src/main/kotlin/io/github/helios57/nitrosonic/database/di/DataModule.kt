@@ -19,7 +19,9 @@ import io.github.helios57.nitrosonic.database.MIGRATION_6_7
 import io.github.helios57.nitrosonic.database.MIGRATION_7_8
 import io.github.helios57.nitrosonic.database.MIGRATION_8_9
 import io.github.helios57.nitrosonic.database.MIGRATION_9_10
+import io.github.helios57.nitrosonic.database.MuPlayPlaces
 import io.github.helios57.nitrosonic.database.NitrosonicDatabase
+import io.github.helios57.nitrosonic.database.PlacesSource
 import io.github.helios57.nitrosonic.database.PlaybackPreferences
 import io.github.helios57.nitrosonic.database.PlaylistRepository
 import io.github.helios57.nitrosonic.database.RendererStore
@@ -293,6 +295,9 @@ object DataModule {
     @Binds
     @Singleton
     fun bindRememberedRenderers(impl: RendererStore): RememberedRenderers
+
+    @Binds
+    fun bindPlacesSource(impl: MuPlayPlaces): PlacesSource
   }
 
   /**

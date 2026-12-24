@@ -2,6 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+  <!-- MuPlay, the app this one replaces, offers its audiobook places here. Without this line Android
+       answers that there is no such app. See `MuPlayPlaces`. -->
+  <queries>
+    <provider android:authorities="io.github.helios57.muplay.handover" />
+  </queries>
+
   <application
       android:name=".NitrosonicApplication"
       android:label="Nitrosonic"
