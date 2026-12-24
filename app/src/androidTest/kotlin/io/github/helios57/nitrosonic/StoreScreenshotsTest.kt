@@ -256,6 +256,11 @@ class StoreScreenshotsTest {
     }
     composeRule.onNodeWithContentDescription(PREVIOUS_LABEL).assertIsDisplayed()
     composeRule.onNodeWithContentDescription(NEXT_LABEL).assertIsDisplayed()
+    // `Pause` is there as soon as playing was asked for. This picture once came out with
+    // "Buffering…" over a seek bar at 0:00, so wait for the song itself to move.
+    await(PLAYBACK_TIMEOUT_MILLIS, "a song that has moved past its first second") {
+      nodesWithText(BUFFERING_LABEL).isEmpty() && nodesWithText(START_POSITION).isEmpty()
+    }
     capture(output, "06-now-playing")
 
     // ---- 7. The mini player over the library --------------------------------------------------
@@ -580,6 +585,8 @@ class StoreScreenshotsTest {
     const val OPEN_LABEL = "Open"
     const val EMPTY_LIBRARY_LABEL = "Nothing here yet."
     const val PLAY_LABEL = "Play"
+    const val BUFFERING_LABEL = "Buffering…"
+    const val START_POSITION = "0:00"
     const val PAUSE_LABEL = "Pause"
     const val NEXT_LABEL = "Next"
     const val PREVIOUS_LABEL = "Previous"

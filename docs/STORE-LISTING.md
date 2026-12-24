@@ -180,13 +180,16 @@ The names come from `StoreScreenshotsTest`'s own `capture(...)` calls. `StoreLis
 those, this table and the committed files against each other, so a screenshot added, renamed or
 deleted fails `check` until all three agree.
 
-**These screenshots are of the CI fixture library, whose albums are called "Test Album" and "Test
-Book".** That is honest and it is unappealing, and a listing full of it reads like an unfinished app.
-Before uploading, re-run the script against a real library:
+**These screenshots are of a made-up library.** `ci/showcase-library.py` invents the artists and
+titles and draws the covers, so nothing private and nobody else's artwork is published. Without
+arguments the script photographs the CI library instead, whose "Test Album" reads like an unfinished
+app. To take them again, serve the made-up library from a throwaway Navidrome (never the shared one),
+with the first library named Music and a second one named Audiobooks, and then:
 
 ```bash
+adb reverse tcp:14534 tcp:14534
 NITROSONIC_SCREENSHOT_PASSWORD='…' ci/store-screenshots.sh \
-  --server https://music.example.com --user alice
+  --server http://localhost:14534 --user admin
 ```
 
 The screenshots show `https://music.example.com` and `alice` on the setup screen no matter which
