@@ -44,6 +44,8 @@ class BrowseIdTest {
     BrowseId.Playlists,
     BrowseId.Playlist("al-7c3f"),
     BrowseId.Playlist("al-9911"),
+    BrowseId.PlaylistFolder("al-7c3f"),
+    BrowseId.PlaylistFolder("al-9911"),
     BrowseId.Library(1),
     BrowseId.Library(2),
     BrowseId.Shuffle(1),
@@ -74,6 +76,7 @@ class BrowseIdTest {
     BrowseId.Libraries -> "Libraries"
     BrowseId.Playlists -> "Playlists"
     is BrowseId.Playlist -> "Playlist"
+    is BrowseId.PlaylistFolder -> "PlaylistFolder"
     is BrowseId.Library -> "Library"
     is BrowseId.Shuffle -> "Shuffle"
     is BrowseId.Book -> "Book"
@@ -96,6 +99,7 @@ class BrowseIdTest {
       BrowseId.Libraries,
       BrowseId.Playlists,
       BrowseId.Playlist("pl-31aa"),
+      BrowseId.PlaylistFolder("Plays/TKKG"),
       BrowseId.Library(2),
       BrowseId.Shuffle(1),
       BrowseId.Book("al-7c3f"),
@@ -113,6 +117,7 @@ class BrowseIdTest {
       "nitrosonic/libraries",
       "nitrosonic/playlists",
       "nitrosonic/playlist/pl-31aa",
+      "nitrosonic/playlist-folder/Plays/TKKG",
       "nitrosonic/library/2",
       "nitrosonic/shuffle/1",
       "nitrosonic/book/al-7c3f",
@@ -135,6 +140,7 @@ class BrowseIdTest {
       "nitrosonic/libraries",
       "nitrosonic/playlists",
       "nitrosonic/playlist/pl-31aa",
+      "nitrosonic/playlist-folder/Plays/TKKG",
       "nitrosonic/library/2",
       "nitrosonic/shuffle/1",
       "nitrosonic/book/al-7c3f",
@@ -152,6 +158,7 @@ class BrowseIdTest {
       BrowseId.Libraries,
       BrowseId.Playlists,
       BrowseId.Playlist("pl-31aa"),
+      BrowseId.PlaylistFolder("Plays/TKKG"),
       BrowseId.Library(2),
       BrowseId.Shuffle(1),
       BrowseId.Book("al-7c3f"),
@@ -195,6 +202,7 @@ class BrowseIdTest {
       "Libraries",
       "Playlists",
       "Playlist",
+      "PlaylistFolder",
       "Library",
       "Shuffle",
       "Book",
@@ -337,6 +345,9 @@ class BrowseIdTest {
     assertThatThrownBy { BrowseId.Track("") }
       .isInstanceOf(IllegalArgumentException::class.java)
       .hasMessageContaining("track")
+    assertThatThrownBy { BrowseId.PlaylistFolder("") }
+      .isInstanceOf(IllegalArgumentException::class.java)
+    assertThat(BrowseId.decode("nitrosonic/playlist-folder/")).isNull()
   }
 
   @Test

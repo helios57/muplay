@@ -392,6 +392,27 @@ class BrowseTreeBrowserTest {
   }
 
   @Test
+  fun playlistsOfOneFolderAreOneRowInTheCar() {
+    graph.havePlaylists(
+      "one/Series/One" to listOf("tr-r1"),
+      "two" to listOf("tr-a2"),
+      "one/Series/Two" to listOf("tr-h1"),
+    )
+
+    assertThat(childIds(BrowseSurfaces.HINT_CAR, "nitrosonic/playlists"))
+      .containsExactly("nitrosonic/playlist-folder/one", "nitrosonic/playlist/pl-two")
+    assertThat(childIds(BrowseSurfaces.HINT_CAR, "nitrosonic/playlist-folder/one"))
+      .containsExactly("nitrosonic/playlist-folder/one/Series")
+    assertThat(childTitles(BrowseSurfaces.HINT_CAR, "nitrosonic/playlist-folder/one/Series"))
+      .containsExactly("One", "Two")
+    val title = awaitResult(browser(null)) { it.getItem("nitrosonic/playlist-folder/one/Series") }
+      .value?.mediaMetadata?.title?.toString()
+    assertThat(title).isEqualTo("Series")
+    assertThat(childrenResult(hint = null, parentId = "nitrosonic/playlist-folder/gone").resultCode)
+      .isNotEqualTo(LibraryResult.RESULT_SUCCESS)
+  }
+
+  @Test
   fun getItemAnswersForThePlaylistsAndRefusesOneThatIsNotOffered() {
     assertThat(awaitResult(browser(null)) { it.getItem("nitrosonic/playlists") }.resultCode)
       .isNotEqualTo(LibraryResult.RESULT_SUCCESS)

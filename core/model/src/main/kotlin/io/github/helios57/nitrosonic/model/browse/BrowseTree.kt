@@ -6,6 +6,7 @@ import io.github.helios57.nitrosonic.model.BookSummary
 import io.github.helios57.nitrosonic.model.LibraryRole
 import io.github.helios57.nitrosonic.model.MusicLibrary
 import io.github.helios57.nitrosonic.model.Playlist
+import io.github.helios57.nitrosonic.model.PlaylistFolders
 import io.github.helios57.nitrosonic.model.Song
 
 /**
@@ -127,20 +128,35 @@ object BrowseTree {
   fun playlistsFolder(): BrowseNode =
     folder(BrowseId.Playlists, PLAYLISTS_TITLE, BrowseMediaType.FOLDER_PLAYLISTS, BrowseStyle.LIST)
 
-  /** Playlists, in the order given (the server's). See [BrowseId.Playlist] for why none opens. */
+  /** Playlists by their whole names, in the order given (the server's): what a search answers with. */
   fun playlistNodes(playlists: List<Playlist>): List<BrowseNode> =
-    playlists.map { playlist ->
-      BrowseNode(
-        id = BrowseId.Playlist(playlist.id),
-        title = playlist.name,
-        subtitle = BrowseText.songCountLabel(playlist.songCount),
-        isBrowsable = false,
-        isPlayable = true,
-        mediaType = BrowseMediaType.PLAYLIST,
-        artworkId = playlist.coverArtId,
-        durationMs = playlist.durationSeconds * 1_000L,
+    playlists.map { playlistNode(it, it.name) }
+
+  /** What lies in one folder of playlists, `""` being the top: folders, then playlists. */
+  fun playlistsIn(playlists: List<Playlist>, path: String): List<BrowseNode> {
+    val listing = PlaylistFolders.listing(playlists, path)
+    return listing.folders.map { inside ->
+      folder(
+        BrowseId.PlaylistFolder(inside.path),
+        inside.name,
+        BrowseMediaType.FOLDER_PLAYLISTS,
+        BrowseStyle.LIST,
+        subtitle = BrowseText.playlistCountLabel(inside.playlistCount),
       )
-    }
+    } + listing.playlists.map { (playlist, name) -> playlistNode(playlist, name) }
+  }
+
+  /** Playable and closed: see [BrowseId.Playlist]. */
+  private fun playlistNode(playlist: Playlist, name: String) = BrowseNode(
+    id = BrowseId.Playlist(playlist.id),
+    title = name,
+    subtitle = BrowseText.songCountLabel(playlist.songCount),
+    isBrowsable = false,
+    isPlayable = true,
+    mediaType = BrowseMediaType.PLAYLIST,
+    artworkId = playlist.coverArtId,
+    durationMs = playlist.durationSeconds * 1_000L,
+  )
 
   /** Artists, in the order given (the mirror's, which Plan 2 defines as alphabetical). */
   fun artistNodes(artists: List<Artist>): List<BrowseNode> =
@@ -242,10 +258,11 @@ object BrowseTree {
     title: String,
     mediaType: BrowseMediaType,
     childStyle: BrowseStyle,
+    subtitle: String? = null,
   ) = BrowseNode(
     id = id,
     title = title,
-    subtitle = null,
+    subtitle = subtitle,
     isBrowsable = true,
     isPlayable = false,
     mediaType = mediaType,

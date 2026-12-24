@@ -60,6 +60,35 @@ class PlaylistEditDialogsTest {
     composeRule.onNodeWithText(ADD_TO_PLAYLIST_LABEL).assertDoesNotExist()
   }
 
+  /** Many episodes are one row until it is opened, and a new playlist lands where one is looking. */
+  @Test
+  fun theSheetOpensFoldersInsteadOfListingWhatIsInThem() {
+    source.playlists = listOf(
+      EVENINGS,
+      EVENINGS.copy(id = "e1", name = "Series/1 One"),
+      EVENINGS.copy(id = "e2", name = "Series/2 Two"),
+    )
+    show()
+    viewModel.askWhere(listOf(song("a")))
+
+    composeRule.onNodeWithText("Evenings").assertIsDisplayed()
+    composeRule.onNodeWithText("2 Two", substring = true).assertDoesNotExist()
+    composeRule.onNodeWithText("Series").performClick()
+    composeRule.onNodeWithText("Evenings").assertDoesNotExist()
+    composeRule.onNodeWithText(LEAVE_PLAYLIST_FOLDER_LABEL).performClick()
+    composeRule.onNodeWithText("Evenings").assertIsDisplayed()
+
+    composeRule.onNodeWithText("Series").performClick()
+    composeRule.onNodeWithText("2 Two").performClick()
+    composeRule.waitForIdle()
+    assertThat(source.calls).contains("add [a] to e2")
+
+    viewModel.askWhere(listOf(song("b")))
+    composeRule.onNodeWithText("Series").performClick()
+    composeRule.onNodeWithText(NEW_PLAYLIST_LABEL).performClick()
+    composeRule.onNodeWithText("Series/").assertIsDisplayed()
+  }
+
   /** From the sheet to a new one: the songs go along. */
   @Test
   fun aNewPlaylistIsNamedFromTheSheetAndBeginsWithTheSongs() {
@@ -193,6 +222,8 @@ class PlaylistEditDialogsTest {
 
     @Volatile var isAway = false
 
+    @Volatile var playlists = listOf(MORNINGS, EVENINGS)
+
     /** What an answer waits for, where a test needs the server to take its time. */
     @Volatile var answer: CompletableDeferred<Unit>? = null
 
@@ -202,7 +233,7 @@ class PlaylistEditDialogsTest {
       if (isAway) throw IOException("no route to host")
     }
 
-    override fun stored() = flowOf(StoredPlaylists(listOf(MORNINGS, EVENINGS), emptyMap()))
+    override fun stored() = flowOf(StoredPlaylists(playlists, emptyMap()))
     override suspend fun username(): String? = "admin"
     override suspend fun refresh() = call("refresh")
     override suspend fun create(name: String, songs: List<Song>) = call("create $name with ${songs.map { it.id }}")

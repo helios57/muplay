@@ -414,6 +414,24 @@ class BrowseTreeTest {
   }
 
   @Test
+  fun `the playlists of one series are one row, and open to their own names`() {
+    val episodes = listOf("Series/1 One", "Series/2 Two")
+      .mapIndexed { index, name -> PLAYLIST_RUN.copy(id = "e$index", name = name) }
+
+    val top = BrowseTree.playlistsIn(episodes + PLAYLIST_ONE, path = "")
+    assertThat(top.map { it.id.encode() })
+      .containsExactly("nitrosonic/playlist-folder/Series", "nitrosonic/playlist/pl-one")
+    assertThat(top.map { it.title }).containsExactly("Series", "Just one")
+    assertThat(top.map { it.subtitle }).containsExactly("2 playlists", "1 song")
+    // To open and not to play: which of them would it be?
+    assertThat(top[0].isBrowsable to top[0].isPlayable).isEqualTo(true to false)
+
+    val inside = BrowseTree.playlistsIn(episodes, path = "Series")
+    assertThat(inside.map { it.title }).containsExactly("1 One", "2 Two")
+    assertThat(inside.map { it.isPlayable }).containsExactly(true, true)
+  }
+
+  @Test
   fun `a searched playlist comes after the artists and before the tracks`() {
     val nodes = BrowseTree.searchNodes(
       books = listOf(TAIL),

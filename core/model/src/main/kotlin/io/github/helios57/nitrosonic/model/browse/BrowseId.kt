@@ -63,6 +63,12 @@ sealed interface BrowseId {
     override fun encode(): String = "$PREFIX$KIND_PLAYLIST$SEPARATOR$playlistId"
   }
 
+  /** A folder of playlists, by its path. Opens; what lies in it is read out of the playlists' names. */
+  data class PlaylistFolder(val path: String) : BrowseId {
+    init { require(path.isNotEmpty()) { "the top of the playlists is Playlists" } }
+    override fun encode(): String = "$PREFIX$KIND_PLAYLIST_FOLDER$SEPARATOR$path"
+  }
+
   /** One Navidrome library, by its numeric id. See this file's note on why the type is `Int`. */
   data class Library(val libraryId: Int) : BrowseId {
     override fun encode(): String = "$PREFIX$KIND_LIBRARY$SEPARATOR$libraryId"
@@ -122,6 +128,7 @@ sealed interface BrowseId {
     const val KIND_LIBRARIES: String = "libraries"
     const val KIND_PLAYLISTS: String = "playlists"
     const val KIND_PLAYLIST: String = "playlist"
+    const val KIND_PLAYLIST_FOLDER: String = "playlist-folder"
     const val KIND_LIBRARY: String = "library"
     const val KIND_SHUFFLE: String = "shuffle"
     const val KIND_BOOK: String = "book"
@@ -160,6 +167,7 @@ sealed interface BrowseId {
         KIND_LIBRARIES -> Libraries.takeUnless { hasPayload }
         KIND_PLAYLISTS -> Playlists.takeUnless { hasPayload }
         KIND_PLAYLIST -> payload.takeIf { it.isNotEmpty() }?.let(::Playlist)
+        KIND_PLAYLIST_FOLDER -> payload.takeIf { it.isNotEmpty() }?.let(::PlaylistFolder)
         KIND_LIBRARY -> canonicalInt(payload)?.let(::Library)
         KIND_SHUFFLE -> canonicalInt(payload)?.let(::Shuffle)
         KIND_BOOK -> payload.takeIf { it.isNotEmpty() }?.let(::Book)

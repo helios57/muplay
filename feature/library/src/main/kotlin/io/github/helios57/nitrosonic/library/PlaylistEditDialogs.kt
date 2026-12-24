@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -25,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,7 +66,7 @@ fun PlaylistEditDialogs(viewModel: PlaylistEditViewModel) {
         playlists = playlists,
         uiState = uiState,
         onChosen = viewModel::addTo,
-        onNew = { viewModel.askNewName(question.songs) },
+        onNew = { folder -> viewModel.askNewName(question.songs, folder) },
         onDismiss = viewModel::dismiss,
       )
     }
@@ -100,7 +102,7 @@ private fun WhichPlaylistSheet(
   playlists: List<Playlist>,
   uiState: PlaylistEditUiState,
   onChosen: (Playlist) -> Unit,
-  onNew: () -> Unit,
+  onNew: (folder: String) -> Unit,
   onDismiss: () -> Unit,
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -108,16 +110,25 @@ private fun WhichPlaylistSheet(
   }
 }
 
-/** What the sheet holds, by itself so that a test can draw it. */
+/**
+ * What the sheet holds, by itself so that a test can draw it.
+ *
+ * It opens folders in place, like the Playlists tab: forty episodes of one series are one row. A new
+ * playlist is made in the folder that is open.
+ */
 @Composable
 internal fun WhichPlaylist(
   adding: String,
   playlists: List<Playlist>,
   uiState: PlaylistEditUiState,
   onChosen: (Playlist) -> Unit,
-  onNew: () -> Unit,
+  onNew: (folder: String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  var folder by rememberSaveable { mutableStateOf("") }
+  val listing = remember(playlists, folder) { PlaylistFolders.listing(playlists, folder) }
+  // Its own for each folder, so that one opens at its top.
+  val listState = key(folder) { rememberLazyListState() }
   Column(modifier = modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(horizontal = NitrosonicSpacing.xl)) {
       Text(
@@ -134,12 +145,33 @@ internal fun WhichPlaylist(
       )
       SavingOrFailed(uiState)
     }
-    LazyColumn(contentPadding = PaddingValues(horizontal = NitrosonicSpacing.xl, vertical = NitrosonicSpacing.md)) {
-      item(key = "new") { NewPlaylistRow(onClick = onNew) }
-      items(playlists, key = { "playlist:" + it.id }) { playlist ->
+    LazyColumn(
+      state = listState,
+      contentPadding = PaddingValues(horizontal = NitrosonicSpacing.xl, vertical = NitrosonicSpacing.md),
+    ) {
+      if (folder.isNotEmpty()) {
+        item(key = "up") {
+          IconRow(
+            icon = NitrosonicIcons.ArrowBack,
+            title = folder,
+            detail = LEAVE_PLAYLIST_FOLDER_LABEL,
+            onClick = { folder = folder.substringBeforeLast(PlaylistFolders.SEPARATOR, "") },
+          )
+        }
+      }
+      item(key = "new") { NewPlaylistRow(onClick = { onNew(folder) }) }
+      items(listing.folders, key = { "folder:" + it.path }) { inside ->
+        IconRow(
+          icon = NitrosonicIcons.Folder,
+          title = inside.name,
+          detail = playlistCountLabel(inside.playlistCount),
+          onClick = { folder = inside.path },
+        )
+      }
+      items(listing.playlists, key = { "playlist:" + it.playlist.id }) { (playlist, name) ->
         IconRow(
           icon = NitrosonicIcons.Playlist,
-          title = playlist.name,
+          title = name,
           detail = trackCountLabel(playlist.songCount),
           onClick = { onChosen(playlist) },
         )
@@ -278,6 +310,7 @@ internal const val DELETE_PLAYLIST_LABEL = "Delete playlist"
 internal const val REMOVE_FROM_PLAYLIST_LABEL = "Remove from this playlist"
 internal const val PLAYLIST_NAME_LABEL = "Name"
 internal const val PLAYLIST_FOLDER_HINT = "For a folder, write it in front: Audio plays/Episode 1"
+internal const val LEAVE_PLAYLIST_FOLDER_LABEL = "Leave this folder"
 internal const val CREATE_LABEL = "Create"
 internal const val SAVE_NAME_LABEL = "Save"
 internal const val DELETE_LABEL = "Delete"

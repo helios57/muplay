@@ -5,6 +5,7 @@ import io.github.helios57.nitrosonic.model.Artist
 import io.github.helios57.nitrosonic.model.LibraryRole
 import io.github.helios57.nitrosonic.model.MusicLibrary
 import io.github.helios57.nitrosonic.model.Playlist
+import io.github.helios57.nitrosonic.model.PlaylistFolders
 import io.github.helios57.nitrosonic.model.SearchResults
 import io.github.helios57.nitrosonic.model.Song
 import io.github.helios57.nitrosonic.model.browse.BrowseId
@@ -61,7 +62,11 @@ class BrowseTreeRepository @Inject constructor(
       hasPlaylists = musicPlaylists().isNotEmpty(),
     )
 
-    BrowseId.Playlists -> BrowseTree.playlistNodes(musicPlaylists())
+    BrowseId.Playlists -> BrowseTree.playlistsIn(musicPlaylists(), path = "")
+
+    // A folder is there as long as something lies in it.
+    is BrowseId.PlaylistFolder ->
+      BrowseTree.playlistsIn(musicPlaylists(), id.path).takeIf { it.isNotEmpty() }
 
     BrowseId.Artists -> BrowseTree.artistNodes(musicArtists())
 
@@ -118,6 +123,9 @@ class BrowseTreeRepository @Inject constructor(
     is BrowseId.Shuffle -> libraries().firstOrNull { it.id == id.libraryId }
       ?.let { library -> BrowseTree.libraryChildren(library, emptyList()).firstOrNull { it.id == id } }
     BrowseId.Playlists -> BrowseTree.playlistsFolder().takeIf { musicPlaylists().isNotEmpty() }
+    is BrowseId.PlaylistFolder ->
+      BrowseTree.playlistsIn(musicPlaylists(), id.path.substringBeforeLast(PlaylistFolders.SEPARATOR, ""))
+        .firstOrNull { it.id == id }
     is BrowseId.Playlist -> musicPlaylists().firstOrNull { it.id == id.playlistId }
       ?.let { BrowseTree.playlistNodes(listOf(it)).single() }
     is BrowseId.Track -> browseRepository.song(id.songId)?.let { BrowseTree.songNodes(listOf(it)).single() }
@@ -181,7 +189,7 @@ class BrowseTreeRepository @Inject constructor(
     is BrowseId.Playlist -> playlistSongs(id.playlistId)?.let { BrowseSelection(it, startIndex = 0) }
 
     BrowseId.Root, BrowseId.Continue, BrowseId.Books, BrowseId.Albums, BrowseId.Artists,
-    BrowseId.Libraries, BrowseId.Playlists, is BrowseId.Library, is BrowseId.Artist,
+    BrowseId.Libraries, BrowseId.Playlists, is BrowseId.PlaylistFolder, is BrowseId.Library, is BrowseId.Artist,
     -> null
   }
 
