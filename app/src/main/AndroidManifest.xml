@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <application
@@ -30,5 +31,14 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
+
+    <!-- Lets Nitrosonic, which replaces this app, take over audiobook places and bookmarks. Exported
+         without a permission on purpose: the class checks the caller's signature itself, and says
+         why. -->
+    <provider
+        android:name=".HandoverProvider"
+        android:authorities="${applicationId}.handover"
+        android:exported="true"
+        tools:ignore="ExportedContentProvider" />
   </application>
 </manifest>

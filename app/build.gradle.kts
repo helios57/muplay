@@ -171,6 +171,8 @@ dependencies {
   androidTestImplementation(libs.androidx.test.espresso)
   // ActivityScenario and ApplicationProvider for the journeys.
   androidTestImplementation(libs.androidx.test.core)
+  // `HandoverProviderTest` writes the rows it hands over through a Room of its own.
+  androidTestImplementation(libs.room.runtime)
 
   // `MuPlaybackServiceTest` and `PlaybackJourneyTest`. The service is `@AndroidEntryPoint`, so it
   // can only be started from an application that is `@HiltAndroidApp` -- which is this module and
