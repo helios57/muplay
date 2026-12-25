@@ -25,6 +25,11 @@ public mirror, which is where releases and the APK go and where strangers read t
   the job's localhost. `ci/navidrome-in-job.sh` copies the fixtures in and joins the job's network.
 - `container.options: --device` is accepted and ignored. A sibling container started with
   `docker run --device /dev/kvm --volumes-from <job>` has it; `e2e.yml` does that.
+- A cancelled job does not get to its own clean-up. Its device container kept Gradle's lock on the
+  cache volume, and every later run died after a minute with "Timeout waiting to lock journal cache".
+  `ci/remove-orphans.sh` runs first in `e2e.yml` for that.
+- A job's log is at `GET /api/v1/repos/<repo>/actions/jobs/<id>/logs`, with the job id from
+  `/actions/runs/<run id>/jobs` and the run id from `/actions/runs`: not the numbers in the web address.
 - `actions/upload-artifact@v4` and later refuse to run; use `forgejo/upload-artifact@v4`.
 
 **Push to `origin`.** A Forgejo push-mirror with `sync_on_commit` forwards every push to GitHub
