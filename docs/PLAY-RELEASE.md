@@ -481,7 +481,9 @@ is `FOREGROUND_SERVICE_MEDIA_PLAYBACK`: Play requires a foreground-service-type 
 [`docs/play/foreground-service-demo.mp4`](play/foreground-service-demo.mp4) (raw link:
 `https://raw.githubusercontent.com/helios57/nitrosonic/master/docs/play/foreground-service-demo.mp4`):
 connect to the public demo server, start an audiobook, media controls in the notification shade,
-playback continuing with the screen off. `POST_NOTIFICATIONS` is a normal
+playback continuing with the screen off. That one shows MuPlay. Nitrosonic's is
+[`docs/play/nitrosonic-foreground-service-demo.mp4`](play/nitrosonic-foreground-service-demo.mp4), recorded from
+the released 0.4.0 on 2026-12-25; MuPlay's stays where its declaration points. `POST_NOTIFICATIONS` is a normal
 runtime permission and needs no declaration — it is requested at launch (`MainActivity`) and held
 there by `ConventionTest`'s *every runtime permission this app declares is requested somewhere in
 src main*.
