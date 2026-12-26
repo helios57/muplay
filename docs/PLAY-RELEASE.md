@@ -437,10 +437,11 @@ SDK 36. The bundle is the one from the workflow artifact `muplay-v0.3.2`. 301 wa
   under `BUNDLE-METADATA`.
 - The review page warns that the bundle has native code without debug symbols. It does not block.
 
-### 401, handed over for the internal track, 2026-12-26
+### 401 went to the internal track, 2026-12-26
 
 `401 (0.4.1)` is the bundle from the workflow artifact `nitrosonic-v0.4.1`, for internal testing only.
-400 was in production review at the time. The upload is not confirmed yet.
+Published 07:02, *Für interne Tester verfügbar*, reported by the session that uploads. 400 was in production review
+at the time and that review stayed as it was.
 
 ### The two channels really are one certificate — measured 2026-09-08
 
