@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.helios57.nitrosonic.binaural.BinauralProfile
 import io.github.helios57.nitrosonic.binaural.BinauralSynth
@@ -40,6 +43,9 @@ class BinauralPlayer @Inject constructor(
   @ApplicationContext private val context: Context,
 ) : BinauralPlayback {
 
+  private val audioManager = context.getSystemService(AudioManager::class.java)
+  private val powerManager = context.getSystemService(PowerManager::class.java)
+
   private val published = MutableStateFlow<BinauralStatus>(BinauralStatus.Idle)
   override val status: StateFlow<BinauralStatus> = published.asStateFlow()
 
@@ -50,9 +56,9 @@ class BinauralPlayer @Inject constructor(
   private var session: Session? = null
 
   @Synchronized
-  override fun play(profile: BinauralProfile) {
+  override fun play(profile: BinauralProfile, afterMusic: Boolean) {
     session?.requestRelease(SWITCH_FADE_SECONDS)
-    session = Session(profile).also {
+    session = Session(profile, waits = afterMusic && somethingElseSounds()).also {
       // Said here and not only by the thread once it runs: the service stops itself when it finds
       // nothing playing, and it can look before the thread has rendered its first block.
       published.value = it.opening()
@@ -83,6 +89,13 @@ class BinauralPlayer @Inject constructor(
     session?.requestRelease(SWITCH_FADE_SECONDS)
   }
 
+  /**
+   * Whether music plays on this phone, from any app. A call counts too: it pauses the music, and
+   * tones must not begin in the middle of it.
+   */
+  private fun somethingElseSounds(): Boolean =
+    audioManager.isMusicActive || audioManager.mode != AudioManager.MODE_NORMAL
+
   @Synchronized
   private fun finished(ended: Session) {
     if (session === ended) {
@@ -91,7 +104,7 @@ class BinauralPlayer @Inject constructor(
     }
   }
 
-  private inner class Session(initial: BinauralProfile) : Thread("binaural") {
+  private inner class Session(initial: BinauralProfile, private val waits: Boolean) : Thread("binaural") {
     val profileId = initial.id
     private val synth = BinauralSynth(initial, sampleRate = SAMPLE_RATE)
 
@@ -103,7 +116,12 @@ class BinauralPlayer @Inject constructor(
     private var releasing = false
 
     /** The state at the very start. Only before [start]: afterwards the synth is the thread's. */
-    fun opening() = BinauralStatus.Playing(synth.profile, positionSeconds = 0.0, sample = synth.sample())
+    fun opening(): BinauralStatus =
+      if (waits) {
+        BinauralStatus.Waiting(synth.profile)
+      } else {
+        BinauralStatus.Playing(synth.profile, positionSeconds = 0.0, sample = synth.sample())
+      }
 
     fun requestProfile(profile: BinauralProfile) {
       pendingProfile = profile
@@ -114,6 +132,7 @@ class BinauralPlayer @Inject constructor(
     }
 
     override fun run() {
+      if (waits && !waitForSilence()) return finished(this)
       Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
       val track = buildTrack()
       try {
@@ -152,6 +171,29 @@ class BinauralPlayer @Inject constructor(
         runCatching { track.stop() }
         track.release()
         finished(this)
+      }
+    }
+
+    /**
+     * Sits out the music. True when it is time to begin, false when this was stopped or it took too
+     * long. The wake lock is for the moment the music ends: its player lets the processor sleep
+     * then, and this thread would sleep on with it until somebody picks up the phone.
+     */
+    private fun waitForSilence(): Boolean {
+      val lock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nitrosonic:waves-wait")
+      lock.acquire(MusicWait.LIMIT_MILLIS)
+      try {
+        val wait = MusicWait(SystemClock.elapsedRealtime())
+        while (pendingRelease == null) {
+          when (wait.ask(somethingElseSounds(), SystemClock.elapsedRealtime())) {
+            MusicWait.Answer.START -> return true
+            MusicWait.Answer.GIVE_UP -> return false
+            MusicWait.Answer.WAIT -> sleep(WAIT_STEP_MILLIS)
+          }
+        }
+        return false
+      } finally {
+        if (lock.isHeld) lock.release()
       }
     }
 
@@ -195,7 +237,10 @@ class BinauralPlayer @Inject constructor(
     const val SAMPLE_RATE = 48_000
     const val STOP_FADE_SECONDS = 3.0
     private const val SWITCH_FADE_SECONDS = 0.3
-    private const val BLOCK_FRAMES = 2_048
+    private const val WAIT_STEP_MILLIS = 500L
+
+    /** Half of what the track holds: it is topped up eight times a second and the thread sleeps between. */
+    private const val BLOCK_FRAMES = SAMPLE_RATE / 8
     private const val BUFFER_FRAMES = SAMPLE_RATE / 4
     private const val PUBLISH_FRAMES = SAMPLE_RATE / 4
     private const val BYTES_PER_FRAME = 2 * 4

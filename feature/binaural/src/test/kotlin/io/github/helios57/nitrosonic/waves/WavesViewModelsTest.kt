@@ -47,7 +47,7 @@ class WavesViewModelsTest {
     library.duplicate("concentrate")
     val state = watched(WavesViewModel(library, playback)).uiState.value
 
-    assertThat(state.programs.map { it.name }).startsWith("Power nap")
+    assertThat(state.programs.map { it.name }).startsWith("Good night", "Back to sleep", "Power nap")
     assertThat(state.tones.map { it.name }).contains("Meditate", "Focus", "Concentrate", "Creative", "Sleep", "Deep sleep")
     assertThat(state.yours.map { it.name }).containsExactly("Concentrate (copy)")
     assertThat(state.safetyAcknowledged).isFalse
@@ -113,6 +113,37 @@ class WavesViewModelsTest {
 
     assertThat(playback.volumes).containsSubsequence(0.4, 0.3)
     assertThat(ProfileLibrary(File(dir, "p.json"), Dispatchers.Unconfined).apply { load() }.document.value.masterVolume).isEqualTo(0.3)
+  }
+
+  @Test
+  fun `with the switch on a tapped program waits for the music, and the screen says so`() = runTest {
+    val vm = watched(WavesViewModel(library, playback))
+    vm.play("good-night")
+    vm.setAfterMusic(true)
+    vm.play("good-night")
+    assertThat(playback.waited).containsExactly(false, true)
+
+    playback.status.value = BinauralStatus.Waiting(Presets.goodNight)
+
+    val state = vm.uiState.value
+    assertThat(state.afterMusic).isTrue
+    assertThat(state.current!!.headline).isEqualTo(WAITING_TEXT)
+    assertThat(state.programs.single { it.playing }.id).isEqualTo("good-night")
+  }
+
+  @Test
+  fun `the children's limit takes hold at once and nothing gets past it`() = runTest {
+    val vm = watched(WavesViewModel(library, playback))
+    vm.setChildLimit(true)
+    assertThat(playback.volumes.last()).isEqualTo(0.5)
+    assertThat(vm.uiState.value.volume).isEqualTo(0.5)
+    assertThat(vm.uiState.value.volumeCap).isEqualTo(0.5)
+
+    vm.previewVolume(0.9)
+    assertThat(playback.volumes.last()).isEqualTo(0.5)
+
+    vm.setChildLimit(false)
+    assertThat(playback.volumes.last()).isEqualTo(1.0)
   }
 
   @Test

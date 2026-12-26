@@ -65,4 +65,9 @@ class WavesTextTest {
 
     assertThat(notificationText(playing)).endsWith("holding")
   }
+
+  @Test
+  fun `the notification says what a silent program is waiting for`() {
+    assertThat(notificationText(BinauralStatus.Waiting(Presets.goodNight))).isEqualTo("Starts when the music stops")
+  }
 }

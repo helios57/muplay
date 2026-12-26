@@ -1,6 +1,7 @@
 package io.github.helios57.nitrosonic.waves
 
 import io.github.helios57.nitrosonic.binaural.BinauralProfile
+import io.github.helios57.nitrosonic.binaural.Breathing
 import io.github.helios57.nitrosonic.binaural.CurveShape
 import io.github.helios57.nitrosonic.binaural.EndBehaviour
 import io.github.helios57.nitrosonic.binaural.NoiseType
@@ -48,17 +49,33 @@ data class ProfileDraft(
   val fadeOutSeconds: String,
   val endBehaviour: EndBehaviour,
   val description: String,
+  val beatPulse: Double = 0.0,
+  val breathDepth: Double = 0.0,
+  val breathsFrom: String = "12",
+  val breathsTo: String = "8",
 ) {
+  /** Pulse and breathing move the noise bed, so without one there is nothing to move. */
+  private val hasBed get() = noiseType != NoiseType.NONE
+  private val breathes get() = hasBed && breathDepth > 0.0
+
+  /** Null while it breathes at a pace that is not a number yet. */
+  private fun breathing(): Breathing? {
+    val from = parseNumber(breathsFrom) ?: return null
+    val to = parseNumber(breathsTo) ?: return null
+    return Breathing(from, to, breathDepth)
+  }
+
   /** The profile this draft describes, or null while any number in it does not parse. */
   fun toProfile(): BinauralProfile? {
     val steps = segments.map { it.toSegment() ?: return null }
     val fadeIn = parseNumber(fadeInSeconds) ?: return null
     val fadeOut = parseNumber(fadeOutSeconds) ?: return null
+    val breathing = if (breathes) breathing() ?: return null else null
     return BinauralProfile(
       id = id, name = name.trim(), segments = steps, amplitude = amplitude,
       noiseType = noiseType, noiseLevel = if (noiseType == NoiseType.NONE) 0.0 else noiseLevel,
       fadeInSeconds = fadeIn, fadeOutSeconds = fadeOut, endBehaviour = endBehaviour,
-      description = description,
+      description = description, beatPulse = if (hasBed) beatPulse else 0.0, breathing = breathing,
     )
   }
 
@@ -70,6 +87,9 @@ data class ProfileDraft(
       }
       if (parseNumber(fadeInSeconds) == null || parseNumber(fadeOutSeconds) == null) {
         add(ProfileProblem("Fades need a number of seconds.", blocking = true))
+      }
+      if (breathes && breathing() == null) {
+        add(ProfileProblem("Breathing needs a number of breaths a minute.", blocking = true))
       }
     }
     return unreadable.ifEmpty { problemsOf(toProfile()!!) }
@@ -95,11 +115,21 @@ data class ProfileDraft(
     if (segments.size <= 1) this else copy(segments = segments.filterIndexed { i, _ -> i != index })
 
   companion object {
-    fun of(profile: BinauralProfile) = ProfileDraft(
+    fun of(profile: BinauralProfile) = steady(profile).let { draft ->
+      val breathing = profile.breathing ?: return@let draft
+      draft.copy(
+        breathDepth = breathing.depth,
+        breathsFrom = formatHz(breathing.startPerMinute),
+        breathsTo = formatHz(breathing.endPerMinute),
+      )
+    }
+
+    private fun steady(profile: BinauralProfile) = ProfileDraft(
       id = profile.id, name = profile.name, segments = profile.segments.map(SegmentDraft::of),
       amplitude = profile.amplitude, noiseType = profile.noiseType, noiseLevel = profile.noiseLevel,
       fadeInSeconds = formatHz(profile.fadeInSeconds), fadeOutSeconds = formatHz(profile.fadeOutSeconds),
       endBehaviour = profile.endBehaviour, description = profile.description,
+      beatPulse = profile.beatPulse,
     )
   }
 }

@@ -81,4 +81,19 @@ class ProfileDraftTest {
 
     assertThat(draft.toProfile()!!.totalSeconds).isEqualTo(90.0)
   }
+
+  @Test
+  fun `breathing is left out without a bed or a depth, and its pace has to be a number`() {
+    val draft = ProfileDraft.of(Presets.goodNight)
+
+    assertThat(draft.copy(breathDepth = 0.0, breathsTo = "").toProfile()!!.breathing).isNull()
+    val noBed = draft.copy(noiseType = NoiseType.NONE).toProfile()!!
+    assertThat(noBed.breathing).isNull()
+    assertThat(noBed.beatPulse).isEqualTo(0.0)
+    assertThat(draft.copy(breathsTo = "6,5").toProfile()!!.breathing!!.endPerMinute).isEqualTo(6.5)
+
+    val unreadable = draft.copy(breathsTo = "")
+    assertThat(unreadable.toProfile()).isNull()
+    assertThat(unreadable.problems().map { it.message }).containsExactly("Breathing needs a number of breaths a minute.")
+  }
 }

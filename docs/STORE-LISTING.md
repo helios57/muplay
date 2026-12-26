@@ -89,10 +89,10 @@ and it plays with no connection at all. Songs you play often are kept too. Signi
 
 WAVES: BINAURAL BEATS, MADE ON THE PHONE
 
-Two slightly different tones, one per ear, generated on the phone, under your music or alone.
-Steady tones (meditate, focus, concentrate, creative, sleep, deep sleep) and programs that move
-between them, like a power nap that goes down slowly and comes back up. Edit any of them.
-Headphones needed. Binaural beats may help you relax; their
+A different tone in each ear, under your music or alone. Steady tones (meditate,
+focus, concentrate, creative, sleep, deep sleep) and programs, like a power nap. Edit any of them.
+Good night: soft waves to breathe with, then silence, also on a speaker, when your story ends.
+Others need headphones. Binaural beats may help you relax; their
 effects on sleep and focus are not proven.
 
 ASK FOR WHAT IS NOT THERE YET
@@ -304,6 +304,8 @@ symbol. It is deliberately a weak check of a strong discipline: it cannot tell y
 | A playlist can be kept on the phone and played with no connection | `core/media/src/main/kotlin/io/github/helios57/nitrosonic/media/OfflineDownloads.kt` | `class OfflineDownloads` |
 | ...and signing out removes the kept copies | `core/database/src/main/kotlin/io/github/helios57/nitrosonic/database/di/DataModule.kt` | `repository.clear()` |
 | Binaural beats are generated on the phone, one tone per ear | `core/binaural/src/main/kotlin/io/github/helios57/nitrosonic/binaural/BinauralSynth.kt` | `phaseRight` |
+| Good night has waves to breathe with and ends in silence | `core/binaural/src/main/kotlin/io/github/helios57/nitrosonic/binaural/Presets.kt` | `goodNight` |
+| ...and can wait for the story to end | `feature/binaural/src/main/kotlin/io/github/helios57/nitrosonic/waves/MusicWait.kt` | `class MusicWait` |
 | Programs move between bands over time | `core/binaural/src/main/kotlin/io/github/helios57/nitrosonic/binaural/ProfileTimeline.kt` | `class ProfileTimeline` |
 | Prepared profiles: meditate, focus, concentrate, creative, sleep, deep sleep, power nap | `core/binaural/src/main/kotlin/io/github/helios57/nitrosonic/binaural/Presets.kt` | `powerNap` |
 | Every profile can be edited on the phone and put back as shipped | `feature/binaural/src/main/kotlin/io/github/helios57/nitrosonic/waves/WaveEditorViewModel.kt` | `library.reset(id)` |

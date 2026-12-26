@@ -115,6 +115,54 @@ object Presets {
     description = "Down into delta and held there for eight hours, quietly.",
   )
 
+  /**
+   * For children, and for a loudspeaker: the bed carries the program, in waves to breathe along
+   * with that slow down, and pulses softly with the beat. Pink and not brown, because a phone's own
+   * speaker plays next to nothing of brown noise.
+   *
+   * It ends in silence after 25 minutes on purpose, and never goes below 3 Hz: sound at 0.8 Hz
+   * before sleep delayed falling asleep (Ngo et al. 2013). The breathing pace is this app's own
+   * careful choice. No tested value for children was found; the 6 a minute used with adults is too
+   * slow for a child to follow without effort.
+   */
+  val goodNight = BinauralProfile(
+    id = "good-night", name = "Good night",
+    segments = listOf(
+      Segment(startBeatHz = 8.0, endBeatHz = 5.0, startCarrierHz = 200.0, endCarrierHz = 180.0, durationSeconds = 8 * MIN),
+      Segment(startBeatHz = 5.0, endBeatHz = 3.0, startCarrierHz = 180.0, endCarrierHz = 160.0, durationSeconds = 10 * MIN),
+      Segment(beatHz = 3.0, carrierHz = 160.0, durationSeconds = 7 * MIN),
+    ),
+    amplitude = 0.04, noiseType = NoiseType.PINK, noiseLevel = 0.04, fadeOutSeconds = 600.0,
+    beatPulse = 0.3, breathing = Breathing(startPerMinute = 14.0, endPerMinute = 8.0, depth = 0.7),
+    description = "Soft waves to breathe with, slower and slower, then silence. Works on a speaker too.",
+  )
+
+  /** [goodNight] for three in the morning: shorter, quieter, and slow from the start. */
+  val backToSleep = BinauralProfile(
+    id = "back-to-sleep", name = "Back to sleep",
+    segments = listOf(
+      Segment(startBeatHz = 6.0, endBeatHz = 3.0, startCarrierHz = 180.0, endCarrierHz = 160.0, durationSeconds = 8 * MIN),
+      Segment(beatHz = 3.0, carrierHz = 160.0, durationSeconds = 4 * MIN),
+    ),
+    amplitude = 0.03, noiseType = NoiseType.PINK, noiseLevel = 0.03, fadeOutSeconds = 360.0,
+    beatPulse = 0.3, breathing = Breathing(startPerMinute = 11.0, endPerMinute = 8.0, depth = 0.7),
+    description = "Twelve quiet minutes for waking up in the night, then silence. Works on a speaker too.",
+  )
+
+  /**
+   * The one beat with a sleep trial behind it: 0.25 Hz on 250 Hz brought deep sleep sooner in twelve
+   * adults, and a repeat with twenty-two found no difference. An experiment, and named as one.
+   */
+  val slowWaves = BinauralProfile(
+    id = "slow-waves", name = "Slow waves",
+    segments = listOf(
+      Segment(beatHz = 0.25, carrierHz = 250.0, durationSeconds = 20 * MIN),
+      Segment(startBeatHz = 0.25, endBeatHz = 0.25, startCarrierHz = 250.0, endCarrierHz = 220.0, durationSeconds = 10 * MIN),
+    ),
+    amplitude = 0.06, fadeOutSeconds = 600.0,
+    description = "An experiment for adults: one very slow beat. Headphones needed.",
+  )
+
   val deepMeditation = BinauralProfile(
     id = "deep-meditation", name = "Deep meditation",
     segments = listOf(
@@ -145,9 +193,9 @@ object Presets {
     description = "From theta up to beta in fifteen minutes.",
   )
 
-  /** Programs first (the dynamic ones), then the steady tones, each in the order a day runs. */
+  /** Programs first (the dynamic ones, bedtime on top), then the steady tones, each in the order a day runs. */
   val all: List<BinauralProfile> = listOf(
-    powerNap, sleepOnset, night, deepMeditation, focusSession, wakeUp,
+    goodNight, backToSleep, powerNap, sleepOnset, night, slowWaves, deepMeditation, focusSession, wakeUp,
     meditate, relax, focus, concentrate, creative, hypnosis, sleep, deepSleep,
   )
 

@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -21,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -60,6 +63,8 @@ fun WavesScreen(
     onVolumeChange = viewModel::previewVolume,
     onVolumeSet = viewModel::setVolume,
     onCreate = { viewModel.create(onEdit) },
+    onAfterMusic = viewModel::setAfterMusic,
+    onChildLimit = viewModel::setChildLimit,
     modifier = modifier,
   )
 }
@@ -74,6 +79,8 @@ fun WavesContent(
   onVolumeChange: (Double) -> Unit,
   onVolumeSet: (Double) -> Unit,
   onCreate: () -> Unit,
+  onAfterMusic: (Boolean) -> Unit,
+  onChildLimit: (Boolean) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val listState = rememberLazyListState()
@@ -91,7 +98,18 @@ fun WavesContent(
       item { SafetyCard(onAcknowledge) }
     }
     state.current?.let { playing ->
-      item(key = "now") { NowPlayingCard(playing, state.volume, onStop, onVolumeChange, onVolumeSet) }
+      item(key = "now") { NowPlayingCard(playing, state.volume, state.volumeCap, onStop, onVolumeChange, onVolumeSet) }
+    }
+    item(key = "bedtime") {
+      Card(Modifier.fillMaxWidth()) {
+        Text(
+          BEDTIME_HEADING,
+          style = MaterialTheme.typography.titleMedium,
+          modifier = Modifier.padding(start = NitrosonicSpacing.lg, top = NitrosonicSpacing.md),
+        )
+        SwitchRow(AFTER_MUSIC_LABEL, AFTER_MUSIC_DETAIL, state.afterMusic, onAfterMusic)
+        SwitchRow(CHILD_LIMIT_LABEL, CHILD_LIMIT_DETAIL, state.childLimit, onChildLimit)
+      }
     }
     section(PROGRAMS_HEADING, state.programs, onPlay, onEdit)
     section(TONES_HEADING, state.tones, onPlay, onEdit)
@@ -129,6 +147,25 @@ private fun LazyListScope.section(
     )
   }
   items(rows, key = { it.id }) { row -> ProfileRowItem(row, onPlay, onEdit) }
+}
+
+@Composable
+private fun SwitchRow(label: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(NitrosonicSpacing.md),
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = NitrosonicSpacing.minTouchTarget)
+      .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+      .padding(horizontal = NitrosonicSpacing.lg, vertical = NitrosonicSpacing.sm),
+  ) {
+    Column(Modifier.weight(1f)) {
+      Text(label, style = MaterialTheme.typography.titleSmall)
+      Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Switch(checked = on, onCheckedChange = null)
+  }
 }
 
 @Composable
@@ -181,6 +218,7 @@ private fun ProfileRowItem(row: ProfileRow, onPlay: (String) -> Unit, onEdit: (S
 private fun NowPlayingCard(
   playing: NowPlaying,
   volume: Double,
+  volumeCap: Double,
   onStop: () -> Unit,
   onVolumeChange: (Double) -> Unit,
   onVolumeSet: (Double) -> Unit,
@@ -194,7 +232,7 @@ private fun NowPlayingCard(
       Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
           Text(playing.name, style = MaterialTheme.typography.titleLarge)
-          Text(if (playing.stopping) "Stopping…" else playing.beat, style = MaterialTheme.typography.titleMedium)
+          Text(playing.headline, style = MaterialTheme.typography.titleMedium)
         }
         FilledTonalButton(onClick = onStop, enabled = !playing.stopping) {
           Icon(NitrosonicIcons.Stop, contentDescription = null)
@@ -211,6 +249,7 @@ private fun NowPlayingCard(
           dragged = it
           onVolumeChange(it.toDouble())
         },
+        valueRange = 0f..volumeCap.toFloat(),
         onValueChangeFinished = { onVolumeSet(dragged.toDouble()) },
         modifier = Modifier.semantics { contentDescription = TONE_VOLUME_LABEL },
       )

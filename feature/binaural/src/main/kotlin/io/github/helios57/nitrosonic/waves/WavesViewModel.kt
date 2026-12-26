@@ -6,6 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.helios57.nitrosonic.binaural.BinauralProfile
 import io.github.helios57.nitrosonic.binaural.ProfileLibrary
 import io.github.helios57.nitrosonic.binaural.ProfileOrigin
+import io.github.helios57.nitrosonic.binaural.ProfileTimeline
 import io.github.helios57.nitrosonic.binaural.TimelineSample
 import java.util.UUID
 import javax.inject.Inject
@@ -33,7 +34,14 @@ data class NowPlaying(
   val sample: TimelineSample,
   val positionSeconds: Double,
   val stopping: Boolean,
+  val waiting: Boolean = false,
 ) {
+  val headline: String
+    get() = when {
+      waiting -> WAITING_TEXT
+      stopping -> "Stopping…"
+      else -> beat
+    }
   val beat: String get() = "${sample.band.label} · ${formatHz(sample.beatHz)} Hz"
   val tones: String get() = leftRightText(sample.carrierHz, sample.beatHz)
   val clock: String get() = "${formatClock(positionSeconds)} of ${formatClock(profile.totalSeconds)}"
@@ -48,6 +56,9 @@ data class WavesUiState(
   val yours: List<ProfileRow> = emptyList(),
   val current: NowPlaying? = null,
   val volume: Double = 1.0,
+  val volumeCap: Double = 1.0,
+  val afterMusic: Boolean = false,
+  val childLimit: Boolean = false,
 )
 
 @HiltViewModel
@@ -62,7 +73,7 @@ class WavesViewModel @Inject constructor(
    */
   private val lists = combine(
     library.document,
-    playback.status.map { (it as? BinauralStatus.Playing)?.profile?.id }.distinctUntilChanged(),
+    playback.status.map { it.currentProfile?.id }.distinctUntilChanged(),
   ) { doc, playingId ->
     fun row(entry: io.github.helios57.nitrosonic.binaural.ProfileEntry) = ProfileRow(
       id = entry.profile.id, name = entry.profile.name,
@@ -75,15 +86,24 @@ class WavesViewModel @Inject constructor(
       programs = shipped.filterNot { it.profile.isStatic }.map(::row),
       tones = shipped.filter { it.profile.isStatic }.map(::row),
       yours = own.map(::row),
-      volume = doc.masterVolume,
+      volume = doc.volume,
+      volumeCap = doc.volumeCap,
+      afterMusic = doc.afterMusic,
+      childLimit = doc.childLimit,
     )
   }
 
   /** Kept up to date while the screen is open. The tones play on without it. */
   val uiState: StateFlow<WavesUiState> = combine(lists, playback.status) { lists, status ->
     lists.copy(
-      current = (status as? BinauralStatus.Playing)?.let {
-        NowPlaying(it.profile.id, it.profile.name, it.profile, it.sample, it.positionSeconds, it.stopping)
+      current = when (status) {
+        BinauralStatus.Idle -> null
+        is BinauralStatus.Waiting -> status.profile.let {
+          NowPlaying(it.id, it.name, it, ProfileTimeline(it).at(0.0), 0.0, stopping = false, waiting = true)
+        }
+        is BinauralStatus.Playing -> status.profile.let {
+          NowPlaying(it.id, it.name, it, status.sample, status.positionSeconds, status.stopping)
+        }
       },
     )
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), WavesUiState())
@@ -91,12 +111,13 @@ class WavesViewModel @Inject constructor(
   init {
     viewModelScope.launch {
       library.load()
-      playback.setVolume(library.document.value.masterVolume)
+      playback.setVolume(library.document.value.volume)
     }
   }
 
   fun play(id: String) {
-    library.document.value.find(id)?.let { playback.play(it.profile) }
+    val doc = library.document.value
+    doc.find(id)?.let { playback.play(it.profile, afterMusic = doc.afterMusic) }
   }
 
   fun stop() = playback.stop()
@@ -106,12 +127,24 @@ class WavesViewModel @Inject constructor(
   }
 
   /** While the slider moves: the sound follows at once, nothing is written. */
-  fun previewVolume(volume: Double) = playback.setVolume(volume)
+  fun previewVolume(volume: Double) = playback.setVolume(volume.coerceAtMost(library.document.value.volumeCap))
 
   /** When the slider is let go: remembered for next time. */
   fun setVolume(volume: Double) {
-    playback.setVolume(volume)
+    previewVolume(volume)
     viewModelScope.launch { library.setMasterVolume(volume) }
+  }
+
+  fun setAfterMusic(on: Boolean) {
+    viewModelScope.launch { library.setAfterMusic(on) }
+  }
+
+  /** Also for what is sounding right now. */
+  fun setChildLimit(on: Boolean) {
+    viewModelScope.launch {
+      library.setChildLimit(on)
+      playback.setVolume(library.document.value.volume)
+    }
   }
 
   /** A new profile of the listener's own, steady alpha for half an hour, returned to be edited. */

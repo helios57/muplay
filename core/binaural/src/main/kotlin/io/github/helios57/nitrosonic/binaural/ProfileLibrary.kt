@@ -30,7 +30,17 @@ data class ProfileDocument(
   val custom: List<BinauralProfile> = emptyList(),
   val safetyAcknowledged: Boolean = false,
   val masterVolume: Double = 1.0,
+  /** The tone volume stops at [Limits.CHILD_VOLUME]. */
+  val childLimit: Boolean = false,
+  /** A profile that is tapped while music plays waits for the music to stop. */
+  val afterMusic: Boolean = false,
 ) {
+  /** The most the tone volume may be set to. */
+  val volumeCap: Double get() = if (childLimit) Limits.CHILD_VOLUME else 1.0
+
+  /** The tone volume to play at. What was set before the limit comes back with it switched off. */
+  val volume: Double get() = minOf(masterVolume, volumeCap)
+
   val entries: List<ProfileEntry>
     get() {
       val edited = overrides.associateBy { it.id }
@@ -108,6 +118,10 @@ class ProfileLibrary(
   suspend fun acknowledgeSafety() = change { it.copy(safetyAcknowledged = true) }
 
   suspend fun setMasterVolume(volume: Double) = change { it.copy(masterVolume = volume.coerceIn(0.0, 1.0)) }
+
+  suspend fun setChildLimit(on: Boolean) = change { it.copy(childLimit = on) }
+
+  suspend fun setAfterMusic(on: Boolean) = change { it.copy(afterMusic = on) }
 
   private fun copyName(name: String, doc: ProfileDocument): String {
     val taken = doc.entries.map { it.profile.name }.toSet()

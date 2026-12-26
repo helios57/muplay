@@ -61,4 +61,16 @@ class ProfileValidationTest {
     assertThat(ok.isPlayable()).isTrue
     assertThat(ok.copy(name = "").isPlayable()).isFalse
   }
+
+  @Test
+  fun `a pulse or a breath the generator cannot make is refused`() {
+    val fine = Presets.goodNight
+    val breathing = fine.breathing!!
+    assertThat(fine.isPlayable()).isTrue
+    assertThat(fine.copy(beatPulse = 1.1).isPlayable()).isFalse
+    assertThat(fine.copy(beatPulse = Double.NaN).isPlayable()).isFalse
+    assertThat(fine.copy(breathing = breathing.copy(depth = -0.1)).isPlayable()).isFalse
+    assertThat(fine.copy(breathing = breathing.copy(startPerMinute = 31.0)).isPlayable()).isFalse
+    assertThat(fine.copy(breathing = breathing.copy(endPerMinute = 0.0)).isPlayable()).isFalse
+  }
 }

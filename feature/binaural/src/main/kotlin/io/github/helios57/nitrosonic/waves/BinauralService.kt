@@ -60,7 +60,7 @@ class BinauralService : Service() {
     if (watching == null) {
       watching = scope.launch {
         player.status.collect { status ->
-          if (status is BinauralStatus.Playing) {
+          if (status != BinauralStatus.Idle) {
             refresh(status)
           } else {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -89,7 +89,7 @@ class BinauralService : Service() {
   }
 
   /** At most every ten seconds: the text moves with a ramp, and a notification is not a meter. */
-  private fun refresh(status: BinauralStatus.Playing) {
+  private fun refresh(status: BinauralStatus) {
     val text = notificationText(status)
     val now = System.currentTimeMillis()
     if (text == shown || now - shownAt < REFRESH_MILLIS && shown != null) return
@@ -113,11 +113,10 @@ class BinauralService : Service() {
     val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
       PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
-    val playing = status as? BinauralStatus.Playing
     return Notification.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_waves_notification)
-      .setContentTitle(playing?.profile?.name ?: CHANNEL_NAME)
-      .setContentText(playing?.let(::notificationText) ?: "Starting…")
+      .setContentTitle(status.currentProfile?.name ?: CHANNEL_NAME)
+      .setContentText(notificationText(status))
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setCategory(Notification.CATEGORY_TRANSPORT)

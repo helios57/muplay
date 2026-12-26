@@ -99,7 +99,7 @@ class WaveEditorViewModel @Inject constructor(
     val id = openedId ?: return
     viewModelScope.launch {
       library.delete(id)
-      if ((playback.status.value as? BinauralStatus.Playing)?.profile?.id == id) playback.stop()
+      if (playback.status.value.currentProfile?.id == id) playback.stop()
       state.value = EditorUiState.Gone
       onDeleted()
     }

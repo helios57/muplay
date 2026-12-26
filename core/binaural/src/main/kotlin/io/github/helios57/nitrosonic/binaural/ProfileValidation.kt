@@ -54,6 +54,16 @@ fun problemsOf(profile: BinauralProfile): List<ProfileProblem> = buildList {
   if (!profile.noiseLevel.isFinite() || profile.noiseLevel < 0.0 || profile.noiseLevel > Limits.MAX_NOISE_LEVEL) {
     block("The noise level must be between 0 and ${Limits.MAX_NOISE_LEVEL}.")
   }
+  if (!profile.beatPulse.isFinite() || profile.beatPulse !in 0.0..1.0) {
+    block("The pulse must be between 0 and 100 %.")
+  }
+  profile.breathing?.let { b ->
+    if (!b.depth.isFinite() || b.depth !in 0.0..1.0) block("The breathing waves must be between 0 and 100 %.")
+    val allowed = Limits.MIN_BREATHS_PER_MINUTE..Limits.MAX_BREATHS_PER_MINUTE
+    if (listOf(b.startPerMinute, b.endPerMinute).any { !it.isFinite() || it !in allowed }) {
+      block("Breathing must be between ${Limits.MIN_BREATHS_PER_MINUTE.toInt()} and ${Limits.MAX_BREATHS_PER_MINUTE.toInt()} breaths a minute.")
+    }
+  }
   listOf(profile.fadeInSeconds, profile.fadeOutSeconds).forEach {
     if (!it.isFinite() || it < 0.0 || it > Limits.MAX_FADE_SECONDS) block("Fades are between 0 and 30 minutes.")
   }

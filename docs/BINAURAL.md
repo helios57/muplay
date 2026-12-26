@@ -22,8 +22,20 @@ shown in the app and in the store listing, and it is the strongest claim this pr
   entrainment, eight contradicted it, one was mixed. Entrainment of cortical rhythms is **not**
   established. <https://www.ncbi.nlm.nih.gov/pmc/articles/PMC10198548/>
 - For sleep, a review of 34 auditory-stimulation studies found no strong evidence overall; pink
-  noise looked best. That is why the sleep presets carry a quiet noise bed.
+  noise looked best, which is why the first sleep presets carry a quiet noise bed.
   <https://pmc.ncbi.nlm.nih.gov/articles/PMC9163611/>
+- **Noise all night has a cost.** In a 2026 sleep-lab study of 25 adults, pink noise at 50 dB took
+  about 19 minutes of REM sleep. New sleep programs therefore end in silence. *Deep sleep night*
+  still plays for eight hours, as it always has, and is not one for children.
+  <https://pubmed.ncbi.nlm.nih.gov/41627391/>
+- **Sound at 0.8 Hz before sleep delayed falling asleep** (Ngo et al. 2013); the same rhythm made slow
+  waves stronger once sleep was stable. A phone cannot tell the two apart, so the bedtime programs
+  stay well above it. <https://arxiv.org/abs/1407.7999>
+- **0.25 Hz**, in a 90-minute nap: twelve adults reached deep sleep sooner, with no entrainment seen;
+  a repeat with twenty-two found no difference. <https://pubmed.ncbi.nlm.nih.gov/39478090/>,
+  <https://link.springer.com/article/10.1007/s41105-026-00709-w>
+- **No sleep trial of binaural beats in children was found.** Slow breathing before bed has a small
+  study in adults (n = 14, 6 breaths a minute). <https://pubmed.ncbi.nlm.nih.gov/25234581/>
 
 The band associations below are conventions used across apps, not findings. No preset here is a
 clinical protocol.
@@ -53,11 +65,23 @@ The edges vary between sources; Nitrosonic labels a beat with these:
 - **Beat.** Perceived up to roughly 30-35 Hz; above that two tones are heard. The editor accepts
   0.1 to 40 Hz and warns above 30 Hz.
 - **No clicks.** Each ear is one 64-bit phase accumulator; only its increment changes, and the
-  frequency is re-evaluated every sample. Amplitude and noise level are smoothed (about 20 ms),
+  frequency is re-evaluated every 32 samples (0.7 ms). Amplitude and noise level are smoothed (about 20 ms),
   fades are raised cosines, an edit while playing glides to the new frequency over half a second,
   and a stop is a fade. See `BinauralSynth`'s header.
 - **Noise.** Optional white, pink (Paul Kellet's filter) or brown noise, each normalised to unit RMS
   so a level means the same loudness whichever colour is picked.
+- **Pulse.** The noise bed can dip once per beat. It follows the angle between the two tones, so it
+  is the beat being played that sets it and not a second clock. Over a loudspeaker this is what
+  still carries the beat.
+- **Breathing waves.** The bed can swell and fall at the pace of slow breathing, two fifths in and
+  three fifths out, moving from one pace to another over the program.
+- **Children's volume limit.** A switch that holds the tone volume at half (6 dB less). The app cannot
+  know how loud a phone or a pair of headphones really is, so this is a cap and not a safe level.
+- **Start when the music stops.** With the switch on, a tapped program is silent until nothing has
+  sounded on this phone for five seconds: the story has ended, or the sleep timer has paused it. It
+  gives up after three hours. Music on a cast speaker does not count, the phone is quiet then.
+- **Cost.** The timeline is read every 32 samples and not for every one, which more than halved the
+  work of a second of sound (about 10 ms to 4.6 ms on the build machine).
 - **Level.** Quiet by design: tones at a few percent of full scale, a soft limiter above 0.9 so a
   noise bed cannot clip, and a separate volume slider on the Waves tab that is not part of any
   profile.
@@ -89,6 +113,9 @@ profile would otherwise be labelled "Theta" under a name that promises sleep.
 
 | Program           | Length | Shape |
 |-------------------|--------|-------|
+| Good night        | 25 min | 8 → 5 → 3 Hz over 18 min, held while a 10-minute fade ends in silence. Pink bed pulsing with the beat, in breathing waves from 14 to 8 a minute. For children, and for a loudspeaker. The pace is our own careful choice, not a tested value. |
+| Back to sleep     | 12 min | 6 → 3 Hz, the same idea shorter and quieter, breathing from 11 to 8 a minute |
+| Slow waves        | 30 min | 0.25 Hz on 250 Hz, headphones only, an experiment for adults |
 | Power nap         | 36 min | 8 → 6 Hz (5 min), 6 → 4 (5 min), 4 → 2.5 held low and drifting for 20 min, back up 2.5 → 8 (3 min), 8 → 14 (3 min). The owner's description: *starts with meditation, goes to sleep and deep sleep for 20 minutes (slow), then comes back up.* |
 | Fall asleep       | 55 min | 10 → 7 → 4 → 2.5 Hz over 45 min, holds 2.5 Hz for 10 min while fading out |
 | Deep sleep night  | 8 h    | 6 → 2 Hz over 20 min, 2 → 1.5 Hz through the night at a lower level, 20-minute fade to silence |
@@ -124,7 +151,8 @@ sent anywhere.
 
 Shown once, before the first play, and acknowledged:
 
-- Headphones are needed -- a speaker mixes the two ears and the beat disappears. Mono-audio
+- Headphones are needed for the tones -- a speaker mixes the two ears and the binaural beat
+  disappears. *Good night* and *Back to sleep* carry the beat in their noise bed and work without. Mono-audio
   accessibility settings do the same.
 - Do not use while driving or operating machinery.
 - If you have epilepsy or a seizure disorder, a pacemaker or another implant, or a serious

@@ -54,4 +54,18 @@ class PresetsTest {
     assertThat(Band.of(Presets.sleep.segments.single().startBeatHz)).isEqualTo(Band.DELTA)
     assertThat(Band.of(Presets.deepSleep.segments.single().startBeatHz)).isEqualTo(Band.DELTA)
   }
+
+  @Test
+  fun `the children's programs are short, end in silence and stay away from the rhythm that keeps awake`() {
+    for (profile in listOf(Presets.goodNight, Presets.backToSleep)) {
+      assertThat(profile.totalSeconds).isLessThanOrEqualTo(30 * 60.0)
+      assertThat(profile.endBehaviour).isEqualTo(EndBehaviour.STOP)
+      assertThat(profile.fadeOutSeconds).isGreaterThanOrEqualTo(300.0)
+      // Sound at 0.8 Hz before sleep delayed falling asleep.
+      assertThat(profile.segments.flatMap { listOf(it.startBeatHz, it.endBeatHz) }).allMatch { it >= 2.0 }
+      assertThat(profile.beatPulse).isGreaterThan(0.0)
+      val breathing = profile.breathing!!
+      assertThat(breathing.endPerMinute).isLessThan(breathing.startPerMinute)
+    }
+  }
 }

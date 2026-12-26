@@ -1,5 +1,7 @@
 package io.github.helios57.nitrosonic.binaural
 
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.pow
 import kotlinx.serialization.Serializable
 
@@ -48,6 +50,38 @@ enum class NoiseType(val label: String) {
   WHITE("White"),
 }
 
+/**
+ * Waves of the noise bed at the pace of slow breathing, for breathing along to: the bed swells for
+ * [RISE] of each breath and falls for the rest, because the calming part is the long breath out.
+ *
+ * The pace moves in a straight line from [startPerMinute] to [endPerMinute] over the whole program.
+ *
+ * @property depth How far the bed falls between two waves: 0 not at all, 1 to silence.
+ */
+@Serializable
+data class Breathing(
+  val startPerMinute: Double,
+  val endPerMinute: Double,
+  val depth: Double,
+) {
+  /** The bed's gain at [phase] of one breath, 0 to 1. It has no corner anywhere, so nothing clicks. */
+  fun gainAt(phase: Double): Double {
+    val swell = if (phase < RISE) {
+      0.5 - 0.5 * cos(PI * phase / RISE)
+    } else {
+      0.5 + 0.5 * cos(PI * (phase - RISE) / (1.0 - RISE))
+    }
+    return 1.0 - depth * (1.0 - swell)
+  }
+
+  /** Breaths a minute at fraction [u] of the program. */
+  fun perMinuteAt(u: Double): Double = CurveShape.LINEAR.interpolate(startPerMinute, endPerMinute, u)
+
+  companion object {
+    const val RISE = 0.4
+  }
+}
+
 /** What happens when the last segment ends. */
 @Serializable
 enum class EndBehaviour(val label: String) {
@@ -90,6 +124,10 @@ data class Segment(
  * @property id Stable identity. Built-ins use `builtin.<slug>`; user profiles a random UUID.
  * @property amplitude Peak linear amplitude of **each ear's sine**, 0..[Limits.MAX_AMPLITUDE].
  * @property noiseLevel RMS linear level of the noise bed, 0..[Limits.MAX_NOISE_LEVEL].
+ * @property beatPulse How far the noise bed dips once per beat, 0 (steady) to 1 (to silence). It
+ *   follows the very beat the two tones make, so it can be heard over a loudspeaker, where the
+ *   tones alone do not reach the ears separately.
+ * @property breathing Slow waves of the noise bed to breathe along with, or null for none.
  * @property fadeInSeconds Raised-cosine fade from silence at the start.
  * @property fadeOutSeconds Raised-cosine fade to silence, occupying the **last** seconds of the
  *   program (it is inside the duration, not appended to it). Ignored for [EndBehaviour.HOLD_LAST].
@@ -108,6 +146,8 @@ data class BinauralProfile(
   val endBehaviour: EndBehaviour = EndBehaviour.STOP,
   val description: String = "",
   val note: String = "",
+  val beatPulse: Double = 0.0,
+  val breathing: Breathing? = null,
 ) {
   /** Total length of the program in seconds. */
   val totalSeconds: Double get() = segments.sumOf { it.durationSeconds }
@@ -173,6 +213,13 @@ object Limits {
   /** Above this the tones are loud enough to be the wrong thing to fall asleep to. */
   const val WARN_AMPLITUDE = 0.25
   const val MAX_NOISE_LEVEL = 0.3
+
+  /** A resting child breathes some 15 to 30 times a minute, slow breathing exercises use about 6. */
+  const val MIN_BREATHS_PER_MINUTE = 3.0
+  const val MAX_BREATHS_PER_MINUTE = 30.0
+
+  /** The most the tone volume goes to with the children's limit on: half, which is 6 dB less. */
+  const val CHILD_VOLUME = 0.5
 
   const val MIN_SEGMENT_SECONDS = 1.0
   const val MAX_SEGMENTS = 64

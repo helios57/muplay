@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -33,6 +35,7 @@ class WavesContentTest {
   private val played = mutableListOf<String>()
   private val edited = mutableListOf<String>()
   private var acknowledged = 0
+  private val switched = mutableListOf<String>()
 
   private fun row(profile: io.github.helios57.nitrosonic.binaural.BinauralProfile, playing: Boolean = false) =
     ProfileRow(profile.id, profile.name, summaryOf(profile), detailOf(profile), edited = false, playing = playing)
@@ -47,6 +50,8 @@ class WavesContentTest {
       onVolumeChange = {},
       onVolumeSet = {},
       onCreate = {},
+      onAfterMusic = { switched += "music $it" },
+      onChildLimit = { switched += "limit $it" },
     )
   }
 
@@ -100,6 +105,30 @@ class WavesContentTest {
     composeRule.onNodeWithText("25:00 of 36:00").assertIsDisplayed()
     composeRule.onNodeWithText(leftRightText(sample.carrierHz, sample.beatHz)).assertIsDisplayed()
     composeRule.onNodeWithContentDescription("Beat frequency, 8 → 2.5 → 14 Hz, over 36 min").assertIsDisplayed()
+  }
+
+  @Test
+  fun theBedtimeSwitchesReportWhatTheyAreTurnedTo() {
+    list(baseState.copy(safetyAcknowledged = true, childLimit = true))
+
+    composeRule.onNodeWithText(AFTER_MUSIC_LABEL).assertIsOff().performClick()
+    composeRule.onNodeWithText(CHILD_LIMIT_LABEL).assertIsOn().performClick()
+
+    assertThat(switched).containsExactly("music true", "limit false")
+  }
+
+  @Test
+  fun aProfileThatWaitsSaysSo() {
+    val profile = Presets.goodNight
+    val sample = ProfileTimeline(profile).at(0.0)
+    list(
+      baseState.copy(
+        safetyAcknowledged = true,
+        current = NowPlaying(profile.id, profile.name, profile, sample, 0.0, stopping = false, waiting = true),
+      ),
+    )
+
+    composeRule.onNodeWithText(WAITING_TEXT).assertIsDisplayed()
   }
 
   private var saved = 0

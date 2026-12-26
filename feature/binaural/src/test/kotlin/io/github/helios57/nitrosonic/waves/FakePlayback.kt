@@ -12,8 +12,11 @@ class FakePlayback : BinauralPlayback {
   val volumes = mutableListOf<Double>()
   var stops = 0
 
-  override fun play(profile: BinauralProfile) {
+  val waited = mutableListOf<Boolean>()
+
+  override fun play(profile: BinauralProfile, afterMusic: Boolean) {
     played += profile
+    waited += afterMusic
     status.value = BinauralStatus.Playing(profile, 0.0, ProfileTimeline(profile).at(0.0))
   }
 

@@ -5,6 +5,8 @@
        music service, and are repeated here so this module does not depend on that one to start. -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <!-- Held only while a program waits for the music to stop. See `BinauralPlayer`. -->
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
 
   <application>
     <service

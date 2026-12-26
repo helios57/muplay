@@ -281,6 +281,24 @@ private fun SoundCard(draft: ProfileDraft, onEdit: ((ProfileDraft) -> ProfileDra
           valueRange = 0f..Limits.MAX_NOISE_LEVEL.toFloat(),
           modifier = Modifier.semantics { contentDescription = "Noise level" },
         )
+        Text("$PULSE_LABEL ${"%.0f".format(draft.beatPulse * 100)} %", style = MaterialTheme.typography.labelMedium)
+        Slider(
+          value = draft.beatPulse.toFloat(),
+          onValueChange = { v -> onEdit { it.copy(beatPulse = v.toDouble()) } },
+          modifier = Modifier.semantics { contentDescription = PULSE_LABEL },
+        )
+        Text("$BREATHING_LABEL ${"%.0f".format(draft.breathDepth * 100)} %", style = MaterialTheme.typography.labelMedium)
+        Slider(
+          value = draft.breathDepth.toFloat(),
+          onValueChange = { v -> onEdit { it.copy(breathDepth = v.toDouble()) } },
+          modifier = Modifier.semantics { contentDescription = BREATHING_LABEL },
+        )
+        if (draft.breathDepth > 0.0) {
+          Row(horizontalArrangement = Arrangement.spacedBy(NitrosonicSpacing.sm)) {
+            NumberField("Breaths a minute from", draft.breathsFrom, "Breaths a minute from", { v -> onEdit { it.copy(breathsFrom = v) } }, Modifier.weight(1f))
+            NumberField("to", draft.breathsTo, "Breaths a minute to", { v -> onEdit { it.copy(breathsTo = v) } }, Modifier.weight(1f))
+          }
+        }
       }
       Row(horizontalArrangement = Arrangement.spacedBy(NitrosonicSpacing.sm)) {
         NumberField("Fade in (s)", draft.fadeInSeconds, "Fade in seconds", { v -> onEdit { it.copy(fadeInSeconds = v) } }, Modifier.weight(1f))

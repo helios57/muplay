@@ -199,6 +199,90 @@ class BinauralSynthTest {
     assertThat(pcm.maxOf { abs(it) }).isLessThanOrEqualTo(1.0f)
   }
 
+  private fun bedOnly(seconds: Double, beat: Double = 4.0, pulse: Double = 0.0, breathing: Breathing? = null) =
+    steady(beat, 200.0, seconds).copy(
+      amplitude = 1e-6, noiseType = NoiseType.WHITE, noiseLevel = 0.1, beatPulse = pulse, breathing = breathing,
+    )
+
+  @Test
+  fun `the bed pulses once per beat, loudest where the two tones meet`() {
+    val left = channel(render(BinauralSynth(bedOnly(20.0, beat = 4.0, pulse = 0.8)), 20.0), right = false)
+
+    // Both tones start at the same angle, so they meet at 0, 0.25, 0.5 s ... and are opposed between.
+    val meeting = rms(left) { t -> (t * 4.0 + 0.1) % 1.0 < 0.2 }
+    val opposed = rms(left) { t -> (t * 4.0 + 0.6) % 1.0 < 0.2 }
+    assertThat(opposed / meeting).isBetween(0.18, 0.32)
+  }
+
+  @Test
+  fun `the pulse goes on following the beat while the beat glides`() {
+    val glide = bedOnly(20.0, pulse = 0.8).copy(segments = listOf(Segment(6.0, 2.0, 200.0, 180.0, 20.0)))
+    val left = channel(render(BinauralSynth(glide), 20.0), right = false)
+
+    // Beats counted by hand: the integral of 6 - 0.2 t.
+    fun beats(t: Double) = 6.0 * t - 0.1 * t * t
+    val meeting = rms(left) { t -> t > 10 && (beats(t) + 0.1) % 1.0 < 0.2 }
+    val opposed = rms(left) { t -> t > 10 && (beats(t) + 0.6) % 1.0 < 0.2 }
+    assertThat(opposed / meeting).isBetween(0.18, 0.32)
+  }
+
+  @Test
+  fun `the bed breathes at the pace asked, in slowing waves`() {
+    // 30 a minute slowing to 10 over a minute: 20 breaths on average.
+    val left = channel(render(BinauralSynth(bedOnly(60.0, breathing = Breathing(30.0, 10.0, 1.0))), 60.0), right = false)
+    val loud = (0 until 600).map { rms(left, it / 10.0, (it + 1) / 10.0) > 0.05 }
+
+    val waves = (1 until loud.size).filter { loud[it] && !loud[it - 1] }
+    assertThat(waves).hasSize(20)
+    assertThat(waves[1] - waves[0]).isBetween(18, 23)
+    assertThat(waves[19] - waves[18]).isBetween(48, 62)
+    assertThat(rms(left, 0.0, 0.05)).describedAs("begins quietly").isLessThan(0.01)
+  }
+
+  @Test
+  fun `the tones themselves do not breathe or pulse`() {
+    val profile = steady(4.0, 150.0).copy(beatPulse = 1.0, breathing = Breathing(20.0, 20.0, 1.0))
+
+    assertThat(render(BinauralSynth(profile), 5.0)).isEqualTo(render(BinauralSynth(steady(4.0, 150.0)), 5.0))
+  }
+
+  @Test
+  fun `switching the breathing on while it sounds does not jump`() {
+    val brown = bedOnly(60.0).copy(noiseType = NoiseType.BROWN)
+    val synth = BinauralSynth(brown)
+    val calm = channel(render(synth, 5.0), right = false)
+    synth.replaceProfile(brown.copy(beatPulse = 1.0, breathing = Breathing(10.0, 10.0, 1.0)))
+    val after = channel(render(synth, 0.5), right = false)
+
+    fun worst(samples: FloatArray) = (1 until samples.size).maxOf { abs(samples[it] - samples[it - 1]) }
+    assertThat(abs(after[0] - calm.last())).isLessThanOrEqualTo(worst(calm))
+    assertThat(worst(after)).isLessThanOrEqualTo(worst(calm) * 1.1f)
+  }
+
+  @Test
+  fun `how much is asked for at a time does not change the sound`() {
+    fun rendered(block: Int): FloatArray {
+      val synth = BinauralSynth(Presets.goodNight.copy(fadeInSeconds = 0.5))
+      val out = FloatArray(rate * 2)
+      val buffer = FloatArray(block * 2)
+      var done = 0
+      while (done < rate) {
+        val n = synth.render(buffer, minOf(block, rate - done))
+        System.arraycopy(buffer, 0, out, done * 2, n * 2)
+        done += n
+      }
+      return out
+    }
+    val small = rendered(1000)
+    val large = rendered(6000)
+    assertThat(small.indices.maxOf { abs(small[it] - large[it]) }).isLessThan(1e-4f)
+  }
+
+  private fun rms(samples: FloatArray, where: (Double) -> Boolean): Double {
+    val picked = samples.indices.filter { where(it.toDouble() / rate) }
+    return sqrt(picked.sumOf { samples[it].toDouble() * samples[it] } / picked.size)
+  }
+
   private fun peak(samples: FloatArray, from: Double, to: Double): Double =
     ((from * rate).toInt() until minOf(samples.size, (to * rate).toInt())).maxOf { abs(samples[it]).toDouble() }
 

@@ -15,8 +15,8 @@ import kotlin.math.tanh
  * ### Why there are no clicks
  *
  * - **Each ear is one phase accumulator in 64-bit double, and only the increment changes.** The
- *   frequency is re-evaluated from the [ProfileTimeline] for **every sample** and the phase is
- *   advanced by `2 pi f / fs`; it is never assigned. A segment seam, a curve change, a restart of the
+ *   frequency is re-evaluated from the [ProfileTimeline] every [CONTROL_FRAMES] samples, well under
+ *   a millisecond, and the phase is advanced by `2 pi f / fs`; it is never assigned. A segment seam, a curve change, a restart of the
  *   gain ramp -- none of them touches the phase, so the waveform is continuous and its derivative is
  *   bounded by the frequency alone.
  * - **Nothing steps.** Amplitude and noise level go through a one-pole smoother (about 20 ms), the
@@ -61,8 +61,8 @@ class BinauralSynth(
     }
   private var master = masterGain
   private val noiseGain = DoubleArray(NoiseType.entries.size)
-  private val noiseLeft = NoiseType.entries.map { NoiseGenerator(it, seed) }
-  private val noiseRight = NoiseType.entries.map { NoiseGenerator(it, seed xor RIGHT_SEED_MASK) }
+  private val noiseLeft = Array(NoiseType.entries.size) { NoiseGenerator(NoiseType.entries[it], seed) }
+  private val noiseRight = Array(NoiseType.entries.size) { NoiseGenerator(NoiseType.entries[it], seed xor RIGHT_SEED_MASK) }
 
   private var slewStartFrame = Long.MIN_VALUE
   private var slewFromLeftHz = 0.0
@@ -74,12 +74,29 @@ class BinauralSynth(
   private val smoothingCoefficient = 1.0 - exp(-1.0 / (SMOOTHING_SECONDS * sampleRate))
   private val phaseStep = 2.0 * PI / sampleRate
 
+  private var totalFrames = 0L
+
+  /** Where each noise is heading. Kept, because it is read for every sample. */
+  private val noiseTarget = DoubleArray(NoiseType.entries.size)
+
+  private var beatPulse = profile.beatPulse
+
+  /** How far into the current breath the bed is, 0 to 1. Begins at the quiet end. */
+  private var breathPhase = 0.0
+
+  /** Smoothed, so an edit that switches the breathing on or off while it sounds does not click. */
+  private var breathGain = breathTarget()
+  private val controlSmoothing = smoothingOver(CONTROL_FRAMES)
+
   init {
-    NoiseType.entries.forEach { noiseGain[it.ordinal] = targetNoiseGain(it) }
+    readProfile()
+    noiseTarget.copyInto(noiseGain)
   }
 
-  /** An array, because this is walked for every sample and a list makes an iterator each time. */
-  private val noiseTypes = NoiseType.entries.toTypedArray()
+  private fun readProfile() {
+    totalFrames = (timeline.totalSeconds * sampleRate).roundToLong()
+    NoiseType.entries.forEach { noiseTarget[it.ordinal] = targetNoiseGain(it) }
+  }
 
   /** Seconds of audio rendered so far. */
   val positionSeconds: Double get() = frame.toDouble() / sampleRate
@@ -87,7 +104,7 @@ class BinauralSynth(
   /** True once a [EndBehaviour.STOP] program has played out, or a [release] has completed. */
   val isFinished: Boolean
     get() = (releaseStartFrame >= 0 && frame - releaseStartFrame >= releaseFrames) ||
-      (profile.endBehaviour == EndBehaviour.STOP && frame >= totalFrames())
+      (profile.endBehaviour == EndBehaviour.STOP && frame >= totalFrames)
 
   /** What the program is doing now. */
   fun sample(): TimelineSample = timeline.at(positionSeconds)
@@ -119,6 +136,7 @@ class BinauralSynth(
     slewStartFrame = frame
     profile = replacement
     timeline = ProfileTimeline(replacement)
+    readProfile()
   }
 
   /**
@@ -129,58 +147,110 @@ class BinauralSynth(
     require(out.size >= frames * 2) { "buffer holds ${out.size / 2} frames, asked for $frames" }
     var written = 0
     while (written < frames && !isFinished) {
-      val t = frame.toDouble() / sampleRate
-      val carrier = timeline.carrierAt(t)
-      val beat = timeline.beatAt(t)
-      var leftHz = leftHz(carrier, beat)
-      var rightHz = rightHz(carrier, beat)
-      if (slewStartFrame != Long.MIN_VALUE) {
-        val x = (frame - slewStartFrame).toDouble() / (SLEW_SECONDS * sampleRate)
-        if (x >= 1.0) {
-          slewStartFrame = Long.MIN_VALUE
-        } else {
-          val w = x * x * (3.0 - 2.0 * x)
-          leftHz = slewFromLeftHz * (1.0 - w) + leftHz * w
-          rightHz = slewFromRightHz * (1.0 - w) + rightHz * w
-        }
-      }
-      lastLeftHz = leftHz
-      lastRightHz = rightHz
-
-      amplitude += (profile.amplitude - amplitude) * smoothingCoefficient
-      var bedLeft = 0.0
-      var bedRight = 0.0
-      for (type in noiseTypes) {
-        val i = type.ordinal
-        val target = targetNoiseGain(type)
-        noiseGain[i] += (target - noiseGain[i]) * smoothingCoefficient
-        if (noiseGain[i] > SILENT_GAIN || target > 0.0) {
-          bedLeft += noiseLeft[i].next() * noiseGain[i]
-          bedRight += noiseRight[i].next() * noiseGain[i]
-        }
-      }
-
-      master += (masterGain - master) * smoothingCoefficient
-      val gain = timeline.envelopeAt(t) * releaseGain() * master
-      out[2 * written] = limit((sin(phaseLeft) * amplitude + bedLeft) * gain).toFloat()
-      out[2 * written + 1] = limit((sin(phaseRight) * amplitude + bedRight) * gain).toFloat()
-
-      phaseLeft = wrap(phaseLeft + phaseStep * leftHz)
-      phaseRight = wrap(phaseRight + phaseStep * rightHz)
-      frame++
-      written++
+      val length = minOf(frames - written, framesToNextControl(), framesLeft())
+      renderStretch(out, written, length)
+      written += length
     }
     return written
   }
 
-  private fun totalFrames(): Long = (timeline.totalSeconds * sampleRate).roundToLong()
+  /** Stretches end at fixed frames, so what is rendered does not depend on how much is asked for. */
+  private fun framesToNextControl(): Int = CONTROL_FRAMES - (frame % CONTROL_FRAMES).toInt()
+
+  /** Frames until the program or a release is over, at least one while [isFinished] is false. */
+  private fun framesLeft(): Int {
+    var left = Long.MAX_VALUE
+    if (profile.endBehaviour == EndBehaviour.STOP) left = totalFrames - frame
+    if (releaseStartFrame >= 0) left = minOf(left, releaseStartFrame + releaseFrames - frame)
+    return left.coerceAtMost(CONTROL_FRAMES.toLong()).toInt()
+  }
+
+  /**
+   * One stretch of at most [CONTROL_FRAMES]. Everything that moves slowly is worked out at its two
+   * ends and drawn straight between them; only the phases, the noise and the smoothers run for
+   * every sample. The frequencies are those of the middle of the stretch, which for a straight glide
+   * advances the phase by exactly what every sample on its own would have.
+   */
+  private fun renderStretch(out: FloatArray, offset: Int, length: Int) {
+    val start = frame.toDouble() / sampleRate
+    val end = (frame + length).toDouble() / sampleRate
+    val middle = (start + end) / 2.0
+    val carrier = timeline.carrierAt(middle)
+    val beat = timeline.beatAt(middle)
+    var leftHz = leftHz(carrier, beat)
+    var rightHz = rightHz(carrier, beat)
+    if (slewStartFrame != Long.MIN_VALUE) {
+      val x = (frame + length / 2.0 - slewStartFrame) / (SLEW_SECONDS * sampleRate)
+      if (x >= 1.0) {
+        slewStartFrame = Long.MIN_VALUE
+      } else {
+        val w = x * x * (3.0 - 2.0 * x)
+        leftHz = slewFromLeftHz * (1.0 - w) + leftHz * w
+        rightHz = slewFromRightHz * (1.0 - w) + rightHz * w
+      }
+    }
+    lastLeftHz = leftHz
+    lastRightHz = rightHz
+    val leftStep = phaseStep * leftHz
+    val rightStep = phaseStep * rightHz
+
+    var gain = timeline.envelopeAt(start) * releaseGainAt(frame)
+    val gainStep = (timeline.envelopeAt(end) * releaseGainAt(frame + length) - gain) / length
+
+    var pulse = pulseGain(phaseLeft - phaseRight)
+    val pulseStep = (pulseGain(phaseLeft - phaseRight + (leftStep - rightStep) * length) - pulse) / length
+    var breath = breathGain
+    profile.breathing?.let {
+      breathPhase = (breathPhase + it.perMinuteAt(middle / timeline.totalSeconds) / 60.0 * (end - start)) % 1.0
+    }
+    val settle = if (length == CONTROL_FRAMES) controlSmoothing else smoothingOver(length)
+    breathGain += (breathTarget() - breathGain) * settle
+    beatPulse += (profile.beatPulse - beatPulse) * settle
+    val breathStep = (breathGain - breath) / length
+
+    var n = 2 * offset
+    repeat(length) {
+      amplitude += (profile.amplitude - amplitude) * smoothingCoefficient
+      master += (masterGain - master) * smoothingCoefficient
+      var bedLeft = 0.0
+      var bedRight = 0.0
+      for (i in noiseGain.indices) {
+        val target = noiseTarget[i]
+        if (noiseGain[i] <= SILENT_GAIN && target == 0.0) continue
+        noiseGain[i] += (target - noiseGain[i]) * smoothingCoefficient
+        bedLeft += noiseLeft[i].next() * noiseGain[i]
+        bedRight += noiseRight[i].next() * noiseGain[i]
+      }
+      val bed = pulse * breath
+      val level = gain * master
+      out[n++] = limit((sin(phaseLeft) * amplitude + bedLeft * bed) * level).toFloat()
+      out[n++] = limit((sin(phaseRight) * amplitude + bedRight * bed) * level).toFloat()
+      phaseLeft = wrap(phaseLeft + leftStep)
+      phaseRight = wrap(phaseRight + rightStep)
+      gain += gainStep
+      pulse += pulseStep
+      breath += breathStep
+    }
+    frame += length
+  }
+
+  /**
+   * The bed's gain at [beatPhase], the angle between the two ears' tones: loudest where they meet,
+   * which over a loudspeaker is where they add up, so the bed and the tones pulse as one.
+   */
+  private fun pulseGain(beatPhase: Double): Double = 1.0 - beatPulse * (0.5 - 0.5 * cos(beatPhase))
+
+  private fun breathTarget(): Double = profile.breathing?.gainAt(breathPhase) ?: 1.0
+
+  /** What the 20 ms smoother covers in [frames] samples at once. */
+  private fun smoothingOver(frames: Int): Double = 1.0 - exp(-frames / (SMOOTHING_SECONDS * sampleRate))
 
   private fun targetNoiseGain(type: NoiseType): Double =
     if (type == profile.noiseType && type != NoiseType.NONE) profile.noiseLevel else 0.0
 
-  private fun releaseGain(): Double {
+  private fun releaseGainAt(at: Long): Double {
     if (releaseStartFrame < 0) return 1.0
-    val x = (frame - releaseStartFrame).toDouble() / releaseFrames
+    val x = (at - releaseStartFrame).toDouble() / releaseFrames
     return if (x >= 1.0) 0.0 else 0.5 + 0.5 * cos(PI * x)
   }
 
@@ -203,6 +273,12 @@ class BinauralSynth(
 
     /** How long an edited program takes to glide from the old frequency to the new. */
     const val SLEW_SECONDS = 0.5
+
+    /**
+     * How many samples share one look at the timeline: 0.7 ms. A program moves by less than a
+     * thousandth of a hertz in that time, and looking for every sample was more than half of the work.
+     */
+    const val CONTROL_FRAMES = 32
 
     private const val TWO_PI = 2.0 * PI
     private const val SILENT_GAIN = 1e-6

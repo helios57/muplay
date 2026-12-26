@@ -3,6 +3,10 @@ package io.github.helios57.nitrosonic
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -28,6 +32,7 @@ import io.github.helios57.nitrosonic.binaural.Segment
 import io.github.helios57.nitrosonic.waves.BinauralPlayback
 import io.github.helios57.nitrosonic.waves.BinauralStatus
 import io.github.helios57.nitrosonic.waves.WavesEntryPoint
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -104,6 +109,63 @@ class WavesJourneyTest {
       // Stop's own fade is three seconds; this one is a fraction of one.
       withTimeout(2_000) { playback.status.first { it == BinauralStatus.Idle } }
     }
+  }
+
+  @Test
+  fun aProgramWaitsForTheMusicToStopAndThenBegins(): Unit = runBlocking {
+    val audio = context.getSystemService(AudioManager::class.java)
+    val music = someMusic()
+    try {
+      music.play()
+      composeRule.waitUntil(START_TIMEOUT_MILLIS) { audio.isMusicActive }
+
+      playback.play(SHORT, afterMusic = true)
+      assertThat(playback.status.value).isEqualTo(BinauralStatus.Waiting(SHORT))
+      // Longer than the silence it waits for: it is the music that holds it back and not the clock.
+      delay(7_000)
+      assertThat(playback.status.value).isEqualTo(BinauralStatus.Waiting(SHORT))
+      assertThat(binauralNotificationPosted()).isTrue
+    } finally {
+      music.pause()
+      music.release()
+    }
+    withTimeout(WAIT_ENDS_MILLIS) { playback.status.first { it is BinauralStatus.Playing && it.positionSeconds >= 1.0 } }
+    withTimeout(SHORT_RUNS_OUT_MILLIS) { playback.status.first { it == BinauralStatus.Idle } }
+  }
+
+  @Test
+  fun aWaitingProgramCanBeStoppedBeforeItMadeASound(): Unit = runBlocking {
+    val audio = context.getSystemService(AudioManager::class.java)
+    val music = someMusic()
+    try {
+      music.play()
+      composeRule.waitUntil(START_TIMEOUT_MILLIS) { audio.isMusicActive }
+      playback.play(SHORT, afterMusic = true)
+
+      playback.stop()
+
+      val next = withTimeout(START_TIMEOUT_MILLIS) { playback.status.first { it !is BinauralStatus.Waiting } }
+      assertThat(next).isEqualTo(BinauralStatus.Idle)
+    } finally {
+      music.release()
+    }
+  }
+
+  /** A second of near silence, over and over: what the music player looks like from outside. */
+  private fun someMusic(): AudioTrack {
+    val rate = 48_000
+    val track = AudioTrack.Builder()
+      .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+      .setAudioFormat(
+        AudioFormat.Builder().setSampleRate(rate).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+          .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
+      )
+      .setTransferMode(AudioTrack.MODE_STATIC)
+      .setBufferSizeInBytes(rate * 2)
+      .build()
+    track.write(ShortArray(rate) { (it % 8).toShort() }, 0, rate)
+    track.setLoopPoints(0, rate, -1)
+    return track
   }
 
   @Test
@@ -230,6 +292,7 @@ class WavesJourneyTest {
     )
     const val START_TIMEOUT_MILLIS = 5_000L
     const val SHORT_RUNS_OUT_MILLIS = 10_000L
+    const val WAIT_ENDS_MILLIS = 20_000L
     const val STOP_TIMEOUT_MILLIS = 8_000L
     const val UI_TIMEOUT_MILLIS = 15_000L
   }

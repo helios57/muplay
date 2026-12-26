@@ -34,7 +34,17 @@ const val SAFETY_TEXT = "Binaural beats need headphones: each ear hears a slight
   "operating machinery. If you have epilepsy, a seizure disorder or a heart condition, ask a doctor " +
   "first. This is not medical advice: binaural beats may help you relax, but their effects on sleep " +
   "and focus are not proven."
-const val SAFETY_REMINDER = "Headphones on, volume low. Not while driving."
+const val SAFETY_REMINDER = "Headphones on, unless a program says a speaker will do. Volume low. Not while driving."
+
+const val BEDTIME_HEADING = "Bedtime"
+const val AFTER_MUSIC_LABEL = "Start when the music stops"
+const val AFTER_MUSIC_DETAIL = "Start a story, then tap a program. It waits for the story to end or the sleep timer to stop it."
+const val CHILD_LIMIT_LABEL = "Children's volume limit"
+const val CHILD_LIMIT_DETAIL = "Holds the tone volume at half or less. The phone's own volume still counts."
+const val WAITING_TEXT = "Starts when the music stops"
+
+const val PULSE_LABEL = "Pulse with the beat"
+const val BREATHING_LABEL = "Breathing waves"
 
 /** 13.46 -> "13.46", 8.0 -> "8", 2.5 -> "2.5": at most two decimals, never trailing zeros. */
 fun formatHz(hz: Double): String =
@@ -98,7 +108,13 @@ fun detailOf(profile: BinauralProfile): String =
     profile.description
   }
 
-fun notificationText(status: BinauralStatus.Playing): String {
+fun notificationText(status: BinauralStatus): String = when (status) {
+  BinauralStatus.Idle -> "Starting…"
+  is BinauralStatus.Waiting -> WAITING_TEXT
+  is BinauralStatus.Playing -> playingText(status)
+}
+
+private fun playingText(status: BinauralStatus.Playing): String {
   if (status.stopping) return "Stopping…"
   val remaining = status.profile.totalSeconds - status.positionSeconds
   val left = if (status.profile.endBehaviour == io.github.helios57.nitrosonic.binaural.EndBehaviour.HOLD_LAST && remaining <= 0) {

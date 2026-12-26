@@ -120,4 +120,30 @@ class ProfileLibraryTest {
 
     assertThat(dir.list()).containsExactly("binaural.json")
   }
+
+  @Test
+  fun `the children's limit holds the volume and gives back what was set before`() = runTest {
+    val library = library()
+    library.setMasterVolume(0.9)
+    library.setChildLimit(true)
+    assertThat(library().apply { load() }.document.value.volume).isEqualTo(Limits.CHILD_VOLUME)
+
+    library.setMasterVolume(0.2)
+    assertThat(library.document.value.volume).isEqualTo(0.2)
+    library.setMasterVolume(0.9)
+    library.setChildLimit(false)
+    assertThat(library.document.value.volume).isEqualTo(0.9)
+  }
+
+  @Test
+  fun `a file from before the pulse and the breathing keeps every profile in it`() = runTest {
+    library().save(Presets.sleep.copy(id = "mine", name = "Mine"))
+    file.writeText(file.readText().replace(",\"beatPulse\":0.0,\"breathing\":null", ""))
+    assertThat(file.readText()).doesNotContain("beatPulse")
+
+    val doc = library().apply { load() }.document.value
+    assertThat(doc.custom.single()).isEqualTo(Presets.sleep.copy(id = "mine", name = "Mine"))
+    assertThat(doc.afterMusic).isFalse
+    assertThat(doc.childLimit).isFalse
+  }
 }
